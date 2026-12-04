@@ -1,47 +1,38 @@
-<#
-.SYNOPSIS
-  Build a release zip: dist\SwPy-<version>.zip
-.DESCRIPTION
-  Release build of the add-in and launcher with the bundled Python runtime (verified by
-  fetch_python.ps1), the install scripts, docs and licences. SOLIDWORKS interop assemblies are NOT
-  included: the add-in loads them from the user's SOLIDWORKS installation.
-  SOLIDWORKS must be closed if it has the Release build loaded.
-#>
+<# Build a headless runtime archive from this checkout. No installation or registration. #>
+param(
+    [Parameter(Mandatory=$true)][string]$SwInstallDir,
+    [string]$Label = "local"
+)
 $ErrorActionPreference = 'Stop'
-$root = Resolve-Path (Join-Path $PSScriptRoot '..')
-$version = (Select-String -Path (Join-Path $root 'python\swpy\__init__.py') -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
-
-if (-not (Test-Path (Join-Path $root 'runtime\python\python.exe'))) {
-    & (Join-Path $PSScriptRoot 'fetch_python.ps1')
-}
-foreach ($project in 'SwPy.AddIn', 'SwPy.Launcher') {
-    dotnet build (Join-Path $root "src\$project") -c Release --nologo -v quiet
-    if ($LASTEXITCODE -ne 0) { throw "build of $project failed" }
-}
-
-$dist  = Join-Path $root 'dist'
-$name  = "SwPy-$version"
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$SwInstallDir = (Resolve-Path $SwInstallDir).Path
+$dist = Join-Path $root 'dist'
+$build = Join-Path $dist 'runtime-build'
+if (Test-Path $build) { Remove-Item $build -Recurse -Force }
+dotnet build (Join-Path $root 'src/SwPy.AddIn/SwPy.AddIn.csproj') -c Release "-p:SwInstallDir=$SwInstallDir" -o $build --nologo
+if ($LASTEXITCODE -ne 0) { throw 'Runtime build failed' }
+$dll = 'HostSolidWorks.Runtime.Probe2.dll'
+$version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $build $dll)).Version.ToString()
+$source = git -C $root rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve source revision' }
+$dirty = [bool](git -C $root status --porcelain --untracked-files=normal)
+$name = "swpy-runtime-$version-$Label-win-x64"
 $stage = Join-Path $dist $name
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-New-Item -ItemType Directory -Path $stage | Out-Null
-
-$bin = Join-Path $stage 'bin'
-Copy-Item (Join-Path $root 'src\SwPy.AddIn\bin\Release\net48') $bin -Recurse
-Get-ChildItem $bin -Recurse -Include *.pdb | Remove-Item
-$interop = Get-ChildItem $bin -Filter '*Interop*.dll'
-if ($interop) { throw "SOLIDWORKS interop assemblies must not be shipped: $($interop.Name -join ', ')" }
-
-New-Item -ItemType Directory -Path (Join-Path $stage 'tools') | Out-Null
-Copy-Item (Join-Path $root 'tools\install.ps1'), (Join-Path $root 'tools\register.ps1') (Join-Path $stage 'tools')
-foreach ($file in 'README.md', 'LICENSE', 'SECURITY.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'INSTALL.txt') {
-    Copy-Item (Join-Path $root $file) $stage
-}
-New-Item -ItemType Directory -Path (Join-Path $stage 'docs') | Out-Null
-Copy-Item (Join-Path $root 'docs\guide'), (Join-Path $root 'docs\images') (Join-Path $stage 'docs') -Recurse
-
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+Copy-Item (Join-Path $build $dll), (Join-Path $build 'Python.Runtime.dll') $stage
+Copy-Item (Join-Path $build 'python') $stage -Recurse
+Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY-NOTICES.md'), (Join-Path $root 'README.md') $stage
+Copy-Item (Join-Path $root 'tools/register.ps1') $stage
+$nuget = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget/packages' }
+Copy-Item (Join-Path $nuget 'pythonnet/3.2.0/LICENSE') (Join-Path $stage 'LICENSE-pythonnet')
+$interop = @(Get-ChildItem $build -File | Where-Object { $_.Name -match '^SolidWorks\.Interop\..*\.dll$|^Interop\.SWEdmLib\.dll$' } | Sort-Object Name | ForEach-Object { [Reflection.AssemblyName]::GetAssemblyName($_.FullName).FullName })
+if ($interop.Count -eq 0) { throw 'Missing build interop assemblies' }
+@{ version=$version; source=$source; dirty=$dirty; architecture='win-x64'; interop=$interop; progId='HostSolidWorks.RuntimeProbe2' } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $stage 'manifest.json') -Encoding utf8
 $zip = Join-Path $dist "$name.zip"
-if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path $stage -DestinationPath $zip
-$hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-"$hash  $name.zip" | Set-Content (Join-Path $dist "$name.zip.sha256") -Encoding ascii
-"$zip`nSHA-256 $hash"
+if (Test-Path $zip) { Remove-Item $zip -Force }
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+"$hash  $name.zip" | Set-Content "$zip.sha256" -Encoding ascii
+Write-Output $zip
+Write-Output "SHA-256 $hash"

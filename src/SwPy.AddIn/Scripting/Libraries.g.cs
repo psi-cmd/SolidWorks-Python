@@ -954,52 +954,6 @@ namespace SwPy.Scripting.Libraries
     }
 
     /// <summary>Workgroup PDM (legacy): typed casts for PDMWorks.Interop.pdmworks.</summary>
-    public static class Cast_pdmworks
-    {
-        public static global::PDMWorks.Interop.pdmworks.IPDMWConfiguration IPDMWConfiguration(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWConfiguration)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWConfigurations IPDMWConfigurations(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWConfigurations)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWConnection IPDMWConnection(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWConnection)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWDocument IPDMWDocument(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWDocument)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWDocumentNote IPDMWDocumentNote(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWDocumentNote)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWDocumentNotes IPDMWDocumentNotes(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWDocumentNotes)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWDocuments IPDMWDocuments(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWDocuments)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWGroup IPDMWGroup(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWGroup)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWGroups IPDMWGroups(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWGroups)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWLink IPDMWLink(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWLink)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWLinks IPDMWLinks(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWLinks)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWProject IPDMWProject(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWProject)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWProjects IPDMWProjects(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWProjects)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWProperties IPDMWProperties(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWProperties)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWProperty IPDMWProperty(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWProperty)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWSearchCriteria IPDMWSearchCriteria(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWSearchCriteria)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWSearchOptions IPDMWSearchOptions(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWSearchOptions)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWSearchResult IPDMWSearchResult(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWSearchResult)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWSearchResults IPDMWSearchResults(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWSearchResults)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWTreeItem IPDMWTreeItem(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWTreeItem)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWUser IPDMWUser(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWUser)o;
-        public static global::PDMWorks.Interop.pdmworks.IPDMWUsers IPDMWUsers(object o) => (global::PDMWorks.Interop.pdmworks.IPDMWUsers)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWConfiguration PDMWConfiguration(object o) => (global::PDMWorks.Interop.pdmworks.PDMWConfiguration)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWConfigurations PDMWConfigurations(object o) => (global::PDMWorks.Interop.pdmworks.PDMWConfigurations)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWConnection PDMWConnection(object o) => (global::PDMWorks.Interop.pdmworks.PDMWConnection)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWDocument PDMWDocument(object o) => (global::PDMWorks.Interop.pdmworks.PDMWDocument)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWDocumentNote PDMWDocumentNote(object o) => (global::PDMWorks.Interop.pdmworks.PDMWDocumentNote)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWDocumentNotes PDMWDocumentNotes(object o) => (global::PDMWorks.Interop.pdmworks.PDMWDocumentNotes)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWDocuments PDMWDocuments(object o) => (global::PDMWorks.Interop.pdmworks.PDMWDocuments)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWGroup PDMWGroup(object o) => (global::PDMWorks.Interop.pdmworks.PDMWGroup)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWGroups PDMWGroups(object o) => (global::PDMWorks.Interop.pdmworks.PDMWGroups)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWLink PDMWLink(object o) => (global::PDMWorks.Interop.pdmworks.PDMWLink)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWLinks PDMWLinks(object o) => (global::PDMWorks.Interop.pdmworks.PDMWLinks)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWProject PDMWProject(object o) => (global::PDMWorks.Interop.pdmworks.PDMWProject)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWProjects PDMWProjects(object o) => (global::PDMWorks.Interop.pdmworks.PDMWProjects)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWProperties PDMWProperties(object o) => (global::PDMWorks.Interop.pdmworks.PDMWProperties)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWProperty PDMWProperty(object o) => (global::PDMWorks.Interop.pdmworks.PDMWProperty)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWSearchCriteria PDMWSearchCriteria(object o) => (global::PDMWorks.Interop.pdmworks.PDMWSearchCriteria)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWSearchOptions PDMWSearchOptions(object o) => (global::PDMWorks.Interop.pdmworks.PDMWSearchOptions)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWSearchResult PDMWSearchResult(object o) => (global::PDMWorks.Interop.pdmworks.PDMWSearchResult)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWSearchResults PDMWSearchResults(object o) => (global::PDMWorks.Interop.pdmworks.PDMWSearchResults)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWTreeItem PDMWTreeItem(object o) => (global::PDMWorks.Interop.pdmworks.PDMWTreeItem)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWUser PDMWUser(object o) => (global::PDMWorks.Interop.pdmworks.PDMWUser)o;
-        public static global::PDMWorks.Interop.pdmworks.PDMWUsers PDMWUsers(object o) => (global::PDMWorks.Interop.pdmworks.PDMWUsers)o;
-    }
+
 
 }

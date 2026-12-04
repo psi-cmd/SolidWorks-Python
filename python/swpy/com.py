@@ -11,7 +11,7 @@ auto-wrapping every result:
 """
 import clr  # noqa: F401
 import System
-from System.Runtime.InteropServices import Marshal
+from System.Runtime.InteropServices import Marshal, DispatchWrapper
 
 from SwPy.Scripting import Cast
 
@@ -175,6 +175,39 @@ def _infer_array(items):
     return System.Array[System.Object]([unwrap(v) for v in items])
 
 
+def dispatch_array(items):
+    """Explicit SAFEARRAY(VT_DISPATCH), not the default SAFEARRAY(VT_VARIANT)."""
+    if isinstance(items, System.Array) and str(items.GetType()) == "System.Runtime.InteropServices.DispatchWrapper[]":
+        return items
+    return System.Array[DispatchWrapper]([DispatchWrapper(unwrap(item)) for item in items])
+
+
+# Only APIs with known dispatch-array requirements. Keep other arrays unchanged.
+_DISPATCH_ARRAY_ARGS = {
+    ("ISketchRelationManager", "AddRelation"): 0,
+    ("IModelDocExtension", "MultiSelect2"): 0,
+    ("ISelectionMgr", "AddSelectionListObjects"): 0,
+}
+
+
+def _marshal_arguments(owner_names, member, args, kwargs):
+    args, kwargs = list(args), dict(kwargs)
+    for iface in owner_names:
+        index = _DISPATCH_ARRAY_ARGS.get((iface, member))
+        if index is None:
+            continue
+        if index < len(args):
+            value = args[index]
+            if isinstance(value, (list, tuple, System.Array)):
+                args[index] = dispatch_array(value)
+        elif kwargs:
+            name = net_type(iface).GetMethod(member).GetParameters()[index].Name
+            if name in kwargs and isinstance(kwargs[name], (list, tuple, System.Array)):
+                kwargs[name] = dispatch_array(kwargs[name])
+        break
+    return [unwrap(a) for a in args], {k: unwrap(v) for k, v in kwargs.items()}
+
+
 def unwrap(value):
     """Python -> API argument: Com -> raw COM object, lists -> typed .NET arrays."""
     if type(value).__name__ == "Com":
@@ -310,7 +343,8 @@ def _observe(owner_names, member, result):
 
 def _bound(method, owner_names=(), member=None):
     def call(*args, **kwargs):
-        result = auto(method(*[unwrap(a) for a in args], **{k: unwrap(v) for k, v in kwargs.items()}))
+        args, kwargs = _marshal_arguments(owner_names, member, args, kwargs)
+        result = auto(method(*args, **kwargs))
         return _observe(owner_names, member, result) if member else result
     call.__name__ = getattr(method, "__name__", "method")
     call.__doc__ = getattr(method, "__doc__", None)

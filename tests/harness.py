@@ -15,9 +15,9 @@ import win32com.client as w32
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SW_EXE = os.environ.get("SWPY_SW_EXE", r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\SLDWORKS.exe")
-PROGID = "SwPy.AddIn"
+PROGID = os.environ.get("SWPY_PROGID", "HostSolidWorks.RuntimeProbe2")
 # SWPY_ADDIN_DLL: test Python changes against an installed add-in instead of the Debug build
-DLL = os.environ.get("SWPY_ADDIN_DLL") or os.path.join(ROOT, "src", "SwPy.AddIn", "bin", "Debug", "net48", "SwPy.AddIn.dll")
+DLL = os.environ.get("SWPY_ADDIN_DLL") or os.path.join(ROOT, "src", "SwPy.AddIn", "bin", "Debug", "net48", "HostSolidWorks.Runtime.Probe2.dll")
 
 
 def _active():

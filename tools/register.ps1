@@ -6,23 +6,22 @@
   would write to HKLM) plus the SOLIDWORKS add-in keys under HKCU.
   SOLIDWORKS must run non-elevated to see per-user COM classes.
 .PARAMETER Dll
-  Path to SwPy.AddIn.dll. Defaults to the Debug build output.
+  Path to the actual HostSolidWorks.Runtime.Probe2.dll.
 .PARAMETER Unregister
   Remove all keys written by this script.
 #>
 param(
-    [string]$Dll = (Join-Path $PSScriptRoot '..\src\SwPy.AddIn\bin\Debug\net48\SwPy.AddIn.dll'),
+    [string]$Dll,
     [switch]$Unregister
 )
 $ErrorActionPreference = 'Stop'
 
-$AddInClsid = '{10C1BD59-4D33-4878-BDDA-DE5D879D6213}'
+$AddInClsid = '{8E2D37B6-524E-49CB-B018-89AC1A56A635}'
 $ComClasses = @(
-    @{ Clsid = $AddInClsid;                              ProgId = 'SwPy.AddIn';      Class = 'SwPy.SwPyAddIn' },
-    @{ Clsid = '{8278DEC1-4A35-431C-9322-D96E5845272F}'; ProgId = 'SwPy.EditorPane'; Class = 'SwPy.Ui.EditorPane' }
+    @{ Clsid = $AddInClsid;                              ProgId = 'HostSolidWorks.RuntimeProbe2';      Class = 'SwPy.SwPyAddIn' }
 )
-$Title = 'SwPy - Python for SOLIDWORKS'
-$Desc  = 'Embedded CPython, script editor and Pythonic API'
+$Title = 'Host SolidWorks Runtime'
+$Desc  = 'Embedded CPython runtime'
 
 $classes = 'HKCU:\Software\Classes'
 $swKeys = @("HKCU:\Software\SolidWorks\AddIns\$AddInClsid", "HKCU:\Software\SolidWorks\AddInsStartup\$AddInClsid")
@@ -33,9 +32,12 @@ if ($Unregister) {
     return
 }
 
+if (!$Dll) { throw 'Specify -Dll with the actual runtime DLL path.' }
 $Dll = (Resolve-Path $Dll).Path
 $asm = [Reflection.AssemblyName]::GetAssemblyName($Dll)
 $codeBase = 'file:///' + ($Dll -replace '\\', '/')
+
+if ($codeBase.Length -gt 129) { throw "CodeBase length $($codeBase.Length) exceeds the observed SOLIDWORKS 2026 SP4.1 limit of 129; choose a shorter path." }
 
 function Set-Key($path, [hashtable]$values) {
     if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
@@ -63,6 +65,6 @@ foreach ($c in $ComClasses) {
 
 # SOLIDWORKS add-in entries
 Set-Key $swKeys[0] @{ '(default)' = 1; 'Title' = $Title; 'Description' = $Desc }
-Set-Key $swKeys[1] @{ '(default)' = 1 }
+Set-Key $swKeys[1] @{ '(default)' = 0 }
 
 "-> $Dll"

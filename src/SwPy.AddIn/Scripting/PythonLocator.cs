@@ -12,8 +12,7 @@ namespace SwPy.Scripting
     }
 
     /// <summary>
-    /// Finds a CPython to embed. Order: SWPY_PYTHON_HOME env var, bundled "python-runtime" folder
-    /// next to the add-in, then registered installs (PEP 514) in preference order.
+    /// Finds CPython via python-home.txt, SWPY_PYTHON_HOME, then PEP 514 registrations.
     /// </summary>
     internal static class PythonLocator
     {
@@ -21,12 +20,15 @@ namespace SwPy.Scripting
 
         public static PythonInstall Find()
         {
+            var config = Path.Combine(AssemblyResolver.AddInDir, "python-home.txt");
+            if (File.Exists(config))
+            {
+                var home = File.ReadAllText(config).Trim();
+                return FromHome(home) ?? throw new InvalidOperationException("HOST_SW_PYTHON_INVALID: configured CPython home is unavailable: " + home + ". Correct python-home.txt or remove it to use registered Python, then restart SOLIDWORKS.");
+            }
             var env = Environment.GetEnvironmentVariable("SWPY_PYTHON_HOME");
             if (!string.IsNullOrEmpty(env))
                 return FromHome(env) ?? throw new InvalidOperationException($"SWPY_PYTHON_HOME has no python3XX.dll: {env}");
-
-            var bundled = FromHome(Path.Combine(AssemblyResolver.AddInDir, "python-runtime"));
-            if (bundled != null) return bundled;
 
             foreach (var version in Preferred)
             foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
@@ -45,11 +47,11 @@ namespace SwPy.Scripting
         private static PythonInstall FromHome(string home)
         {
             if (string.IsNullOrEmpty(home) || !Directory.Exists(home)) return null;
-            foreach (var dll in Directory.GetFiles(home, "python3*.dll"))
+            foreach (var version in Preferred)
             {
-                var name = Path.GetFileNameWithoutExtension(dll);
-                if (name.Length > "python3".Length)   // python312.dll, not python3.dll
-                    return new PythonInstall { Home = home.TrimEnd('\\'), Dll = dll };
+                var dll = Path.Combine(home, "python" + version.Replace(".", "") + ".dll");
+                if (File.Exists(dll))
+                    return new PythonInstall { Home = home, Dll = dll };
             }
             return null;
         }

@@ -8,14 +8,14 @@
 
 Needs only pywin32. Code runs in-process on SOLIDWORKS' main thread (~3 ms per round trip), in a
 named session whose variables persist between calls. Other COM clients (Excel VBA, C#/Grasshopper)
-can do the same: GetObject -> SldWorks.Application -> GetAddInObject("SwPy.AddIn").Execute(session, code).
+can do the same: GetObject -> SldWorks.Application -> GetAddInObject("HostSolidWorks.RuntimeProbe2").Execute(session, code).
 """
 import json
 import time
 import winreg
 
-PROGID = "SwPy.AddIn"
-CLSID = "{10C1BD59-4D33-4878-BDDA-DE5D879D6213}"
+PROGID = "HostSolidWorks.RuntimeProbe2"
+CLSID = "{8E2D37B6-524E-49CB-B018-89AC1A56A635}"
 
 
 class SwPyError(RuntimeError):
@@ -31,7 +31,7 @@ def addin_dll():
                 return code_base.replace("file:///", "").replace("/", "\\")
         except OSError:
             continue
-    raise RuntimeError("SwPy add-in is not registered (run tools\\install.ps1)")
+    raise RuntimeError("SwPy add-in is not registered (run tools\\register.ps1 -Dll <runtime DLL>)")
 
 
 def _solidworks(start, timeout):
@@ -62,10 +62,12 @@ class Client:
         self.session = session
         obj = sw.GetAddInObject(PROGID)
         if obj is None:
+            if sw.GetAddInObject("SwPy.AddIn") is not None:
+                raise RuntimeError("Upstream SwPy is already loaded; restart SOLIDWORKS without it")
             sw.LoadAddIn(addin_dll())
             obj = sw.GetAddInObject(PROGID)
             if obj is None:
-                raise RuntimeError("SwPy add-in failed to load; see %LOCALAPPDATA%\\SwPy\\logs\\swpy.log")
+                raise RuntimeError("SwPy add-in failed to load; see %LOCALAPPDATA%\\HostSolidWorks\\logs\\swpy.log")
         self._addin = w32.Dispatch(obj)
 
     def version(self):

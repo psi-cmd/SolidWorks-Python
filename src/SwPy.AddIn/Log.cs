@@ -9,7 +9,7 @@ namespace SwPy
         private static readonly object Gate = new object();
 
         public static string Dir { get; } = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SwPy", "logs");
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HostSolidWorks", "logs");
 
         public static string FilePath { get; } = Path.Combine(Dir, "swpy.log");
 
