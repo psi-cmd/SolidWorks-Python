@@ -158,6 +158,10 @@ def test_as_list():
 @pytest.mark.parametrize("call", [
     lambda m: build.revolve(m, object(), thickness=.002, wall="two_side"),
     lambda m: build.revolve(m, object(), thickness2=.001),
+    lambda m: build.extrude(m, object(), .01, merge=False, bodies=[object()]),      # scope ignored natively
+    lambda m: build.thicken(m, [object()], .001, merge=False, bodies=[object()]),
+    lambda m: build.base_flange(m, object(), .002, .003, reverse_thickness=True),   # closed: no effect
+    lambda m: build.base_flange(m, object(), .002, .003, depth=.04, symmetric=True, reverse_thickness=True),
 ])
 def test_rejected_before_native_call(call):
     with pytest.raises(ValueError):

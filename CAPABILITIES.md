@@ -26,7 +26,7 @@ For parameter-level gaps, incomplete validation and known native failures, see
 | Object lifetime | compat.PersistentReference (from_bytes, same_as, resolve), safe_entity; native Copy | Rebuild and save/reopen tested; reacquire derived curves/surfaces after topology changes |
 | Provenance | geometry.Tracker | Explicit body/face/edge/vertex labels; split/merge/copy tested; rebuild may lose labels |
 | Assembly/drawing | components, mates, BOM, transform_component, views, add_sheet, activate_sheet, export | Existing-configuration insertion, free occurrence transform, BOM exclusion, distance/angle/parallel/perpendicular mates, positioning-only and initial limit-mate geometry, custom sheets, view scale/configuration and PDF page counts tested; limit motion and lock-rotation enforcement not verified, other advanced mates and drawing modes pending |
-| Sheet metal | base_flange | Closed planar, symmetric/reverse thickness, open L-profile and allowance/deduction readback tested; intermittent volume discrepancy in combined regression recorded in audit; relief, flat-pattern effects and edge flanges pending |
+| Sheet metal | base_flange | Closed planar, symmetric/reverse thickness, open L-profile with reverse direction and reverse_thickness side, allowance/deduction readback tested; intermittent volume discrepancy in combined regression recorded in audit; relief, flat-pattern effects and edge flanges pending |
 | Specialized operations | native COM only | Weldments, molds, threads, replace face, etc. |
 
 Do not cache transient B-Rep proxies across modeling operations. Use the existing compat helpers or

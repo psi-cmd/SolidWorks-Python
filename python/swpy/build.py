@@ -28,23 +28,41 @@ def _check(feature, what, hint=""):
     return feature
 
 
-def _select(doc, items, append=False, mark=0):
-    """Select SOLIDWORKS entities/features (faces, edges, planes, sketches ...)."""
-    if not append:
-        doc.ClearSelection2(True)
-    count = 0
+def _unique(items):
+    """Items in order without repeats (COM proxies compare by identity); Sketch -> its feature."""
+    out = []
     for item in items:
         item = item.feature if isinstance(item, Sketch) else item
-        if item is None:
-            continue
-        if "IFeature" in item.interfaces:
-            ok = item.Select2(True, mark)
-        else:
-            data = doc.SelectionManager.CreateSelectData()
-            data.Mark = mark
-            ok = item.Select4(True, data)
+        if item is not None and item not in out:
+            out.append(item)
+    return out
+
+
+def _select(doc, items, append=False, mark=0):
+    """Select SOLIDWORKS entities/features/bodies in doc; returns how many landed in doc's selection.
+
+    Native Select calls report success for an entity of another open document (it is selected
+    there), and raise for stale ones, so the count comes from doc's own selection manager.
+    """
+    if not append:
+        doc.ClearSelection2(True)
+    sm = doc.SelectionManager
+    before = sm.GetSelectedObjectCount2(-1)
+    count = 0
+    for item in _unique(items):
+        try:
+            if "IFeature" in item.interfaces:
+                ok = item.Select2(True, mark)
+            elif "IBody2" in item.interfaces:
+                ok = item.Select(True, mark)
+            else:
+                data = sm.CreateSelectData()
+                data.Mark = mark
+                ok = item.Select4(True, data)
+        except Exception:
+            ok = False
         count += 1 if ok else 0
-    return count
+    return min(count, sm.GetSelectedObjectCount2(-1) - before)
 
 
 def _as_list(items):
@@ -560,9 +578,7 @@ def _extrusion_references(doc, sketch, direction, start, start_offset, bodies=No
     if start is not None:
         _marked(doc, start, 32)
     if bodies is not None:
-        bodies = _as_list(bodies)
-        if not bodies or not all(q.Select(True, 8) for q in bodies):
-            raise FeatureError("extrusion body scope selection failed")
+        _marked(doc, bodies, 8)
     return (1 if start is not None else 3 if start_offset else 0,
             abs(start_offset), start_offset < 0)
 
@@ -596,6 +612,8 @@ def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, dr
         raise ValueError("end requires until")
     if translate and not offset:
         raise ValueError("translate requires a nonzero offset")
+    if bodies is not None and not merge:
+        raise ValueError("bodies (feature scope) only applies when merging; merge=False ignores it")
     doc = model.doc
     t0, start_value, start_flip = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
     e = _c.swEndConditions_e
@@ -740,14 +758,14 @@ def surface_revolve(model, sketch, angle=None, *, reverse=False, both=False, ang
 
 def thicken(model, surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None):
     """Thicken selected sheet bodies/faces; direction is native 0/1/2."""
-    doc = model.doc
     if cut and not merge:
         raise ValueError("merge=False is only meaningful for a boss")
+    if bodies is not None and not cut and not merge:
+        raise ValueError("bodies (feature scope) only applies when merging; merge=False ignores it")
+    doc = model.doc
     _marked(doc, surfaces, 1, False)
     if bodies is not None:
-        targets = _as_list(bodies)
-        if not targets or not all(q.Select(True, 8) for q in targets):
-            raise FeatureError("thicken body scope selection failed")
+        _marked(doc, bodies, 8)
     if cut:
         return _check(doc.FeatureManager.FeatureCutThicken(
             thickness, direction, 0, False, True, bodies is None), "thicken cut")
@@ -1072,10 +1090,10 @@ def coordinate_system(model, origin: tuple[float, float, float] = (0., 0., 0.), 
 
 
 def _select_bodies(doc, bodies, mark):
-    doc.ClearSelection2(True)
-    bodies = _as_list(bodies)
-    if not bodies or not all(body.Select(True, mark) for body in bodies):
-        raise FeatureError("body selection failed")
+    try:
+        _marked(doc, bodies, mark, append=False)
+    except FeatureError as e:
+        raise FeatureError("body selection failed: " + str(e).split(": ", 1)[1]) from None
 
 
 def move_copy_body(model, bodies, translation: tuple[float, float, float] = (0., 0., 0.), *,
@@ -1241,12 +1259,13 @@ def thin_extrude(model, sketch, depth: float, thickness: float, *,
 def base_flange(model, sketch, thickness: float, bend_radius: float, *,
                 k_factor: float = 0.5, symmetric: bool = False, reverse: bool = False,
                 depth: float | None = None, bend_allowance: float | None = None,
-                bend_deduction: float | None = None):
+                bend_deduction: float | None = None, reverse_thickness: bool = False):
     """Create a sheet-metal base flange (SI).
 
-    Open profiles require depth (extension length); reverse controls extension
-    direction for open profiles. Explicit bend allowance/deduction (m)
-    replaces K-factor calculation.
+    Closed profiles: reverse puts the thickness on the other side of the sketch plane.
+    Open profiles require depth (extension length); reverse flips the extension direction
+    and reverse_thickness puts the material on the other side of the open sketch.
+    Explicit bend allowance/deduction (m) replaces K-factor calculation.
 
     K-factor is dimensionless; symmetric centres thickness about the sketch.
     Uses the native BaseFlangeFeatureData creation API (SOLIDWORKS 2022+).
@@ -1255,6 +1274,9 @@ def base_flange(model, sketch, thickness: float, bend_radius: float, *,
         raise ValueError("positive thickness/radius and K-factor in [0,1] required")
     if symmetric and reverse:
         raise ValueError("reverse is only meaningful for one-sided thickness")
+    if reverse_thickness and (depth is None or symmetric):
+        # closed profiles ignore native ReverseThickness (verified SW 2026 SP4.1); use reverse
+        raise ValueError("reverse_thickness applies to open profiles (depth) with one-sided thickness")
     if depth is not None and depth <= 0:
         raise ValueError("depth must be positive")
     if bend_allowance is not None and bend_deduction is not None:
@@ -1280,9 +1302,11 @@ def base_flange(model, sketch, thickness: float, bend_radius: float, *,
     data.Thickness = thickness
     data.BendRadius = bend_radius
     data.SymmetricThickness = symmetric
-    # Closed profiles: ReverseThickness changes the flag but not the
-    # geometry in SW 2026 SP4.1. ReverseDirection flips actual thickness.
+    # Closed profiles: ReverseDirection flips the thickness side; ReverseThickness has no effect.
+    # Open profiles: ReverseDirection flips the extension, ReverseThickness the material side.
     data.ReverseDirection = reverse
+    if reverse_thickness:
+        data.ReverseThickness = not data.ReverseThickness   # relative to the native default
     if depth is not None:
         data.D1EndConditionType = 0
         data.D1EndConditionDistance = depth
@@ -1393,9 +1417,13 @@ def modify_feature(model, feature, edit):
 
 
 def _marked(doc, items, mark, append=True):
+    """Select all items with mark or raise, leaving nothing selected: never a partial feature."""
     items = _as_list(items)
-    if not items or _select(doc, items, append=append, mark=mark) != len(items):
-        raise FeatureError(f"feature selection failed (mark {mark})")
+    wanted = _unique(items)
+    if not wanted or any(i is None for i in items) or _select(doc, wanted, append=append, mark=mark) != len(wanted):
+        doc.ClearSelection2(True)
+        raise FeatureError(f"feature selection failed (mark {mark}): "
+                           "an item is missing, deleted or belongs to another document")
 
 
 def _circular_sweep_selection(doc,profile,path,diameter,guides,twist,keep_normal):

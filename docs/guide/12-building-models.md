@@ -75,7 +75,7 @@ methods.
 | `chamfer(edges, distance, angle=None, *, distance2=None)` | Distance-angle (45° default) or two distances |
 | `shell(faces, thickness, outward=False)` | Hollow the part, removing the given faces |
 | `thin_extrude(sketch, depth, thickness, *, cut=False, reverse=False, merge=True, wall="center", thickness2=None)` | Thin-wall boss/cut; wall="two_side" uses independent wall thicknesses |
-| `base_flange(sketch, thickness, bend_radius, *, k_factor=0.5, symmetric=False, reverse=False, depth=None, bend_allowance=None, bend_deduction=None)` | Sheet metal base; open profile uses depth |
+| `base_flange(sketch, thickness, bend_radius, *, k_factor=0.5, symmetric=False, reverse=False, depth=None, bend_allowance=None, bend_deduction=None, reverse_thickness=False)` | Sheet metal base. Closed profile: `reverse` flips the thickness side. Open profile (needs `depth`): `reverse` flips the extension, `reverse_thickness` the material side |
 
 `edges` and `faces` can be a single entity, a list or a [query](04-model-api.md#faces-and-edges)
 (`model.edges.parallel(Z)`). Each method returns the new feature.

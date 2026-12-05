@@ -387,6 +387,26 @@ implemented: harness-driven SOLIDWORKS restart at safe boundaries above a
 memory threshold (requires making the plate chain in test_build
 contiguous, since its document spans the module).
 
+### Batch 18 — rt42
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| C01 | Native flag matrix probed (open L-profile depth 40 mm and closed 40x30 rect, ReverseDirection x ReverseThickness, getters before/after creation agree with assignment). Closed: ReverseDirection flips thickness (Z -2..0 -> 0..2), ReverseThickness no geometric effect. Open: ReverseDirection flips extension (Z 0..40 -> -40..0), ReverseThickness flips material side (box X/Y 0..20/0..30 vol 3702.65 mm3 -> -2..22 outer, 4022.65 mm3). base_flange gains reverse_thickness (toggles relative to native default; open profile only); closed or symmetric reverse_thickness rejected before native call. open_base_flange_sides 4/4 incl. rebuild. ReverseThickness is therefore not a native defect but an open-profile-only control. | Open profile with symmetric+reverse untested (still rejected); relief/bend settings (D10). |
+| C04 | No code change needed. edge.GetCurve() is already trimmed and reparameterised (quarter fillet arc [0,pi/2] while GetCurveParams3 is [pi/2,pi] etc.; seam-crossing arc params 5.236..7.330 > 2pi), so GetEndParams of the edge curve is the correct domain for geometry.edge_length and Edges._size; mixing GetCurveParams3 with GetCurve would be wrong. Verified: fillet arcs both senses = 5pi/2 mm, 120 deg seam arc = 20.944 mm, spline edge = sketch spline length within 3e-9 rel, split spline halves sum to whole within 2.3e-9 rel. edge_length_curve_domains passed. | Periodic B-spline edge and edges of imported bodies not covered. |
+| C05 | Found: Select4 on an edge of another open document returns True (selected there), so fillet([own, foreign]) created a fillet on the own edge only (silent partial feature); [foreign, own] raised a raw COM exception. _select now counts what landed in doc's own SelectionManager, drops repeats by COM identity, treats Select exceptions as failure, and also selects bodies; _marked rejects None items and clears the selection on failure. Body scope (extrude/cut/thicken) and _select_bodies go through _marked. selection_rejects_foreign_and_partial: four failing combinations and a foreign body scope raise FeatureError with no feature added and nothing selected; repeated edge is one selection and fillet succeeds. | Assembly component entities across documents, drawing views not covered. |
+| C06 | Boss feature scope with merge=False probed: identical bodies with and without scope (scope ignored natively). extrude and thicken now reject bodies with merge=False before native access (offline tests). | Remaining mode-specific arguments (selected contours, other features' scope) not re-audited this batch. |
+
+Runtime rt42: completeness-batch18 build, python/swpy hashes verified;
+model.py updated in place before any rt42 evidence (base_flange
+forwarding), all hashes re-verified, SOLIDWORKS restarted. Offline tests
+54/54. New live cases 6/6. Selection-affected live subset on rt42
+(fillet/chamfer/scope/thicken/body selection/combine/patterns/mirror/
+mates/sweep/loft/flanges/shell/simple hole/split/compat): 101 passed,
+2 failed; both failures were assembly chain cases whose prerequisites
+(save_and_export, revolve) the -k filter deselected (plate.path empty).
+Full plate chain rerun in order: 18/18 passed. Full suite not rerun
+(per user: test changed code only).
+
 | ID | API / observed condition | Required work / acceptance |
 | --- | --- | --- |
 | C01 | B: base_flange: ReverseThickness can be assigned but produces the same -2..0 mm bounds as False. SymmetricThickness=True gives -1..1 mm. | Compare getter after assignment, after creation and after ModifyDefinition; determine setting order, orientation convention or native limitation. Only expose reverse after verifying opposite bounds and rebuild. |

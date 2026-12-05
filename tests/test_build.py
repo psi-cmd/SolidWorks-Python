@@ -2399,3 +2399,89 @@ def test_type_checks(r):
     assert r("plate.is_part, plate.is_assembly, plate.is_drawing") == [True, False, False]
     msg = r("try:\n    plate.components()\n    m = 'no error'\nexcept TypeError as e:\n    m = str(e)\nm")
     assert "is not an assembly" in msg
+
+
+# -- Batch 18: C01 open-profile flange sides, C04 edge length domains, C05 foreign/partial selection
+
+@pytest.mark.parametrize("reverse,reverse_thickness,box,volume", [
+    (False, False, [0, 0, 0, 20, 30, 40], 3702.654824574366),
+    (False, True, [0, -2, 0, 22, 30, 40], 4022.654824574366),
+    (True, False, [0, 0, -40, 20, 30, 0], 3702.654824574366),
+    (True, True, [0, -2, -40, 22, 30, 0], 4022.654824574366),
+])
+def test_open_base_flange_sides(r, reverse, reverse_thickness, box, volume):
+    r(NEW_PART.format(name="openside") + "opened.append(openside)\n"
+      "with openside.sketch(openside.planes.front) as s:\n"
+      "    s.line((0,0),(20*mm,0))\n    s.line((20*mm,0),(20*mm,30*mm))\n"
+      f"f=openside.base_flange(s,2*mm,3*mm,depth=40*mm,reverse={reverse!r},reverse_thickness={reverse_thickness!r})")
+    assert r("f.GetTypeName2()") == "SMBaseFlange"
+    assert r("[v/mm for v in openside.bodies()[0].GetBodyBox()]") == pytest.approx(box, abs=1e-6)
+    assert r("openside.mass['volume']/mm**3") == pytest.approx(volume, rel=1e-6)
+    assert r("openside.doc.ForceRebuild3(False)") is True
+    assert r("[v/mm for v in openside.bodies()[0].GetBodyBox()]") == pytest.approx(box, abs=1e-6)
+
+
+def test_edge_length_curve_domains(r):
+    # edge.GetCurve() is already trimmed and reparameterised; GetCurveParams3 is in the base curve's
+    # domain (may exceed 2*pi across the seam). Lengths must come from the curve's own end params.
+    a0, a1, rad = math.radians(-60), math.radians(60), .01
+    p0 = (rad * math.cos(a0), rad * math.sin(a0))
+    p1 = (rad * math.cos(a1), rad * math.sin(a1))
+    r(NEW_PART.format(name="edgedom") + "opened.append(edgedom)\n"
+      "from swpy import geometry as geo\n"
+      "with edgedom.sketch(edgedom.planes.front) as s:\n    s.rect((0,0),40*mm,30*mm)\n"
+      "edgedom.extrude(s,20*mm)\n"
+      "edgedom.fillet(edgedom.edges.parallel(Z),5*mm)\n"
+      "arcs=[e for e in edgedom.edges if e.GetCurve().IsCircle()]\n"
+      "senses=sorted({e.GetCurveParams3().Sense for e in arcs})\n"
+      "quarter=sorted({round(geo.edge_length(e)/mm,6) for e in arcs})\n"
+      "sizes=sorted({round(edgedom.edges._size(e)/mm,6) for e in arcs})")
+    assert r("senses") == [False, True]
+    assert r("quarter") == pytest.approx([math.pi * 5 / 2])
+    assert r("sizes") == pytest.approx([math.pi * 5 / 2])
+    r(NEW_PART.format(name="seamarc") + "opened.append(seamarc)\n"
+      f"with seamarc.sketch(seamarc.planes.front) as s:\n    s.arc((0,0),{p0!r},{p1!r})\n    s.line({p1!r},{p0!r})\n"
+      "seamarc.extrude(s,5*mm)\n"
+      "seam=[e for e in seamarc.edges if e.GetCurve().IsCircle()]\n"
+      "seam_params=[max(e.GetCurveParams3().UMinValue,e.GetCurveParams3().UMaxValue) for e in seam]\n"
+      "seam_len=[geo.edge_length(e) for e in seam]")
+    assert max(r("seam_params")) > 2 * math.pi
+    assert r("seam_len") == pytest.approx([rad * (a1 - a0)] * 2)
+    pts = [(0, 0), (.01, .006), (.02, -.004), (.035, .003)]
+    r(NEW_PART.format(name="splitspl") + "opened.append(splitspl)\n"
+      f"with splitspl.sketch(splitspl.planes.front) as s:\n    spl=s.spline({pts!r})\n"
+      f"    s.line({pts[-1]!r},(.035,-.02))\n    s.line((.035,-.02),(0,-.02))\n    s.line((0,-.02),{pts[0]!r})\n"
+      "sketch_len=spl.GetLength()\n"
+      "splitspl.extrude(s,10*mm)\n"
+      "whole=sorted(geo.edge_length(e) for e in splitspl.edges if not e.GetCurve().IsLine())\n"
+      "with splitspl.sketch(splitspl.planes.top) as k:\n    k.line((.0175,-.05),(.0175,.05))\n"
+      "splitspl.split_line(k,splitspl.faces.where(lambda f: not f.GetSurface().IsPlane()),both=True)\n"
+      "parts=sorted(geo.edge_length(e) for e in splitspl.edges if not e.GetCurve().IsLine())")
+    total = r("sketch_len")
+    whole = r("whole")
+    assert whole == pytest.approx([total] * 2, rel=1e-7)     # sketch vs body curve: ~3e-9 apart
+    parts = r("parts")
+    assert len(parts) == 4 and parts[0] + parts[2] == pytest.approx(whole[0], rel=1e-7)
+    assert parts[1] + parts[3] == pytest.approx(whole[0], rel=1e-7)   # split curves re-approximated
+
+
+def test_selection_rejects_foreign_and_partial(r):
+    r(NEW_PART.format(name="own") + "opened.append(own)\n"
+      "with own.sketch(own.planes.front) as s:\n    s.rect((0,0),20*mm,20*mm)\nown.extrude(s,10*mm)\n"
+      + NEW_PART.format(name="other") + "opened.append(other)\n"
+      "with other.sketch(other.planes.front) as so:\n    so.rect((0,0),20*mm,20*mm)\nother.extrude(so,10*mm)\n"
+      "mine=own.edges.parallel(Z)[0]; theirs=other.edges.parallel(Z)[0]\n"
+      "sw.ActivateDoc3(own.title,False,0,0)\n"
+      "def state(m):\n    return (len(m.features()), m.doc.SelectionManager.GetSelectedObjectCount2(-1))\n"
+      "def attempt(call):\n    try:\n        call()\n    except FeatureError as e:\n        return str(e)\n    return 'no error'\n"
+      "before=state(own)")
+    for call in ["own.fillet([mine,theirs],2*mm)", "own.fillet([theirs,mine],2*mm)",
+                 "own.chamfer([mine,None],1*mm)", "own.fillet([mine,mine,theirs],2*mm)"]:
+        msg = r(f"attempt(lambda: {call})")
+        assert msg.startswith("feature selection failed"), (call, msg)
+        assert r("state(own)") == [r("before")[0], 0], call   # no partial feature, nothing left selected
+    r("with own.sketch(own.planes.top) as t:\n    t.rect((0,5*mm),4*mm,4*mm)\nafter_sketch=state(own)")
+    msg = r("attempt(lambda: own.extrude(t,5*mm,bodies=other.bodies()))")
+    assert msg.startswith("feature selection failed"), msg
+    assert r("state(own)") == [r("after_sketch")[0], 0]
+    assert r("own.fillet([mine,mine],2*mm).GetTypeName2()") == "Fillet"   # repeats are one selection

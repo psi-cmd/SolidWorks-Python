@@ -767,16 +767,18 @@ class Model:
     def base_flange(self, sketch, thickness: float, bend_radius: float, *,
                     k_factor: float = 0.5, symmetric: bool = False, reverse: bool = False,
                     depth: float | None = None, bend_allowance: float | None = None,
-                    bend_deduction: float | None = None) -> "IFeature":
+                    bend_deduction: float | None = None, reverse_thickness: bool = False) -> "IFeature":
         """Sheet-metal base flange; thickness/radius/depth in metres.
         K-factor is dimensionless; symmetric centres thickness about the sketch.
-        Open profiles require depth; reverse controls extension direction.
+        Open profiles require depth; reverse flips the extension direction and
+        reverse_thickness the side of the sketch the material lies on.
         For closed profiles reverse flips thickness. Explicit bend allowance
         or deduction replaces K-factor calculation (m)."""
         from swpy import build
         return build.base_flange(self, sketch, thickness, bend_radius,
                                  k_factor=k_factor, symmetric=symmetric, reverse=reverse,
-                                 depth=depth, bend_allowance=bend_allowance, bend_deduction=bend_deduction)
+                                 depth=depth, bend_allowance=bend_allowance, bend_deduction=bend_deduction,
+                                 reverse_thickness=reverse_thickness)
 
     def helix(self, sketch, pitch: float | None = None, revolutions: float | None = None, *,
               clockwise: bool = True, reverse: bool = False,
