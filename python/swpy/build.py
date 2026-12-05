@@ -10,12 +10,64 @@
 
 Used through `Model` methods; see docs/guide/12-building-models.md.
 """
+import math
 from typing import Literal
 from swpy import swconst as _c
 
 
 class FeatureError(RuntimeError):
     """SOLIDWORKS refused to create a feature (most API calls fail silently - SwPy raises instead)."""
+
+
+def gear_outline(module, teeth, *, pressure_angle=math.radians(20), addendum=1.0, dedendum=1.25,
+                 rotation=0.0, points=8):
+    """Closed outline of a standard involute spur gear around the origin, as drawing steps:
+    ("spline", [p...]) for flanks (radial below the base circle, no undercut modelled) and
+    ("arc", start, end) counter-clockwise about the origin for tips and roots.
+
+    addendum/dedendum are multiples of the module. Tooth 0 is centred on angle `rotation` (rad).
+    An internal gear's tooth spaces are the same outline with addendum and dedendum swapped."""
+    if module <= 0 or addendum <= 0 or dedendum <= 0:
+        raise ValueError("module, addendum and dedendum must be positive")
+    if not isinstance(teeth, int) or teeth < 6:
+        raise ValueError("teeth must be an integer >= 6")
+    if not 0 < pressure_angle < math.pi / 2 or not isinstance(points, int) or points < 3:
+        raise ValueError("pressure_angle must be in (0, pi/2) and points an integer >= 3")
+    r = module * teeth / 2
+    rb, ra, rf = r * math.cos(pressure_angle), r + addendum * module, r - dedendum * module
+    if rf <= 0 or ra <= rb:
+        raise ValueError("root radius must be positive and the tip above the base circle")
+
+    def inv(a):
+        return math.tan(a) - a
+
+    def half(rho):                                   # half angular tooth thickness at radius rho
+        return math.pi / (2 * teeth) + inv(pressure_angle) - inv(math.acos(min(1.0, rb / rho)))
+
+    r0, pitch = max(rb, rf), 2 * math.pi / teeth
+    if half(ra) <= 0 or pitch / 2 - half(r0) <= 0:
+        raise ValueError("pointed teeth or no tooth space: check module, teeth, addendum and dedendum")
+
+    def at(rho, angle):
+        return (rho * math.cos(angle), rho * math.sin(angle))
+
+    # Even spacing along the flank (involute arc length grows with t^2): uniform t crowds the points at
+    # the base-circle cusp and the interpolating spline overshoots there.
+    t0, ta = (r0 / rb) ** 2 - 1, (ra / rb) ** 2 - 1
+    radii = [rb * math.sqrt(1 + t0 + (ta - t0) * i / (points - 1)) for i in range(points)]
+    # Below the base circle the flank continues radially; it stays in the same spline (the involute
+    # leaves the base circle radially) - a separate line there lets the spline loop at the cusp.
+    radial = [rf, (rf + rb) / 2] if rf < rb else []
+    steps = []
+    for k in range(teeth):
+        c = rotation + k * pitch
+        steps.append(("spline", [at(rho, c - half(r0)) for rho in radial] +
+                      [at(rho, c - half(rho)) for rho in radii]))
+        steps.append(("arc", at(ra, c - half(ra)), at(ra, c + half(ra))))
+        steps.append(("spline", [at(rho, c + half(rho)) for rho in reversed(radii)] +
+                      [at(rho, c + half(r0)) for rho in reversed(radial)]))
+        steps.append(("arc", at(rf, c + half(r0)), at(rf, c + pitch - half(r0))))
+    return steps
 
 
 def _check(feature, what, hint=""):
@@ -207,6 +259,19 @@ class Sketch:
             raise FeatureError("sketch polygon failed")
         self.segments.extend(segments)
         return segments
+
+    def gear(self, center, module, teeth, **options):
+        """Closed involute spur gear outline (see gear_outline for options); returns the segments.
+        For an internal gear, cut gear(..., addendum=1.25, dedendum=1.0) from a ring."""
+        cx, cy = center
+
+        def p(q):
+            return (cx + q[0], cy + q[1])
+        out = []
+        for kind, *data in gear_outline(module, teeth, **options):
+            out.append(self.spline([p(q) for q in data[0]]) if kind == "spline"
+                       else self.arc(center, p(data[0]), p(data[1])))
+        return out
 
     def to_sketch(self, point):
         """Transform a model-space 3D point to sketch-space 3D coordinates."""

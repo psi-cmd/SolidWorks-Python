@@ -45,6 +45,7 @@ coordinates** `(x, y)` in metres; entities are placed exactly (no snapping).
 | `s.spline(points, natural=True)` | Interpolating spline |
 | `s.ellipse(center, major, minor)` | Ellipse by axis endpoints |
 | `s.polygon(center, vertex, sides, inscribed=True)` | Regular polygon |
+| `s.gear(center, module, teeth, *, pressure_angle=20°, addendum=1.0, dedendum=1.25, rotation=0, points=8)` | Closed involute spur gear outline (flank splines, tip and root arcs; no undercut). Internal gear: cut `addendum=1.25, dedendum=1.0` from a ring. The pure outline is `swpy.build.gear_outline` |
 | `s.project(items, chain=False, inner_loops=False)` | Native Convert Entities projection |
 | `s.constrain(items, kind)` | Geometric sketch relation by native enum or name (e.g. horizontal, tangent, coincident) |
 | `s.offset(items, distance, both=False, chain=False, construction=False, dimensions=False)` | Native sketch offset; returns new segments |

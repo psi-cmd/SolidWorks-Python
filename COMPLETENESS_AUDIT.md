@@ -76,7 +76,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | ID | API | Status | Last | Remaining |
 | --- | --- | --- | --- | --- |
 | S01 P1 | line, centerline, circle, arc, rect, corner_rect, polyline, point | untouched | — | Clockwise major/minor arcs, degenerate endpoints, open polyline, off-origin/other planes. |
-| S02 P1 | spline, ellipse, polygon, equation_curve | partial | B16 | Other equation expressions, equation editing, error recovery, reference/global expressions, changed document units. |
+| S02 P1 | spline, ellipse, polygon, equation_curve, gear | partial | B16, B20 | Gear: undercut, profile shift, helical; other equation expressions, equation editing, error recovery, reference/global expressions, changed document units. |
 | S03 P1 | Sketch3D | untouched | — | Spatial spline, constraints, construction, transforms; spatial arc/circle; 3D dimensions. |
 | S04 P1 | to_sketch / to_model | untouched | — | Offset/rotated planar face, 3D identity, inverse consistency. |
 | S05 P1 | project (SketchUseEdge3) | untouched | — | chain=True, face with holes, multiple selections, transformed sketches. |
@@ -598,6 +598,27 @@ feature errors, rebuild True. Plugin issues found on the way are fixed first.
 
 Runtime rt43: hashes verified, registered, SOLIDWORKS restarted. Live:
 test_rib + new case 2/2; housing script on rt43 identical volume.
+
+### Batch 20 — rt44 (gearbox batch A)
+
+Task: the three gears (sun z=24, planet z=20, internal z=64, m=1) had no
+sketch support for involute teeth. Parts built in
+examples/competition/batch_a.py (8 parts, each one body, no feature errors,
+rebuild True; mass vs parts table: sun 8.03/8.556 g, planet 5.34/5.23,
+internal 24.64/24.113, input shaft 71.6/68, output shaft 87.4/89, bushing
+14.56/14, planet shaft 3.53/4; seal ring 6.79 vs table 1 g is inconsistent
+with its own drawing (dia 42/30 x 8) and left as drawn). Sun gear volume
+equals the analytic value (7.0412 cm3: gear outline area, hub, straight-sided
+spline bore).
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| S02 | gear_outline (pure math: involute flanks, tip and root arcs, radial flank below the base circle) and Sketch.gear; internal gears by cutting the outline with addendum/dedendum swapped. Found while verifying: with uniform involute parameter and a separate radial line, the interpolating spline overshoots at the base-circle cusp (volume error up to +5.8e-4, not converging with more points). Fixed by arc-length spacing and one spline per flank including the radial part: errors 1e-5..5e-5 for 5..24 points, z=20/24/64. Offline: closure, root/tip radii, tooth thickness pi*m/2 at the pitch circle (rel 1e-5), argument rejection (12 cases). Live gear_external_and_internal: z=24 extrusion and z=64 ring vs dense polygon of the same outline within 1e-4. | Undercut and profile shift not modelled; helical gears; tip/root fillets. |
+
+Runtime rt44: hashes verified, registered, SOLIDWORKS restarted; on rt44
+(installed package, not dev override): gear + rib live cases 3/3. Offline
+66/66. Gear iterations ran with the harness dev override
+(SWPY_PACKAGE_DIR) instead of one runtime per iteration.
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

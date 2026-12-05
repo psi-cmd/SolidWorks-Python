@@ -338,6 +338,39 @@ def test_rib(r):
     assert r("(ribpart.mass['volume']-before)/mm**3") == pytest.approx(2828.8887286,abs=.05)
 
 
+GEAR_AREA = (
+    "import math\nfrom swpy.build import gear_outline\n"
+    "def gear_area(m, z, **kw):\n"
+    "    pts = []\n"
+    "    for kind, *d in gear_outline(m, z, points=400, **kw):\n"
+    "        if kind == 'arc':\n"
+    "            r = math.hypot(*d[0]); a0 = math.atan2(d[0][1], d[0][0]); a1 = math.atan2(d[1][1], d[1][0])\n"
+    "            a1 += 2 * math.pi if a1 < a0 else 0\n"
+    "            pts += [(r * math.cos(a0 + (a1 - a0) * i / 400), r * math.sin(a0 + (a1 - a0) * i / 400)) for i in range(400)]\n"
+    "        else:\n"
+    "            pts += list(d[0] if kind == 'spline' else d)[:-1]\n"
+    "    return abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]))) / 2\n")
+
+
+def test_gear_external_and_internal(r):
+    # Volumes against a dense polygon of the same outline: flanks, tip/root arcs and closure as drawn.
+    r(NEW_PART.format(name="gearpart") + "opened.append(gearpart)\n" + GEAR_AREA +
+      "with gearpart.sketch(gearpart.planes.top) as s:\n    s.gear((0, 0), 1 * mm, 24)\n"
+      "gearpart.extrude(s, 10 * mm)\n"
+      "ext = (gearpart.mass['volume'], gear_area(1 * mm, 24) * 10 * mm, len(s.segments))\n"
+      "with gearpart.sketch(gearpart.planes.front) as s:\n    s.circle((0, 0), 37 * mm)\n"
+      "    s.gear((0, 0), 1 * mm, 64, addendum=1.25, dedendum=1.0, rotation=math.pi / 64)\n"
+      "gearpart.extrude(s, 5 * mm, merge=False)\n"
+      "ring = gearpart.mass['volume'] - ext[0]\n"
+      "inner = (ring, (math.pi * (37 * mm) ** 2 - gear_area(1 * mm, 64, addendum=1.25, dedendum=1.0)) * 5 * mm)")
+    vol, expected, segments = r("ext")
+    assert segments == 24 * 4                       # two flank splines, tip and root arcs per tooth
+    assert vol == pytest.approx(expected, rel=1e-4)   # 8-point splines vs exact involute: ~3e-5
+    ring, expected = r("inner")
+    assert ring == pytest.approx(expected, rel=1e-4)
+    assert r("[f.GetErrorCode2()[0] for f in gearpart.features()[-4:]]") == [0, 0, 0, 0]
+
+
 def test_rib_material_side_follows_line_direction(r):
     # The same rib drawn end-to-start: the native side misses the body; the default (None) flips it,
     # an explicit side is honoured and fails cleanly without leaving a feature behind.

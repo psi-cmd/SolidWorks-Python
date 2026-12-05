@@ -155,6 +155,45 @@ def test_as_list():
     assert build._as_list(proxy) == [proxy]
 
 
+def _ends(step):
+    kind, *data = step
+    return (data[0][0], data[0][-1]) if kind == "spline" else (data[0], data[1])
+
+
+@pytest.mark.parametrize("teeth", [20, 24, 64])
+def test_gear_outline_closed_and_sized(teeth):
+    m = .001
+    steps = build.gear_outline(m, teeth)
+    for a, b in zip(steps, steps[1:] + steps[:1]):        # each step starts where the previous ended
+        assert _ends(a)[1] == pytest.approx(_ends(b)[0], abs=1e-12)
+    radii = [math.hypot(*q) for s in steps for q in _ends(s)]
+    assert min(radii) == pytest.approx(m * (teeth / 2 - 1.25))
+    assert max(radii) == pytest.approx(m * (teeth / 2 + 1))
+    assert [s[0] for s in steps] == ["spline", "arc"] * 2 * teeth
+
+
+@pytest.mark.parametrize("teeth", [20, 24])
+def test_gear_tooth_thickness_at_pitch_circle(teeth):
+    # Standard tooth: arc thickness pi*m/2 on the pitch circle, from the flank points themselves.
+    m, r = .001, .001 * teeth / 2
+    flank = build.gear_outline(m, teeth, points=400)
+    flank = next(s[1] for s in flank if s[0] == "spline")      # root -> tip, radial part first
+    (r1, a1), (r2, a2) = next(((math.hypot(*p), math.atan2(p[1], p[0])), (math.hypot(*q), math.atan2(q[1], q[0])))
+                              for p, q in zip(flank, flank[1:]) if math.hypot(*p) <= r <= math.hypot(*q))
+    half = -(a1 + (a2 - a1) * (r - r1) / (r2 - r1))
+    assert 2 * half * r == pytest.approx(math.pi * m / 2, rel=1e-5)
+
+
+@pytest.mark.parametrize("args,kw", [
+    ((0, 20), {}), ((.001, 5), {}), ((.001, 20.0), {}), ((.001, 20), {"points": 2}),
+    ((.001, 20), {"pressure_angle": 0}), ((.001, 20), {"addendum": 3}),   # pointed teeth
+    ((.001, 6), {"dedendum": 4}),                                         # root radius <= 0
+])
+def test_gear_outline_rejects(args, kw):
+    with pytest.raises(ValueError):
+        build.gear_outline(*args, **kw)
+
+
 @pytest.mark.parametrize("call", [
     lambda m: build.revolve(m, object(), thickness=.002, wall="two_side"),
     lambda m: build.revolve(m, object(), thickness2=.001),
