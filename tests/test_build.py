@@ -1898,6 +1898,59 @@ def test_assembly_interference_overlap_and_touch(r):
     assert r("[(sorted(x['components']),x['volume']) for x in touch]") == [[["clashpart-1","clashpart-2"],0.0]]
 
 
+def test_assembly_neighbours_gap_contact_overlap(r):
+    r(NEW_PART.format(name="nbpart")+"opened.append(nbpart)\n"
+      "with nbpart.sketch(nbpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "nbpart.extrude(s,.04)\npath=nbpart.save(os.path.join(out,'nbpart.SLDPRT'))\n"
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "nbasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(nbasm)\n"
+      "a=nbasm.add_component(path)\nb=nbasm.add_component(path,at=(.1,0,0))\n"
+      "from System import Array,Double\n"
+      "def shift(dx,dy=0):\n"
+      "    d=list(a.Transform2.ArrayData)\n    d[9]+=dx\n    d[10]+=dy\n"
+      "    nbasm.transform_component(b,sw.GetMathUtility().CreateTransform(Array[Double](d)))\n"
+      "def rows():\n"
+      "    return [(sorted(x['components']),x['kind'],round(x['distance']/mm,4),round(x['volume']/mm**3,3),\n"
+      "             {n:(f['type'],f.get('normal')) for n,f in zip(x['components'],x['faces'])}) for x in nbasm.neighbours(2*mm)]\n"
+      "def patches():\n"
+      "    return [[{n:(f['type'],f.get('normal')) for n,f in zip(x['components'],p['faces'])} for p in x['patches']]\n"
+      "            for x in nbasm.neighbours(2*mm,patches=True)]\n"
+      "shift(.0205)\ngap=rows()\nshift(.02)\ntouch=rows()\ntouch_patches=patches()\n"
+      "shift(.02,.03)\nedge=rows()\nedge_patches=patches()\n"
+      "shift(.01)\noverlap=rows()\nshift(.03)\nfar=rows()")
+    names = ["nbpart-1", "nbpart-2"]
+    # a's +X face looks at b's -X face across the 0.5 mm gap
+    assert r("gap") == [[names, "gap", 0.5, 0.0, {"nbpart-1": ["plane", [1.0, 0.0, 0.0]],
+                                                 "nbpart-2": ["plane", [-1.0, 0.0, 0.0]]}]]
+    assert r("[x[:4] for x in touch]") == [[names, "contact", 0.0, 0.0]]
+    # the faces lying on each other: a's +X on b's -X, nothing else
+    assert r("touch_patches") == [[{"nbpart-1": ["plane", [1.0, 0.0, 0.0]], "nbpart-2": ["plane", [-1.0, 0.0, 0.0]]}]]
+    # corner to corner the blocks touch along one edge only: distance 0, no face pair lies on another
+    # (the +X face meets the -Y face, and level faces facing the same way are flush, not in contact)
+    assert r("[x[:3] for x in edge]") == [[names, "contact", 0.0]]
+    assert r("edge_patches") == [[]]
+    assert r("[x[:4] for x in overlap]") == [[names, "overlap", 0.0, 12000.0]]
+    assert r("far") == []
+
+
+def test_clearance_manager_cast_and_component_array(r):
+    """IClearanceVerificationMgr is newer than the generated Cast table, and SetComponentsOrFacesToCheck
+    only registers a dispatch array."""
+    r(NEW_PART.format(name="clrpart")+"opened.append(clrpart)\n"
+      "with clrpart.sketch(clrpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "clrpart.extrude(s,.04)\npath=clrpart.save(os.path.join(out,'clrpart.SLDPRT'))\n"
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "clrasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(clrasm)\n"
+      "a=clrasm.add_component(path)\nb=clrasm.add_component(path,at=(.1,0,0))\n"
+      "mgr=clrasm.doc.as_('IAssemblyDoc').ClearanceVerificationManager\n"
+      "mgr.IgnoreClearanceEqualToSpecifiedValue=True\nset_ok=mgr.SetComponentsOrFacesToCheck([a,b],None)\n"
+      "got=mgr.GetComponentsOrFacesToCheck()")
+    assert r("mgr.interfaces") == ["IClearanceVerificationMgr"]
+    assert r("mgr.IgnoreClearanceEqualToSpecifiedValue") is True
+    assert r("set_ok") == [True, 0]
+    assert r("sorted(c.Name2 for c in got)") == ["clrpart-1", "clrpart-2"]
+
+
 @pytest.mark.parametrize("flip", [False, True])
 def test_gear_mate_ratio_and_sense(r, flip):
     tag = "same" if flip else "opposite"

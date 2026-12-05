@@ -124,6 +124,170 @@ def interference(model, *, coincident=False):
     return sorted(found, key=lambda row: -row["volume"])
 
 
+def _component_faces(component):
+    r = component.GetBodies3(_c.swBodyType_e.swSolidBody, None)
+    bodies = r[0] if isinstance(r, tuple) else r
+    return [f for b in bodies or [] for f in b.GetFaces() or []]
+
+
+def _face_at(component, point, mu):
+    """Face of the component nearest to an assembly-space point, described in assembly space.
+    Component bodies report part coordinates, so the point goes in and the geometry comes out through
+    the component transform."""
+    t = component.Transform2
+    q = mu.CreatePoint(list(point)).MultiplyTransform(t.Inverse()).ArrayData
+    best, best_d = None, math.inf
+    for f in _component_faces(component):
+        p = f.GetClosestPointOn(*q)
+        if p is None:
+            continue
+        d = math.dist(p[:3], q)
+        if d < best_d:
+            best, best_d = f, d
+    return None if best is None else _describe_face(best, t, mu)
+
+
+def _assembly_vector(v, t, mu):
+    return tuple(round(x, 9) + 0.0 for x in mu.CreateVector(list(v)).MultiplyTransform(t).ArrayData)
+
+
+def _describe_face(face, t, mu):
+    s = face.GetSurface()
+    if s.IsPlane():
+        return {"type": "plane", "normal": _assembly_vector(face.Normal, t, mu)}
+    if s.IsCylinder():
+        p = s.CylinderParams
+        origin = tuple(round(x, 9) + 0.0 for x in mu.CreatePoint(list(p[:3])).MultiplyTransform(t).ArrayData)
+        return {"type": "cylinder", "radius": p[6], "axis": _assembly_vector(p[3:6], t, mu), "origin": origin}
+    if s.IsCone():
+        return {"type": "cone", "axis": _assembly_vector(s.ConeParams[3:6], t, mu)}
+    return {"type": "other"}
+
+
+def _face_boxes(component, mu, near, within):
+    """(face, assembly-space box) for the faces of a component whose box comes within `within` of `near`."""
+    t, out = component.Transform2, []
+    for f in _component_faces(component):
+        b = f.GetBox()
+        pts = [mu.CreatePoint([x, y, z]).MultiplyTransform(t).ArrayData
+               for x in (b[0], b[3]) for y in (b[1], b[4]) for z in (b[2], b[5])]
+        box = [min(p[k] for p in pts) for k in range(3)] + [max(p[k] for p in pts) for k in range(3)]
+        if not _apart(box, near, within):
+            out.append((f, box))
+    return out
+
+
+def _apart(ba, bb, within):
+    return bool(ba and bb) and any(ba[k] - within > bb[k + 3] or bb[k] - within > ba[k + 3] for k in range(3))
+
+
+def _outward_normal(face, point, t, mu):
+    """Unit normal pointing out of the material at an assembly-space point on the face, in assembly
+    space. ISurface.EvaluateAtPoint gives the surface normal first; the face's outward normal is its
+    reverse when FaceInSurfaceSense() is True (checked against IFace2.Normal on every planar face of a
+    33-part assembly; cylinder bores then point to the axis, shaft faces away from it)."""
+    q = mu.CreatePoint(list(point)).MultiplyTransform(t.Inverse()).ArrayData
+    ev = face.GetSurface().EvaluateAtPoint(*q)
+    if ev is None:
+        return None
+    sign = -1.0 if face.FaceInSurfaceSense() else 1.0
+    return mu.CreateVector([sign * v for v in ev[:3]]).MultiplyTransform(t).Normalise().ArrayData
+
+
+def _on_face(face, point, t, mu, tol):
+    q = mu.CreatePoint(list(point)).MultiplyTransform(t.Inverse()).ArrayData
+    c = face.GetClosestPointOn(*q)
+    return c is not None and math.dist(c[:3], q) <= tol
+
+
+def _inside_both(f1, t1, f2, t2, p, n, mu, step=1e-5, tol=1e-7):
+    """Some point at or within `step` of p, in the tangent plane of normal n, lies strictly inside both
+    faces (every point step/4 around it is on each face). Faces that only share a boundary line, such as
+    two coplanar end faces meeting corner to corner, have no such point."""
+    a = (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0)
+    u = (n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0])
+    lu = math.sqrt(sum(x * x for x in u))
+    u = tuple(x / lu for x in u)
+    v = (n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0])
+
+    def at(c, r, k):
+        ang = math.pi * k / 4
+        return tuple(c[i] + r * (math.cos(ang) * u[i] + math.sin(ang) * v[i]) for i in range(3))
+    for c in [tuple(p)] + [at(p, step, k) for k in range(8)]:
+        ring = [at(c, step / 4, k) for k in range(0, 8, 2)]
+        if all(_on_face(f, q, t, mu, tol) for f, t in ((f1, t1), (f2, t2)) for q in ring):
+            return True
+    return False
+
+
+def _patches(model, a, b, mu, contact):
+    """Face pairs of two touching components that lie on each other: within `contact`, with opposite
+    outward normals at the closest point, and sharing an interior point. Faces that only meet along an
+    edge line read distance 0 too, and flush faces (level, facing the same way) are parallel without
+    touching."""
+    fa = _face_boxes(a, mu, b.GetBox(False, False), contact)
+    fb = _face_boxes(b, mu, a.GetBox(False, False), contact)
+    ta, tb, out = a.Transform2, b.Transform2, []
+    for f1, b1 in fa:
+        e1 = a.GetCorresponding(f1)
+        for f2, b2 in fb:
+            if _apart(b1, b2, contact):
+                continue
+            d, p1, p2 = model.doc.ClosestDistance(e1, b.GetCorresponding(f2))
+            if d < 0 or d > contact:
+                continue
+            n1, n2 = _outward_normal(f1, p1, ta, mu), _outward_normal(f2, p2, tb, mu)
+            if n1 is None or n2 is None or sum(x * y for x, y in zip(n1, n2)) > -1 + 1e-6:
+                continue
+            if not _inside_both(f1, ta, f2, tb, p1, n1, mu, tol=max(contact, 1e-7)):
+                continue
+            out.append({"faces": (_describe_face(f1, ta, mu), _describe_face(f2, tb, mu)), "point": tuple(p1)})
+    return out
+
+
+def neighbours(model, within=2e-3, *, contact=1e-6, patches=False):
+    """Every pair of visible top-level components whose bodies come within `within` (m) of each other,
+    with the native closest distance: {"components": (a, b), "kind": "overlap" | "contact" | "gap",
+    "distance": m, "volume": m3 (interference volume, overlaps only), "points": (pa, pb),
+    "faces": (face_a, face_b)}, nearest first. A face is described in assembly space at its closest
+    point: {"type": "plane", "normal"}, {"type": "cylinder", "radius", "axis", "origin"}, {"type": "cone", "axis"}
+    or {"type": "other"}; plane-plane pairs are axial stops, cylinder-cylinder pairs radial fits.
+    Overlaps come from interference detection (the closest distance of overlapping bodies is 0);
+    "contact" is a distance of at most `contact` (m). One closest point pair per component pair: a
+    second contact between the same two components is not in "faces"; patches=True adds to every
+    contact and overlap row "patches": [{"faces": (face_a, face_b), "point"}], one per pair of faces
+    lying on each other (within `contact`, opposite outward normals), e.g. a shaft in a bushing reads
+    the bore cylinder and the flange face separately."""
+    from swpy import _host
+    _assembly(model)
+    mu = _host._sw.GetMathUtility()
+    comps = [c for c in components(model) if not c.IsSuppressed() and c.Visible and _component_faces(c)]
+    boxes = {c.Name2: c.GetBox(False, False) for c in comps}
+    volumes = {}
+    for row in interference(model):
+        key = frozenset(row["components"])
+        volumes[key] = volumes.get(key, 0.0) + row["volume"]
+    out = []
+    for i, a in enumerate(comps):
+        ba = boxes[a.Name2]
+        for b in comps[i + 1:]:
+            bb = boxes[b.Name2]
+            if _apart(ba, bb, within):
+                continue
+            d, pa, pb = model.doc.ClosestDistance(a, b)
+            if d < 0 or d > within:
+                continue
+            volume = volumes.get(frozenset((a.Name2, b.Name2)), 0.0)
+            kind = "overlap" if volume > 0 else "contact" if d <= contact else "gap"
+            pa, pb = tuple(pa), tuple(pb)
+            row = {"components": (a.Name2, b.Name2), "kind": kind, "distance": d, "volume": volume,
+                   "points": (pa, pb), "faces": (_face_at(a, pa, mu), _face_at(b, pb, mu))}
+            if patches and kind != "gap":
+                row["patches"] = _patches(model, a, b, mu, contact)
+            out.append(row)
+    return sorted(out, key=lambda row: (row["distance"], -row["volume"]))
+
+
 def component_planes(component):
     """Front/Top/Right planes of a component (by position, in assembly context) - for mates."""
     from swpy.model import Planes

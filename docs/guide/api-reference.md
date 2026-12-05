@@ -68,6 +68,7 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `mate(a, b, kind, align, flip, distance, angle, ratio=None)`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`) |
 | `bom(top_level=True)` | Bill of materials |
 | `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
+| `neighbours(within=2e-3, *, contact=1e-6, patches=False)` | Component pairs within `within` (m): kind overlap/contact/gap, closest distance, points, face type at each point (plane normal / cylinder axis and origin), nearest first; `patches=True` lists every pair of faces lying on each other for touching pairs |
 | `create_drawing(template=None, views="standard")`, `add_view(...)`, `sheets()`, `views()` | Drawings |
 | `save(path=None)`, `export(path, all_sheets=True)` | Save / save a copy in another format |
 | `batch(rebuild=True)` | Context manager: freeze graphics and the feature tree, rebuild once at the end (if anything changed and `rebuild` is true). Nestable |

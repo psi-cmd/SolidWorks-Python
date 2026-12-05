@@ -105,7 +105,25 @@ def caster(name):
     if "." in name:
         library, iface = name.split(".", 1)
         return getattr(library_casts(library), iface)
-    return getattr(Cast, name)
+    cast = getattr(Cast, name, None)
+    if cast is None:
+        cast = _CASTS_LATE.get(name) or _late_cast(name)
+    return cast
+
+
+_CASTS_LATE = {}
+
+
+def _late_cast(name):
+    """Interfaces newer than the generated Cast table (tools/gen_interop.py ran on an older interop):
+    pythonnet casts by calling the interface class, accepted only when it comes from the real interop
+    assembly (add-ins may embed trimmed copies of these types)."""
+    import importlib
+    cls = getattr(importlib.import_module("SolidWorks.Interop.sldworks"), name, None)
+    if cls is None or not clr.GetClrType(cls).Assembly.Equals(_ASM):
+        raise AttributeError(f"no typed cast for {name!r} in the loaded SolidWorks interop")
+    _CASTS_LATE[name] = cls
+    return cls
 
 
 def net_type(name):
@@ -187,6 +205,8 @@ _DISPATCH_ARRAY_ARGS = {
     ("ISketchRelationManager", "AddRelation"): 0,
     ("IModelDocExtension", "MultiSelect2"): 0,
     ("ISelectionMgr", "AddSelectionListObjects"): 0,
+    # a VARIANT array returns True with 0 errors but registers nothing (GetComponentsOrFacesToCheck: None)
+    ("IClearanceVerificationMgr", "SetComponentsOrFacesToCheck"): 0,
 }
 
 

@@ -692,6 +692,23 @@ examples/competition/animate.py: carrier 0..90 deg in 3 deg steps (sun 330 = 22 
 Open drawing question (unchanged geometry): the planet collar dia 24 sits inside both the sun and the
 internal gear tooth zones (sun 6.8, internal 34.7 mm3 per planet) with the carrier on the cover tabs.
 
+### Batch 25 — rt48 (neighbour analysis; casts for newer interfaces)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| A01 | `neighbours(within=2e-3, *, contact=1e-6)`: component pairs prefiltered by GetBox expanded by `within`, IModelDoc2.ClosestDistance per pair, kind overlap (volume from interference detection; the closest distance of overlapping bodies is 0) / contact / gap, face at each closest point found by IFace2.GetClosestPointOn in part coordinates (point through the inverse component transform) and described in assembly space (plane normal, cylinder radius/axis, cone axis). assembly_neighbours_gap_contact_overlap: two 20 x 30 x 40 blocks at 0.5 mm -> gap 0.5, plane normals +X / -X on the facing sides; touching -> contact 0; overlapping 10 mm -> overlap 12000 mm3; 10 mm apart -> no row. Gearbox (33 components): 75 pairs within 2 mm in 4.8 s. patches=True: every face pair of a touching pair, found by face boxes, IComponent2.GetCorresponding and ClosestDistance per face pair, kept when the outward normals are opposite and a point at or within 10 um of the closest point is strictly inside both faces (face-to-face distance alone is 0 for faces sharing an edge line, for flush faces and for coplanar faces meeting corner to corner); the test covers the face contact (one +X/-X pair) and the corner-to-corner edge touch (none). Gearbox with patches: 33 s. | Component order of a pair follows GetComponents and is not stable between runs. Overlap rows list only faces lying on each other, not the intersecting ones. |
+| P0 | Interfaces newer than the generated Cast table (tools/gen_interop.py ran on interop 28.1; SW 2026 is 34.4) failed on attribute assignment (`Cast` has no `IClearanceVerificationMgr`). com.caster now falls back to the interface class itself when it comes from the real interop assembly (pythonnet casts by calling it), cached. clearance_manager_cast_and_component_array. | Regenerating Cast.g.cs per SOLIDWORKS version would make the fallback rarely needed. |
+| P1 | Outward normal of a curved face: ISurface.EvaluateAtPoint gives the surface normal first, and the face points the other way when FaceInSurfaceSense() is True (the opposite of what the name suggests). Checked on all 496 planar faces of the gearbox parts against IFace2.Normal; cylinder bores then point to the axis, shaft faces away. Used by neighbours(patches=True). | Not exposed as its own helper. |
+| P0 | IClearanceVerificationMgr.SetComponentsOrFacesToCheck returns (True, 0) for a VARIANT array but registers nothing (GetComponentsOrFacesToCheck None); added to the dispatch-array argument table, now registers both components. | CalculateClearances returned None in every combination tried (CheckClearanceBetween 0/1, threshold 1-50 mm, Faces None or empty; reading CheckClearanceBetween back gave the other value), and afterwards interference detection on the same document returned [] until it was reopened. Not wrapped; neighbours() uses ClosestDistance instead. |
+
+Gearbox neighbour analysis (examples/competition/neighbours.py, report neighbours.md): parts grouped by
+motion (stationary, input, carrier, 4 planets); all 25 contacts between groups are journals, thrust faces,
+the seal lip or gear meshes except the 4 planet tooth ends on the internal gear's dia 60 shoulder (the
+planet stage's +Y stop in the core-first reading, stationary on turning) and the output circlip in the
+outer cover bushing (0.3 mm stack). Every moving group has -Y and +Y stops, radial support and a drive.
+Designed floats read as gaps: planet stage 0.4 to the output circlip, planets 0.5 under the support, cover
+tabs 0.5 above the carrier. The 0.1 mm input circlip to sun gap is inside one rigid group, not a running gap.
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),
