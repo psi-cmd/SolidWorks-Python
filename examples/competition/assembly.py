@@ -3,10 +3,12 @@
 # by drawing dimensions in part coordinates. Housing axial position h is the reference:
 #   cover a = h + 49 (cover boss faces a=53, datum A, on the housing flange face, datum A; spigots in its counterbores),
 #   internal gear slotted end on the housing floor h=44 (the 8 wall keys through its slots),
-#   planet stage placed core-first: the carrier's planet-side plate face (a=15) on the internal gear's
-#   counterbore end (h=19), so the planet collars sit in the dia 71 counterbore and the teeth mesh over
-#   their full width; the carrier hub then ends on the output circlip (h~4). The cover tabs do not
-#   locate it: the drawing's (68) makes them about 4 mm too long (they reach h=19).
+#   planet stage placed core-first: the planet teeth (15) are 0.5 longer than the internal teeth (14.5)
+#   and the dia 24 collar cannot enter them, so the teeth ends rest on the internal gear's dia 60 / 62
+#   shoulder (a=8, h=36; nylon on nylon, greased) with the collar 0.5 above the counterbore floor. That
+#   puts the carrier plate at h=15.5..19.5 and its hub end 0.4 mm short of the output circlip (the upward
+#   stop, turning with the carrier); the cover tabs (ABS, a=64 -> h=15) are a back-up stop 0.5 clear.
+#   Housing and cover touch the turning parts only through the bronze bushings and their circlips.
 #   Carrier support on the pin shoulders, planet shafts bottomed in the carrier's blind holes,
 #   bushings with their flanges on the hub ends, shafts located by circlips on the bushing flanges,
 #   pulley on the input shaft square with washer and nut, oil seal flush in the cover bore,
@@ -118,10 +120,9 @@ for host, a, n in [(H, 46, -1), (H, 80, 1), (C, 50, 1), (C, 14, -1)]:
     asm.mate(plane(b, 11, -1), plane(host, a, n, rmax=12), "coincident", align="anti_aligned")
     bush.append(b)
 
-# --- 3 planet carrier: planet-side plate face (a=15) on the internal gear's counterbore end (a=25)
-K = add("03_planet_carrier", 4)
+# --- 3 planet carrier: axially located through the planet collars (see the planet gears below)
+K = add("03_planet_carrier", 5)
 asm.mate(cyl(K, 10), AXIS, "concentric")
-asm.mate(plane(K, 15, 1), plane(G, 25, 1), "coincident", align="anti_aligned")
 asm.mate(right(K), right(H), "parallel", positioning_only=True)
 
 # --- 12 carrier support on the pin shoulders (carrier a=32)
@@ -143,6 +144,8 @@ for x, z in RING:
     asm.mate(plane(g, 0, -1), plane(K, 15, 1), "coincident", align="anti_aligned")
     asm.mate(right(g), right(H), "parallel", positioning_only=True)
     planets.append((p, g))
+# one planet's teeth end (a=16.5) on the internal gear's dia 60 shoulder (a=8) carries the stage
+asm.mate(plane(planets[0][1], 16.5, 1), plane(G, 8, 1), "coincident", align="anti_aligned")
 
 # --- 14 input shaft: inner groove wall (a=22.2) level with the inner bushing flange (h=44),
 #     turned half a sun pitch; 13 sun gear on its spline, flush with the shaft end

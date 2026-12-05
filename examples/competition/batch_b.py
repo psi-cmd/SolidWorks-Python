@@ -71,10 +71,12 @@ m = new_part()
 revolve(m, [(10.5, 0), (15, 0), (15, 25), (26, 25), (26, 28), (37.5, 41), (42.5, 41), (42.5, 48), (63.5, 48),
             (63.5, 59), (61.5, 59), (61.5, 50), (40.5, 50), (40.5, 42.5), (36, 42.5), (24.5, 29.5), (12, 29.5),
             (12, 50), (8.5, 50), (8.5, 14), (10.5, 14)])
-#     8 radial ribs 1 thick inside the cone, with tabs r=21.6..30 out to a=68 (thrust faces for the carrier plate).
+#     8 radial ribs 1 thick inside the cone, with tabs r=21.6..30 out to a=64: a back-up axial stop for the
+#     carrier plate, 1 mm clear of it. The drawing's 13 + 12 = (68) would run 3 mm into the carrier; read as
+#     13 + 8 (the carrier is located by the output circlip and its planet collars, not by this ABS face).
 with m.sketch(m.planes.front) as s:
-    s.polyline([(r * M, a * M) for r, a in [(11.5, 29), (24.5, 29), (36, 42), (36, 56.3), (30, 56.3), (30, 68),
-                                            (21.6, 68), (21.6, 56.3), (11.5, 56.3)]])
+    s.polyline([(r * M, a * M) for r, a in [(11.5, 29), (24.5, 29), (36, 42), (36, 56.3), (30, 56.3), (30, 64),
+                                            (21.6, 64), (21.6, 56.3), (11.5, 56.3)]])
 rib = m.extrude(s, 1 * M, both=True)
 axis = m.reference_axis([m.planes.front, m.planes.right])
 m.circular_pattern([rib], axis, 8)
