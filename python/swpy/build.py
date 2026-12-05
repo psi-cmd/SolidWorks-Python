@@ -10,6 +10,7 @@
 
 Used through `Model` methods; see docs/guide/12-building-models.md.
 """
+from typing import Literal
 from swpy import swconst as _c
 
 
@@ -20,6 +21,10 @@ class FeatureError(RuntimeError):
 def _check(feature, what, hint=""):
     if feature is None:
         raise FeatureError(f"{what} failed" + (f": {hint}" if hint else ""))
+    if "IFeature" in getattr(feature, "interfaces", ()):
+        error, warning = feature.GetErrorCode2(False)
+        if error and not warning:
+            raise FeatureError(f"{what} failed: feature error {error}")
     return feature
 
 
@@ -71,6 +76,9 @@ class Sketch:
 
     def __enter__(self):
         doc = self.model.doc
+        if doc.GetActiveSketch2() is not None:
+            raise FeatureError("a sketch is already active")
+        self._previous_sketch_flags = self._sm.AddToDB, self._sm.DisplayWhenAdded
         if self.on is not None and _select(doc, [self.on]) == 0:
             raise FeatureError("could not select the sketch plane/face")
         self._sm.InsertSketch(True)
@@ -87,8 +95,11 @@ class Sketch:
         self._sm.DisplayWhenAdded = True
         from swpy._interop import sldworks
         self.feature = sldworks.IFeature(self._sketch)
-        self._sm.InsertSketch(True)              # leave the sketch
-        self.model.doc.ClearSelection2(True)
+        try:
+            self._sm.InsertSketch(True)              # leave the sketch
+        finally:
+            self._sm.AddToDB, self._sm.DisplayWhenAdded = self._previous_sketch_flags
+            self.model.doc.ClearSelection2(True)
         return False
 
     def __repr__(self):
@@ -144,6 +155,392 @@ class Sketch:
         """Sketch point."""
         return self._add(self._sm.CreatePoint(p[0], p[1], 0), "point")
 
+    def spline(self, points, natural=True):
+        """Interpolating spline through 2D sketch coordinates (metres)."""
+        from System import Array, Double
+        return self._add(self._sm.CreateSpline2(
+            Array[Double]([v for x, y in points for v in (x, y, 0.0)]), natural), "spline")
+
+    def equation_curve(self, x, y, lower, upper, *, z=None):
+        """Native equation-driven spline; expression coordinates use document units.
+
+        x="" selects explicit y=f(x) in 2D; otherwise x,y are functions of t.
+        In 3D supply all three parametric expressions. Bounds are native
+        expression strings, not SI distances.
+        """
+        if self._sketch.Is3D():
+            if not x or not y or not z:
+                raise ValueError("3D equation curves require x, y, z expressions")
+        elif z is not None:
+            raise ValueError("z expression requires a 3D sketch")
+        if not y or any(not isinstance(v,str) for v in (x,y,lower,upper)) or (z is not None and not isinstance(z,str)):
+            raise ValueError("equation expressions and bounds must be strings")
+        return self._add(self._sm.CreateEquationSpline2(
+            x,y,z or "",lower,upper,False,0.,0.,0.,True,True),"equation curve")
+
+    def ellipse(self, center, major, minor):
+        """Ellipse from center and major/minor axis endpoints in sketch coordinates."""
+        return self._add(self._sm.CreateEllipse(*center, 0, *major, 0, *minor, 0), "ellipse")
+
+    def polygon(self, center, vertex, sides, inscribed=True):
+        """Regular polygon; vertex is a point on the defining circle."""
+        segments = self._sm.CreatePolygon(*center, 0, *vertex, 0, sides, inscribed)
+        if not segments:
+            raise FeatureError("sketch polygon failed")
+        self.segments.extend(segments)
+        return segments
+
+    def to_sketch(self, point):
+        """Transform a model-space 3D point to sketch-space 3D coordinates."""
+        a = self._sketch.ModelToSketchTransform.ArrayData
+        return tuple(a[12] * sum(point[i] * a[3*i+j] for i in range(3)) + a[9+j]
+                     for j in range(3))
+
+    def to_model(self, point):
+        """Transform a sketch-space point (2D or 3D) into model space."""
+        p = tuple(point)
+        if len(p) == 2:
+            p += (0.0,)
+        a = self._sketch.ModelToSketchTransform.Inverse().ArrayData
+        return tuple(a[12] * sum(p[i] * a[3*i+j] for i in range(3)) + a[9+j]
+                     for j in range(3))
+
+    def _derived(self, items, operation, what):
+        doc = self.model.doc
+        before = list(self._sketch.GetSketchSegments() or [])
+        _marked(doc, items, 0, False)
+        old = self._sm.AddToDB
+        self._sm.AddToDB = False
+        try:
+            if not operation():
+                raise FeatureError(f"{what} failed")
+            new = [x for x in self._sketch.GetSketchSegments() or [] if x not in before]
+            self.segments.extend(new)
+            return new
+        finally:
+            self._sm.AddToDB = old
+            doc.ClearSelection2(True)
+
+    def project(self, items, chain=False, inner_loops=False):
+        """Convert/project model edges, faces or sketch entities onto this sketch."""
+        return self._derived(items, lambda: self._sm.SketchUseEdge3(chain, inner_loops), "project")
+
+    def constrain(self, items, kind):
+        """Add a geometric relation by native enum value or name, e.g. 'tangent'."""
+        from swpy.com import dispatch_array
+        if isinstance(kind, str):
+            kind = getattr(_c.swConstraintType_e, "swConstraintType_" + kind.upper())
+        return _check(self._sketch.RelationManager.AddRelation(
+            dispatch_array(_as_list(items)), kind), "sketch relation")
+
+    def dimension(self, items, at: tuple[float, float], *,
+                  kind: Literal["auto", "horizontal", "vertical", "radius", "diameter"] = "auto",
+                  value: float | None = None, driven=False) -> "IDimension":
+        """Create a driving or measured reference sketch dimension at a sketch-space label position (m).
+
+        items are selected segments or points. value is SI (m or radians);
+        None retains the measured value. Returns the native dimension.
+        """
+        if driven and value is not None:
+            raise ValueError("a driven dimension cannot specify a value")
+        from swpy._host import _sw
+        doc = self.model.doc
+        method = {"auto": "AddDimension2", "horizontal": "AddHorizontalDimension2",
+                  "vertical": "AddVerticalDimension2", "radius": "AddRadialDimension2",
+                  "diameter": "AddDiameterDimension2"}[kind]
+        position = self.to_model(at)
+        preference = _c.swUserPreferenceToggle_e.swInputDimValOnCreate
+        old_input = _sw.GetUserPreferenceToggle(preference)
+        old_db = self._sm.AddToDB
+        try:
+            _sw.SetUserPreferenceToggle(preference, False)
+            self._sm.AddToDB = False
+            _marked(doc, items, 0, False)
+            display = _check(getattr(doc, method)(*position), "sketch dimension")
+            dim = _check(display.GetDimension2(0), "sketch dimension value")
+            if driven:
+                dim.DrivenState = 1
+                if dim.DrivenState != 1:
+                    raise FeatureError("could not set driven dimension")
+            if value is not None:
+                status = dim.SetSystemValue3(value, 1, None)
+                if status:
+                    raise FeatureError(f"set sketch dimension failed: {status}")
+            return dim
+        finally:
+            self._sm.AddToDB = old_db
+            _sw.SetUserPreferenceToggle(preference, old_input)
+            doc.ClearSelection2(True)
+
+    def fillet(self, items, radius: float, *,
+               constrained: Literal["keep", "delete", "stop"] = "keep") -> "ISketchSegment":
+        """Round a selected sketch corner (two intersecting segments or a vertex).
+
+        radius is in metres. constrained controls existing corner relations.
+        """
+        mode = {"keep": 1, "delete": 2, "stop": 3}[constrained]
+        return self._corner(items, lambda: self._sm.CreateFillet(radius, mode), "fillet")
+
+    def chamfer(self, items, distance: float, *,
+                distance2: float | None = None, angle: float | None = None) -> "ISketchSegment":
+        """Chamfer a selected corner, with equal/two distances (m) or distance and angle (rad)."""
+        if distance2 is not None and angle is not None:
+            raise ValueError("specify distance2 or angle, not both")
+        mode, other = ((0, angle) if angle is not None else
+                       (1, distance2) if distance2 is not None else (2, distance))
+        return self._corner(items, lambda: self._sm.CreateChamfer(mode, distance, other), "chamfer")
+
+    def _corner(self, items, operation, what):
+        doc = self.model.doc
+        old = self._sm.AddToDB
+        try:
+            self._sm.AddToDB = False
+            _marked(doc, items, 0, False)
+            segment = _check(operation(), "sketch " + what)
+            self.segments = list(self._sketch.GetSketchSegments() or [])
+            return segment
+        finally:
+            self._sm.AddToDB = old
+            doc.ClearSelection2(True)
+
+    def trim(self, segment, at: tuple[float, float]) -> list:
+        """Trim the picked part of a segment to its nearest intersections.
+
+        at is a sketch-space point on the portion to remove (m). Returns
+        the current segments, since old segment proxies may have been replaced.
+        """
+        doc = self.model.doc
+        old = self._sm.AddToDB
+        try:
+            self._sm.AddToDB = False
+            before = sorted(x.GetLength() for x in self._sketch.GetSketchSegments() or [])
+            _marked(doc, segment, 0, False)
+            ok = self._sm.SketchTrim(0, *self.to_model(at))
+            self.segments = list(self._sketch.GetSketchSegments() or [])
+            after = sorted(x.GetLength() for x in self.segments)
+            # The native return can be False even after changing the geometry.
+            if not ok and before == after:
+                raise FeatureError("sketch trim failed")
+            return self.segments
+        finally:
+            self._sm.AddToDB = old
+            doc.ClearSelection2(True)
+
+    def trim_picks(self, picks, *, mode: Literal["corner","outside","inside","two_entities","entity_point","entities"]) -> list:
+        """Trim by native sketch pick positions (local metres).
+        corner takes two picks on the portions to retain; inside/outside
+        take two boundary picks then one or more crossing-segment picks.
+        two_entities trims the picked side of the first segment at the second.
+        entity_point trims one segment at the supplied point; entities power
+        trims one or more picked segments at their nearest intersections.
+        """
+        points = list(picks)
+        native_mode = {"corner":1,"two_entities":2,"entity_point":3,"entities":4,"outside":5,"inside":6}[mode]
+        if ((native_mode in (1,2) and len(points) != 2)
+                or (native_mode == 3 and len(points) != 1)
+                or (native_mode == 4 and not points)
+                or (native_mode in (5,6) and len(points) < 3)):
+            raise ValueError("invalid number of picks for trim mode")
+        doc = self.model.doc
+        old = self._sm.AddToDB
+        try:
+            self._sm.AddToDB = False
+            doc.ClearSelection2(True)
+            for point in points:
+                if not doc.Extension.SelectByID2("","SKETCHSEGMENT",*self.to_model(point),True,2 if native_mode == 4 else 0,None,0):
+                    raise FeatureError("sketch trim pick failed")
+            xyz = self.to_model(points[0]) if native_mode == 3 else (0.,0.,0.)
+            if not self._sm.SketchTrim(native_mode,*xyz):
+                raise FeatureError("sketch trim failed")
+            self.segments = list(self._sketch.GetSketchSegments() or [])
+            return self.segments
+        finally:
+            self._sm.AddToDB = old
+            doc.ClearSelection2(True)
+
+    def extend(self, segment, at: tuple[float, float]) -> list:
+        """Extend a segment near the given sketch-space point (m) to the next intersection."""
+        doc = self.model.doc
+        old = self._sm.AddToDB
+        try:
+            self._sm.AddToDB = False
+            _marked(doc, segment, 0, False)
+            if not self._sm.SketchExtend(*self.to_model(at)):
+                raise FeatureError("sketch extend failed")
+            self.segments = list(self._sketch.GetSketchSegments() or [])
+            return self.segments
+        finally:
+            self._sm.AddToDB = old
+            doc.ClearSelection2(True)
+
+    def split(self, segment, at: tuple[float, float], *,
+              second: tuple[float, float] | None = None) -> list:
+        """Split an open segment at one point, or a closed segment at two points (sketch SI)."""
+        doc = self.model.doc
+        old = self._sm.AddToDB
+        try:
+            self._sm.AddToDB = False
+            _marked(doc, segment, 0, False)
+            point = self.to_model(at)
+            result = (self._sm.SplitOpenSegment(*point) if second is None else
+                      self._sm.SplitClosedSegment(*point, *self.to_model(second)))
+            if not result:
+                raise FeatureError("sketch split failed")
+            self.segments = list(self._sketch.GetSketchSegments() or [])
+            return list(result)
+        finally:
+            self._sm.AddToDB = old
+            doc.ClearSelection2(True)
+
+    def slot(self, start: tuple[float, float], end: tuple[float, float],
+             width: float, *, dimension: bool = False,
+             mode: Literal["straight","center","center_arc","three_point_arc"] = "straight",
+             third: tuple[float,float] | None = None, clockwise: bool = False) -> "ISketchSlot":
+        """Slot in sketch coordinates (m).
+        straight: two cap centres; center: midpoint and one cap centre;
+        center_arc: arc centre, first cap centre, third=second cap centre;
+        three_point_arc: two cap centres, third=point on centreline arc.
+        clockwise selects the centre-arc direction.
+        """
+        from swpy._host import _sw
+        if width <= 0 or start == end:
+            raise ValueError("slot requires positive width and distinct centres")
+        kind = {"straight":0,"center":1,"center_arc":2,"three_point_arc":3}[mode]
+        if (kind >= 2) != (third is not None):
+            raise ValueError("arc slots require third point; straight slots exclude it")
+        if clockwise and kind != 2:
+            raise ValueError("clockwise applies only to center_arc")
+        third = third if third is not None else (0.,0.)
+        old = self._sm.AddToDB
+        pref = _c.swUserPreferenceToggle_e.swInputDimValOnCreate
+        old_input = _sw.GetUserPreferenceToggle(pref)
+        try:
+            _sw.SetUserPreferenceToggle(pref, False)
+            self._sm.AddToDB = False
+            result = _check(self._sm.CreateSketchSlot(
+                kind, 0, width, *start, 0., *end, 0., *third, 0., -1 if clockwise else 1, dimension), "sketch slot")
+            self.segments = list(self._sketch.GetSketchSegments() or [])
+            return result
+        finally:
+            self._sm.AddToDB = old
+            _sw.SetUserPreferenceToggle(pref, old_input)
+
+    def fully_define(self, *, datum=None, relations: int = 1023,
+                     dimensions: bool = True, items=None,
+                     horizontal_datum=None, vertical_datum=None,
+                     horizontal_scheme: Literal["chain","baseline","ordinate"]="baseline",
+                     vertical_scheme: Literal["chain","baseline","ordinate"]="baseline",
+                     horizontal_placement: Literal["above","below"]="below",
+                     vertical_placement: Literal["right","left"]="left") -> bool:
+        """Automatically constrain the whole sketch or selected items.
+
+        datum defaults to the native origin point. Independent datum arguments
+        override it for each direction. Dimension schemes and placements are
+        native options. Returns whether the ENTIRE sketch is fully constrained,
+        even when only a selected subset was requested.
+        """
+        from swpy._host import _sw
+        doc = self.model.doc
+        old = self._sm.AddToDB
+        pref = _c.swUserPreferenceToggle_e.swInputDimValOnCreate
+        old_input = _sw.GetUserPreferenceToggle(pref)
+        try:
+            _sw.SetUserPreferenceToggle(pref, False)
+            self._sm.AddToDB = False
+            doc.ClearSelection2(True)
+            if items is not None:
+                _marked(doc, items, 1, False)
+            if dimensions:
+                if datum is None and (horizontal_datum is None or vertical_datum is None):
+                    origin = next((f for f in self.model.features()
+                                   if f.GetTypeName2()=="OriginProfileFeature"), None)
+                    if origin is None:
+                        raise FeatureError("origin not found; provide datum explicitly")
+                    datum = origin.GetSpecificFeature2().GetSketchPoints2()[0]
+                h = datum if horizontal_datum is None else horizontal_datum
+                v = datum if vertical_datum is None else vertical_datum
+                if h == v:
+                    _marked(doc, h, 14)
+                else:
+                    _marked(doc, h, 6)
+                    _marked(doc, v, 8)
+            schemes = {"chain":0,"baseline":1,"ordinate":2}
+            self._sm.FullyDefineSketch(items is None, bool(relations), relations, dimensions,
+                                       schemes[horizontal_scheme], None, schemes[vertical_scheme], None,
+                                       {"above":0,"below":1}[horizontal_placement],
+                                       {"right":0,"left":1}[vertical_placement])
+            return self._sketch.GetConstrainedStatus() == 3
+        finally:
+            self._sm.AddToDB = old
+            _sw.SetUserPreferenceToggle(pref, old_input)
+            doc.ClearSelection2(True)
+
+    def offset(self, items, distance, both=False, chain=False, construction=False, dimensions=False):
+        """Native sketch offset; signed distance uses SOLIDWORKS offset orientation.
+        construction=True makes the new offset entities construction geometry.
+        """
+        return self._derived(items, lambda: self._sm.SketchOffset2(
+            distance, both, chain, 0, 2 if construction else 0, dimensions), "offset")
+
+
+class Sketch3D(Sketch):
+    """A spatial sketch: all points are model-space triples in metres."""
+
+    def __init__(self, model):
+        super().__init__(model, None)
+
+    def __enter__(self):
+        doc = self.model.doc
+        if doc.GetActiveSketch2() is not None:
+            raise FeatureError("a sketch is already active")
+        self._previous_sketch_flags = self._sm.AddToDB, self._sm.DisplayWhenAdded
+        doc.ClearSelection2(True)
+        self._sm.Insert3DSketch(True)
+        self._sketch = doc.GetActiveSketch2()
+        if self._sketch is None or not self._sketch.Is3D():
+            raise FeatureError("could not start a 3D sketch")
+        self._sm.AddToDB = True
+        self._sm.DisplayWhenAdded = False
+        return self
+
+    def __exit__(self, *exc):
+        self._sm.AddToDB = False
+        self._sm.DisplayWhenAdded = True
+        from swpy._interop import sldworks
+        self.feature = sldworks.IFeature(self._sketch)
+        try:
+            self._sm.Insert3DSketch(True)
+        finally:
+            self._sm.AddToDB, self._sm.DisplayWhenAdded = self._previous_sketch_flags
+            self.model.doc.ClearSelection2(True)
+        return False
+
+    def line(self, start, end):
+        return self._add(self._sm.CreateLine(*start, *end), "3D line")
+
+    def centerline(self, start, end):
+        return self._add(self._sm.CreateCenterLine(*start, *end), "3D centerline")
+
+    def point(self, p):
+        return self._add(self._sm.CreatePoint(*p), "3D point")
+
+    def spline(self, points, natural=True):
+        from System import Array, Double
+        return self._add(self._sm.CreateSpline2(
+            Array[Double]([v for x, y, z in points for v in (x, y, z)]), natural), "3D spline")
+
+    def to_sketch(self, point):
+        return tuple(point)
+
+    def to_model(self, point):
+        return tuple(point)
+
+    def _planar_only(self, *args, **kwargs):
+        raise TypeError("this operation requires a 2D sketch")
+
+    circle = arc = rect = corner_rect = ellipse = polygon = offset = project = _planar_only
+    dimension = fillet = chamfer = trim = trim_picks = extend = split = slot = fully_define = _planar_only
+
 
 # ---------------------------------------------------------------- features
 
@@ -154,77 +551,1201 @@ def _sketch_feature(sketch):
     return feature
 
 
-def extrude(model, sketch, depth, reverse=False, both=False, merge=True, draft=0.0):
-    """Boss-extrude a sketch by depth (both=True: symmetric, mid-plane)."""
+def _extrusion_references(doc, sketch, direction, start, start_offset, bodies=None):
+    if start is not None and start_offset:
+        raise ValueError("start and start_offset are mutually exclusive")
+    _marked(doc, _sketch_feature(sketch), 0, False)
+    if direction is not None:
+        _marked(doc, direction, 16)
+    if start is not None:
+        _marked(doc, start, 32)
+    if bodies is not None:
+        bodies = _as_list(bodies)
+        if not bodies or not all(q.Select(True, 8) for q in bodies):
+            raise FeatureError("extrusion body scope selection failed")
+    return (1 if start is not None else 3 if start_offset else 0,
+            abs(start_offset), start_offset < 0)
+
+
+def _extrusion_end(doc, until, depth, both, offset, translate, end):
+    if end == "vertex":
+        if until is None or depth is not None or both or offset or translate:
+            raise ValueError("vertex end requires only until=vertex_or_point")
+        _marked(doc, until, 1)
+        return _c.swEndConditions_e.swEndCondUpToVertex
+    if end != "surface":
+        raise ValueError("end must be 'surface' or 'vertex'")
+    return _surface_end(doc, until, depth, both, offset)
+
+
+def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
+            *, until=None, offset=0.0, translate=False, depth2=None,
+            end: Literal["surface", "vertex"] = "surface", direction=None,
+            start=None, start_offset: float = 0., bodies=None):
+    """Boss-extrude; signed draft in radians (positive narrows, negative widens).
+
+    both=True uses total depth, split equally. draft2 optionally overrides the opposite side.
+    until selects a termination face/plane instead of depth; positive offset stops short,
+    negative offset extends past the surface. translate=True translates instead of offsetting it.
+    """
+    if (draft2 is not None or depth2 is not None) and not both:
+        raise ValueError("draft2/depth2 require both=True")
+    if depth2 is not None and (depth is None or depth <= 0 or depth2 <= 0):
+        raise ValueError("independent depths must be positive")
+    if until is None and end != "surface":
+        raise ValueError("end requires until")
+    if translate and not offset:
+        raise ValueError("translate requires a nonzero offset")
     doc = model.doc
-    _select(doc, [_sketch_feature(sketch)])
-    end = _c.swEndConditions_e.swEndCondMidPlane if both else _c.swEndConditions_e.swEndCondBlind
+    t0, start_value, start_flip = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
+    e = _c.swEndConditions_e
+    dual = both and (draft2 is not None or depth2 is not None)
+    second = draft if draft2 is None else draft2
+    end_type = e.swEndCondMidPlane if both and not dual else e.swEndCondBlind
+    if until is not None:
+        end_type = _extrusion_end(doc, until, depth, both, offset, translate, end)
+        depth = abs(offset)
+    elif depth is None or offset or translate:
+        raise ValueError("extrude requires depth or until; offset/translate require until")
+    d1 = depth if depth2 is not None or not dual else depth / 2
+    d2 = depth2 if depth2 is not None else depth / 2 if dual else 0.
     feature = doc.FeatureManager.FeatureExtrusion3(
-        True, reverse, False, end, 0, depth, 0, draft > 0, False, False, False, draft, 0,
-        False, False, False, False, merge, True, True, 0, 0, False)
+        not dual, False, reverse, end_type, e.swEndCondBlind,
+        d1, d2, draft != 0, dual and second != 0, draft < 0, dual and second < 0,
+        abs(draft), abs(second) if dual else 0,
+        offset < 0, False, translate, False, merge, True, bodies is None, t0, start_value, start_flip)
     return _check(feature, "extrude", "is the sketch a closed profile?")
 
 
-def cut(model, sketch, depth=None, reverse=False, both=False):
-    """Cut-extrude a sketch: through all (depth=None) or by depth."""
-    doc = model.doc
-    _select(doc, [_sketch_feature(sketch)])
+def _surface_end(doc, until, depth, both, offset):
+    if depth is not None or both:
+        raise ValueError("until is a single-direction end condition, exclusive with depth and both")
+    if _select(doc, [until], append=True, mark=1) != 1:
+        raise FeatureError("could not select termination surface")
     e = _c.swEndConditions_e
+    return e.swEndCondOffsetFromSurface if offset else e.swEndCondUpToSurface
+
+
+def cut(model, sketch, depth=None, reverse=False, both=False, draft=0.0, draft2=None,
+        *, until=None, offset=0.0, translate=False, flip=False, depth2=None,
+        end: Literal["surface", "vertex", "through_next"] = "surface", direction=None,
+        start=None, start_offset: float = 0., bodies=None):
+    """Cut-extrude, through all or by total depth; signed draft controls the removed profile.
+
+    Positive draft narrows, negative widens (radians). draft2 overrides the opposite side.
+    until/offset/translate work as in extrude; flip removes material outside the profile.
+    """
+    if (draft2 is not None or depth2 is not None) and not both:
+        raise ValueError("draft2/depth2 require both=True")
+    if depth2 is not None and (depth is None or depth <= 0 or depth2 <= 0):
+        raise ValueError("independent depths must be positive")
+    if end == "through_next" and (until is not None or depth is not None or both or offset or translate):
+        raise ValueError("through_next requires single direction without depth or until")
+    if until is None and end not in ("surface", "through_next"):
+        raise ValueError("end requires until")
+    if translate and not offset:
+        raise ValueError("translate requires a nonzero offset")
+    doc = model.doc
+    t0, start_value, start_flip = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
+    e = _c.swEndConditions_e
+    dual = both and (depth is None or draft2 is not None or depth2 is not None)
+    second = draft if draft2 is None else draft2
     if depth is None:
-        end = e.swEndCondThroughAllBoth if both else e.swEndCondThroughAll
+        end_type = e.swEndCondThroughNext if end == "through_next" else e.swEndCondThroughAll
     else:
-        end = e.swEndCondMidPlane if both else e.swEndCondBlind
+        end_type = e.swEndCondMidPlane if both and not dual else e.swEndCondBlind
+    d1 = (depth or 0.0) / 2 if dual and depth2 is None else depth or 0.0
+    d2 = depth2 if depth2 is not None else d1 if dual else 0.
+    if until is not None:
+        end_type = _extrusion_end(doc, until, depth, both, offset, translate, end)
+        d1 = abs(offset)
+    elif offset or translate:
+        raise ValueError("offset/translate require until")
     feature = doc.FeatureManager.FeatureCut4(
-        True, reverse, False, end, 0, depth or 0.0, 0, False, False, False, False, 0, 0,
-        False, False, False, False, False, True, True, True, True, False, 0, 0, False, False)
+        not dual, flip, reverse, end_type, end_type if dual else 0,
+        d1, d2, draft != 0, dual and second != 0,
+        draft < 0, dual and second < 0, abs(draft), abs(second) if dual else 0,
+        offset < 0, False, translate, False, False, True, bodies is None, True, True, False, t0, start_value, start_flip, False)
     return _check(feature, "cut", "is the sketch closed and does it overlap the part? try reverse=True")
 
 
-def revolve(model, sketch, angle=None, cut=False, merge=True):
-    """Revolve a sketch around its centerline by angle (default full turn)."""
+def _thin_wall(thickness, thickness2, wall):
+    mode = {"one_side":0,"opposite":1,"center":2,"two_side":3}[wall]
+    if thickness is None:
+        if thickness2 is not None or wall != "center":
+            raise ValueError("wall options require thickness")
+        return False, 0, 0., 0.
+    if thickness <= 0 or (wall == "two_side") != (thickness2 is not None) or (thickness2 is not None and thickness2 <= 0):
+        raise ValueError("positive thickness required; two_side requires positive thickness2")
+    return True, mode, thickness, thickness2 or 0.
+
+
+def revolve(model, sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center"):
+    """Revolve a sketch around its centerline (radians, default full turn).
+    both=True uses a symmetric total angle, unless angle2 specifies an independent second side.
+    """
     import math
+    thin, thin_type, t1, t2 = _thin_wall(thickness, thickness2, wall)
     doc = model.doc
-    _select(doc, [_sketch_feature(sketch)])
+    if cut and not merge:
+        raise ValueError("merge=False is only meaningful for a boss")
+    _marked(doc, _sketch_feature(sketch), 0, False)
+    if axis is not None:
+        _marked(doc, axis, 4)
+    if angle2 is not None and not both:
+        raise ValueError("angle2 requires both=True")
+    e = _c.swEndConditions_e
+    dual = both and angle2 is not None
     feature = doc.FeatureManager.FeatureRevolve2(
-        True, True, False, cut, False, False, 0, 0, angle if angle is not None else 2 * math.pi, 0,
-        False, False, 0, 0, 0, 0, 0, merge, True, True)
+        not dual, True, thin, cut, reverse, False,
+        e.swEndCondMidPlane if both and not dual else e.swEndCondBlind, e.swEndCondBlind,
+        angle if angle is not None else 2 * math.pi, angle2 if dual else 0,
+        False, False, 0, 0, thin_type, t1, t2, merge, True, True)
     return _check(feature, "revolve", "the sketch needs exactly one centerline and a closed profile on one side")
 
 
-def fillet(model, items, radius):
-    """Constant-radius fillet on edges (or all edges of faces)."""
+def surface_extrude(model, sketch, depth, *, reverse=False, both=False,
+                    depth2=None, direction=None, start=None, start_offset=0.):
+    """Extrude open or closed sketch curves as a sheet, without thickness."""
+    doc = model.doc
+    if depth2 is not None and (not both or depth <= 0 or depth2 <= 0):
+        raise ValueError("depth2 requires both=True and positive depths")
+    t0, _, _ = _extrusion_references(doc, sketch, direction, start, start_offset)
+    before = doc.FeatureByPositionReverse(0)
+    doc.FeatureManager.FeatureExtruRefSurface3(
+        depth2 is None, reverse, t0, start_offset, 6 if both and depth2 is None else 0, 0, depth, depth2 or 0.,
+        False, False, False, False, 0., 0., False, False, False, False,
+        False, False, False, True)
+    feature = doc.FeatureByPositionReverse(0)
+    if feature is None or feature == before or feature.GetTypeName2() != "ExtruRefSurface":
+        raise FeatureError("surface extrude failed")
+    return _check(feature, "surface extrude")
+
+
+def surface_revolve(model, sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None):
+    """Revolve open or closed sketch curves as a sheet."""
+    import math
+    if angle2 is not None and not both:
+        raise ValueError("angle2 requires both=True")
+    dual = both and angle2 is not None
+    doc = model.doc
+    _marked(doc, sketch, 0, False)
+    if axis is not None:
+        _marked(doc, axis, 4)
+    return _check(doc.FeatureManager.FeatureRevolve2(
+        not dual, False, False, False, reverse, False, 6 if both and not dual else 0, 0,
+        2*math.pi if angle is None else angle, angle2 if dual else 0., False, False,
+        0., 0., 0, 0., 0., False, True, True), "surface revolve")
+
+
+def thicken(model, surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None):
+    """Thicken selected sheet bodies/faces; direction is native 0/1/2."""
+    doc = model.doc
+    if cut and not merge:
+        raise ValueError("merge=False is only meaningful for a boss")
+    _marked(doc, surfaces, 1, False)
+    if bodies is not None:
+        targets = _as_list(bodies)
+        if not targets or not all(q.Select(True, 8) for q in targets):
+            raise FeatureError("thicken body scope selection failed")
+    if cut:
+        return _check(doc.FeatureManager.FeatureCutThicken(
+            thickness, direction, 0, False, True, bodies is None), "thicken cut")
+    return _check(doc.FeatureManager.FeatureBossThicken(
+        thickness, direction, 0, False, merge, True, bodies is None), "thicken")
+
+
+def _last_feature(doc, before, what):
+    feature = doc.FeatureByPositionReverse(0)
+    if feature is None or feature == before:
+        raise FeatureError(what + " failed")
+    return _check(feature, what)
+
+
+def surface_sweep(model, profile, path, *, guides=None, twist=0.0, keep_normal=False, circular_diameter=None):
+    """Sweep curves along a path to create a sheet."""
+    doc = model.doc
+    if circular_diameter is not None:
+        _circular_sweep_selection(doc,profile,path,circular_diameter,guides,twist,keep_normal)
+        return _check(doc.FeatureManager.InsertSweepSurface3(
+            False,0,False,False,0,0,0,True,True,0.,True,True,circular_diameter,0),"circular surface sweep")
+    _marked(doc, profile, 1, False)
+    _marked(doc, path, 4)
+    if guides is not None:
+        _marked(doc, guides, 2)
+    return _check(doc.FeatureManager.InsertSweepSurface2(
+        False, (9 if twist else 1) if keep_normal else (8 if twist else 0), False, False, 0, 0, 0, True, True, twist, True),
+        "surface sweep")
+
+
+def surface_loft(model, profiles, *, guides=None, closed=False, start_normal=False, end_normal=False):
+    """Loft ordered curves to create a sheet."""
+    doc = model.doc
+    profiles = _as_list(profiles)
+    if len(profiles) < 2:
+        raise ValueError("surface loft requires at least two profiles")
+    _marked(doc, profiles, 1, False)
+    if guides is not None:
+        _marked(doc, guides, 2)
+    before = doc.FeatureByPositionReverse(0)
+    doc.InsertLoftRefSurface2(closed, False, False, 1., int(start_normal), int(end_normal))
+    return _last_feature(doc, before, "surface loft")
+
+
+def surface_offset(model, surfaces, distance, *, reverse=False):
+    """Create a normal-offset sheet from selected faces or surface features."""
+    doc = model.doc
+    _marked(doc, surfaces, 0, False)
+    before = doc.FeatureByPositionReverse(0)
+    doc.InsertOffsetSurface(distance, reverse)
+    return _last_feature(doc, before, "surface offset")
+
+
+def surface_extend(model, edges, distance=None, *, linear=False, until=None, until_surface=None):
+    """Extend a sheet by distance (m), to a point, or to a face/plane."""
+    import math
+    if sum(x is not None for x in (distance,until,until_surface)) != 1:
+        raise ValueError("provide exactly one of distance, until, until_surface")
+    if distance is not None and (not math.isfinite(distance) or distance<=0):
+        raise ValueError("extension distance must be positive and finite")
+    doc = model.doc
+    _marked(doc, edges, 0, False)
+    try:
+        target = until if until_surface is None else until_surface
+        if target is not None:
+            _marked(doc, target, 1)
+        before = doc.FeatureByPositionReverse(0)
+        doc.InsertExtendSurface(linear, 2 if until_surface is not None else 1 if until is not None else 0, distance or 0.)
+        return _last_feature(doc, before, "surface extend")
+    finally:
+        doc.ClearSelection2(True)
+
+
+def planar_surface(model, boundaries):
+    """Create a planar sheet from closed coplanar sketch contours/edges."""
+    doc = model.doc
+    _marked(doc, boundaries, 0, False)
+    before = doc.FeatureByPositionReverse(0)
+    if not doc.InsertPlanarRefSurface():
+        raise FeatureError("planar surface failed")
+    return _last_feature(doc, before, "planar surface")
+
+
+def fill_surface(model, boundaries, *, resolution: int = 2, continuity=None,
+                 faces=None, constraints=None, optimize=False, merge=False,
+                 solid=False):
+    """Create a native filled surface from a closed loop of edges or sketch curves.
+
+    Default uses sketch/edge selection. Explicit continuity uses boundary edges
+    and "contact", "tangent", or "curvature" (one value or one per edge).
+    Advanced options use InsertFillSurface2; faces/constraints are native
+    supporting faces and constraint curves. Tangency tested on a cylinder rim;
+    independent curvature continuity still requires verification.
+    """
+    doc = model.doc
+    if continuity is not None or faces is not None or constraints is not None or optimize or merge or solid:
+        from swpy.com import dispatch_array
+        from System import Array, Int32
+        edges = _as_list(boundaries)
+        if not edges or any("IEdge" not in getattr(e, "interfaces", ()) for e in edges):
+            raise ValueError("explicit fill options require boundary edges")
+        kinds = {"contact":0,"tangent":1,"curvature":2}
+        if continuity is None or isinstance(continuity, str):
+            controls = Array[Int32]([kinds[continuity or "contact"]]*len(edges))
+        else:
+            controls = list(continuity)
+            if len(controls) != len(edges):
+                raise ValueError("one continuity value per boundary edge required")
+            controls = Array[Int32]([kinds[v] for v in controls])
+        doc.ClearSelection2(True)
+        options = int(optimize) | (2 if solid else 0) | (4 if merge else 0)
+        return _check(doc.FeatureManager.InsertFillSurface2(
+            resolution, options, dispatch_array(edges), controls,
+            dispatch_array(_as_list(faces)) if faces is not None else None,
+            dispatch_array(_as_list(constraints)) if constraints is not None else None), "fill surface")
+    _marked(doc, boundaries, 1, False)
+    return _check(doc.FeatureManager.InsertFillSurface(resolution), "fill surface")
+
+
+def surface_cut(model, surface, *, reverse=False, keep_piece=-1, bodies=None):
+    """Cut solid material using a selected surface or plane."""
+    doc = model.doc
+    _marked(doc, surface, 0, False)
+    from swpy.com import dispatch_array
+    targets = None if bodies is None else _as_list(bodies)
+    if targets is not None and not targets:
+        raise ValueError("bodies must not be empty")
+    feature, error = doc.FeatureManager.InsertCutSurface(
+        reverse, keep_piece, True, targets is None,
+        None if targets is None else dispatch_array(targets), 0)
+    if error:
+        raise FeatureError(f"surface cut failed: {error}")
+    return _check(feature, "surface cut")
+
+
+def surface_trim(model, tool, keep_points: list[tuple[float, float, float]], *,
+                 mutual: bool = False, sew: bool = False,
+                 view: str | None = "*Isometric"):
+    """Create a parametric surface trim using interior model-space points (m).
+
+    Supply one point strictly inside each region to retain. The tool is a
+    trimming sketch or surface; mutual=True accepts a sequence of surfaces.
+    sew=True requests knitting. Points must be visible and unambiguous in the
+    selection view. By default switch to isometric and zoom to fit; view=None
+    preserves the caller's current view, or use another named view.
+    """
+    points = [tuple(map(float, point)) for point in keep_points]
+    if not points or any(len(point) != 3 for point in points):
+        raise ValueError("keep_points must contain one or more 3D interior points")
+    doc = model.doc
+    fm = doc.FeatureManager
+    if view is not None:
+        doc.ShowNamedView2(view, 7 if view == "*Isometric" else -1)
+        doc.ViewZoomtofit2()
+    _marked(doc, tool, 0, False)
+    if not fm.PreTrimSurface(mutual, True, False, False):
+        raise FeatureError("surface trim preview failed")
+    # Preview picks are consumed by the trim command, even when SelectByID2
+    # reports False and the ordinary selection list remains empty (SW 2026 SP4.1).
+    # Never fall back to Body.Select/Select2 on a preview region: mixing these
+    # selection paths has been observed to dereference NULL in slduiu.dll.
+    for point in points:
+        doc.Extension.SelectByID2("", "SURFACEBODY", *point, True, 0, None, 0)
+    feature = _check(fm.PostTrimSurface(sew), "surface trim")
+    error, warning = feature.GetErrorCode2(False)
+    if error and not warning:
+        raise FeatureError(f"surface trim failed: feature error {error}")
+    return feature
+
+
+def surface_untrim(model, entities, *,
+                   face_edges: Literal["all", "internal", "external"] = "internal",
+                   edge_mode: Literal["connect", "extend"] = "extend",
+                   distance: float = 0.0, merge: bool = True,
+                   trim_opposite: bool = False):
+    """Restore natural surface boundaries or fill holes using faces or edges.
+
+    face_edges applies to face selections, edge_mode to edge selections.
+    distance is the native untrim extension setting (0 uses natural bounds).
+    trim_opposite requires a separate result (merge=False).
+    Internal-hole restoration is tested; other untrim variants are unverified.
+    """
+    if trim_opposite and merge:
+        raise ValueError("trim_opposite requires merge=False")
+    face_type = {"all": 0, "internal": 1, "external": 2}[face_edges]
+    edge_type = {"connect": 1, "extend": 2}[edge_mode]
+    doc = model.doc
+    _marked(doc, entities, 0, False)
+    return _check(doc.FeatureManager.InsertUntrimSurface2(
+        face_type, edge_type, distance, merge, trim_opposite), "surface untrim")
+
+
+def ruled_surface(model, edges, length: float, *,
+                  mode: Literal["tangent", "normal", "sweep"] = "normal",
+                  direction: tuple[float, float, float] | None = None,
+                  reverse: bool = False, alternate_face: bool = False,
+                  sew: bool = False):
+    """Create a ruled sheet from edges, length in metres.
+
+    tangent extends along the supporting face; normal extends normal to it;
+    sweep uses an explicit model-space direction vector. reverse flips normal
+    pull or sweep vector. alternate_face selects the other adjacent face.
+    """
+    kind = {"tangent": 0, "normal": 1, "sweep": 4}[mode]
+    if length <= 0:
+        raise ValueError("length must be positive")
+    if mode == "sweep":
+        if direction is None or len(direction) != 3 or not any(direction):
+            raise ValueError("sweep requires a nonzero 3D direction")
+        vector = tuple(-v if reverse else v for v in direction)
+    else:
+        if direction is not None or (reverse and mode == "tangent"):
+            raise ValueError("direction is for sweep; reverse is for normal or sweep")
+        vector = (0., 0., 0.)
+    doc = model.doc
+    _marked(doc, edges, 6 if alternate_face else 4, False)
+    # Native FlipDir controls normal extrusion in SW 2026 SP4.1;
+    # FlipPullDir alone leaves its direction unchanged.
+    return _check(doc.FeatureManager.InsertRuledSurfaceFromEdge2(
+        kind, length, False, reverse if mode == "normal" else False, sew,
+        0., mode == "sweep", *vector, False), "ruled surface")
+
+
+def knit(model, surfaces, *, solid=False, merge=True, tolerance=1e-5):
+    """Knit selected surfaces; optionally form a solid from a closed shell."""
+    doc = model.doc
+    _marked(doc, surfaces, 1, False)
+    return _check(doc.FeatureManager.InsertSewRefSurface(
+        False, solid, merge, tolerance, tolerance), "knit")
+
+
+def offset_plane(model, reference, distance):
+    """Create a parallel plane, signed normal offset (m)."""
+    doc = model.doc
+    if _select(doc, [reference]) != 1:
+        raise FeatureError("offset plane: reference selection failed")
+    c = _c.swRefPlaneReferenceConstraints_e
+    constraint = c.swRefPlaneReferenceConstraint_Distance
+    if distance < 0:
+        constraint |= c.swRefPlaneReferenceConstraint_OptionFlip
+    return _check(doc.FeatureManager.InsertRefPlane(constraint, abs(distance), 0, 0, 0, 0),
+                  "offset plane")
+
+
+def reference_plane(model, references):
+    """Create a plane from one to three (entity, native constraint, SI value) tuples."""
+    doc = model.doc
+    refs = list(references)
+    if not 1 <= len(refs) <= 3:
+        raise ValueError("reference_plane requires one to three references")
+    doc.ClearSelection2(True)
+    args = []
+    for mark, (entity, constraint, value) in enumerate(refs):
+        _marked(doc, entity, mark)
+        args.extend((constraint, value))
+    args.extend([0, 0.0] * (3-len(refs)))
+    return _check(doc.FeatureManager.InsertRefPlane(*args), "reference plane")
+
+
+def reference_axis(model, references, *, auto_size: bool = True):
+    """Axis from native references, e.g. two planes, two points or a cylindrical face."""
+    doc = model.doc
+    _marked(doc, references, 0, False)
+    before = doc.FeatureByPositionReverse(0)
+    if not doc.InsertAxis2(auto_size):
+        raise FeatureError("reference axis failed")
+    return _last_feature(doc, before, "reference axis")
+
+
+def reference_points(model, references, *,
+                     kind: Literal["sketch_point", "edge_center", "face_center",
+                                   "intersection", "projection", "along_curve"] = "sketch_point",
+                     distance: float | None = None, percent: float | None = None,
+                     count: int = 1) -> list:
+    """Create parametric reference points.
+
+    along_curve uses distance (m), percent (0-100), or evenly distributed
+    interior points when neither is supplied. Returns all created features.
+    edge_center means the centre of a circular/arc edge, not the midpoint
+    of a straight edge (use along_curve with percent=50 for a midpoint).
+    Other kinds select the corresponding native geometric references.
+    """
+    point_type = {"sketch_point": 7, "edge_center": 3, "face_center": 4,
+                  "intersection": 6, "projection": 5, "along_curve": 2}[kind]
+    if count < 1 or (distance is not None and percent is not None):
+        raise ValueError("positive count and at most one of distance/percent required")
+    if kind != "along_curve" and (distance is not None or percent is not None or count != 1):
+        raise ValueError("distance, percent and multiple points require kind='along_curve'")
+    if percent is not None and not 0 <= percent <= 100:
+        raise ValueError("percent must be between 0 and 100")
+    mode, value = ((0, distance) if distance is not None else
+                   (1, percent) if percent is not None else (2, 0.))
+    doc = model.doc
+    _marked(doc, references, 0, False)
+    result = doc.FeatureManager.InsertReferencePoint(point_type, mode, value, count)
+    if not result or any(f is None for f in result):
+        raise FeatureError("reference points failed")
+    return [_check(f, "reference point") for f in result]
+
+
+def coordinate_system(model, origin: tuple[float, float, float] = (0., 0., 0.), *,
+                      rotation: tuple[float, float, float] = (0., 0., 0.),
+                      origin_ref=None, x_axis=None, y_axis=None, z_axis=None):
+    """Numeric coordinate system (m/rad), or associative origin and axis references.
+
+    Reference axes accept a native entity or ordered entity list. Supply an
+    origin_ref and sufficient independent axes; remaining axes are derived
+    by the native feature. Numeric and reference modes are exclusive.
+    """
+    doc = model.doc
+    doc.ClearSelection2(True)
+    if any(v is not None for v in (origin_ref,x_axis,y_axis,z_axis)):
+        from swpy.com import dispatch_array
+        if origin_ref is None or all(v is None for v in (x_axis,y_axis,z_axis)):
+            raise ValueError("associative coordinate system requires origin_ref and axis references")
+        if any(origin) or any(rotation):
+            raise ValueError("numeric origin/rotation cannot be combined with references")
+        axes = [None if v is None else dispatch_array(_as_list(v)) for v in (x_axis,y_axis,z_axis)]
+        return _check(doc.FeatureManager.CreateCoordinateSystem(origin_ref,*axes), "coordinate system")
+    return _check(doc.FeatureManager.CreateCoordinateSystemUsingNumericalValues(
+        True, *origin, True, *rotation), "coordinate system")
+
+
+def _select_bodies(doc, bodies, mark):
+    doc.ClearSelection2(True)
+    bodies = _as_list(bodies)
+    if not bodies or not all(body.Select(True, mark) for body in bodies):
+        raise FeatureError("body selection failed")
+
+
+def move_copy_body(model, bodies, translation: tuple[float, float, float] = (0., 0., 0.), *,
+                   rotation: tuple[float, float, float] = (0., 0., 0.),
+                   origin: tuple[float, float, float] = (0., 0., 0.), copies: int = 0):
+    """Native Move/Copy Body feature; XYZ translation (m), rotation (rad), origin (m).
+
+    copies=0 moves; positive copies preserves originals and creates copies.
+    Rotation applies model Z, Y, X in that order about origin.
+    Native feature accepts translation OR rotation; use separate features to combine.
+    """
+    if copies < 0:
+        raise ValueError("copies must be nonnegative")
+    if any(translation) and any(rotation):
+        raise ValueError("move/copy body requires translation or rotation, not both")
+    doc = model.doc
+    _select_bodies(doc, bodies, 1)
+    return _check(doc.FeatureManager.InsertMoveCopyBody2(
+        *translation, 0., *origin, *reversed(rotation), bool(copies), copies), "move/copy body")
+
+
+def delete_bodies(model, bodies, *, keep: bool = False):
+    """Delete selected bodies; keep=True deletes all other bodies instead."""
+    doc = model.doc
+    _select_bodies(doc, bodies, 0)
+    return _check(doc.FeatureManager.InsertDeleteBody2(keep), "delete/keep bodies")
+
+
+def scale(model, factor: float | tuple[float, float, float], *,
+          about: Literal["origin", "centroid", "coordinate_system"] = "origin", coordinate_system=None):
+    """Scale the part about its origin, centroid or selected coordinate system."""
+    values = (factor,)*3 if isinstance(factor, (float, int)) else tuple(factor)
+    if len(values) != 3 or any(v <= 0 for v in values):
+        raise ValueError("scale factors must be positive")
+    doc = model.doc
+    doc.ClearSelection2(True)
+    if (about == "coordinate_system") != (coordinate_system is not None):
+        raise ValueError("coordinate_system requires about='coordinate_system'")
+    if coordinate_system is not None:
+        _marked(doc, coordinate_system, 0, False)
+    return _check(doc.FeatureManager.InsertScale(
+        {"centroid": 0, "origin": 1, "coordinate_system":2}[about], len(set(values)) == 1, *values), "scale")
+
+
+def offset_faces(model, faces, distance: float):
+    """Offset selected solid faces by signed normal distance (m), as a Move Face feature."""
+    doc = model.doc
+    _marked(doc, faces, 1, False)
+    return _check(doc.FeatureManager.InsertMoveFace3(
+        0, distance < 0, 0., abs(distance), None, None, 0, 0.), "offset faces")
+
+
+def move_faces(model, faces, *, translation=None, rotation=None, origin=(0.,0.,0.)):
+    """Move selected faces by XYZ translation (m) or triad rotation (rad).
+
+    Rotation takes a model-space origin (m), then the native XYZ angles.
+    Exactly one of translation and rotation is required.
+    """
+    from System import Array, Double
+    if (translation is None) == (rotation is None):
+        raise ValueError("specify exactly one of translation and rotation")
+    values = tuple(translation if translation is not None else rotation)
+    if len(values)!=3 or not any(values):
+        raise ValueError("nonzero three-component move required")
+    if translation is not None and any(origin):
+        raise ValueError("origin only applies to rotation")
+    if len(origin)!=3:
+        raise ValueError("origin requires three coordinates")
+    doc = model.doc
+    _marked(doc,faces,1,False)
+    return _check(doc.FeatureManager.InsertMoveFace3(
+        1 if translation is not None else 2, False, 0., 0.,
+        Array[Double](values) if translation is not None else None,
+        Array[Double]([*origin,*values]) if rotation is not None else None,
+        0,0.), "move faces")
+
+
+def projected_curve(model, sketch, faces, *, reverse=False, view="*Isometric"):
+    """Native parametric sketch-on-face projected reference curve.
+
+    reverse selects the opposite sketch-normal direction. Face selection
+    precedes sketch selection. A visible, unambiguous view is required by
+    the native operation; view=None preserves the current view.
+    """
+    doc = model.doc
+    if view is not None:
+        doc.ShowNamedView2(view,7 if view=="*Isometric" else -1)
+        doc.ViewZoomtofit2()
+    _marked(doc,faces,0,False)
+    _marked(doc,sketch,2)
+    return _check(doc.InsertProjectedSketch2(int(reverse)), "projected curve")
+
+
+def split_line(model, sketch, faces, *, both=False, reverse=False):
+    """Project a sketch onto selected faces to split their topology.
+
+    Single direction defaults to the negative sketch normal. both=True
+    projects in both directions. No material is removed.
+    """
+    if both and reverse:
+        raise ValueError("reverse is only meaningful for single-direction projection")
+    doc=model.doc
+    try:
+        _marked(doc,sketch,4,False)
+        _marked(doc,faces,1)
+        before=doc.FeatureByPositionReverse(0)
+        doc.InsertSplitLineProject(not both,reverse)
+        feature=_last_feature(doc,before,"projection split line")
+        if feature.GetTypeName2()!="PLine":
+            raise FeatureError("projection did not create a split line")
+        return feature
+    finally:
+        doc.ClearSelection2(True)
+
+
+def delete_faces(model, faces, *, mode: Literal["delete","patch","fill"]="delete"):
+    """Delete faces, optionally patch adjacent faces or fill the opening."""
+    doc = model.doc
+    _marked(doc, faces, 0, False)
+    before = doc.FeatureByPositionReverse(0)
+    if not doc.InsertDeleteFace2({"delete":0,"patch":1,"fill":2}[mode]):
+        raise FeatureError("delete faces failed")
+    return _last_feature(doc, before, "delete faces")
+
+
+def draft_faces(model, faces, neutral_plane, angle: float, *, reverse: bool = False):
+    """Neutral-plane draft of selected faces (angle in radians); reverse flips native pull."""
+    if angle <= 0:
+        raise ValueError("draft angle must be positive")
+    doc = model.doc
+    _marked(doc, neutral_plane, 1, False)
+    _marked(doc, faces, 2)
+    return _check(doc.FeatureManager.InsertMultiFaceDraft(
+        angle, reverse, False, 0, False, False), "draft faces")
+
+
+def thin_extrude(model, sketch, depth: float, thickness: float, *,
+                  cut: bool = False, reverse: bool = False, merge: bool = True,
+                  wall: Literal["center", "one_side", "opposite", "two_side"] = "center",
+                  thickness2: float | None = None):
+    """Blind thin-wall extrusion or cut; depth and total wall thickness (m).
+
+    center is symmetric about the sketch contour; reverse flips extrusion
+    direction. one_side/opposite are native thin-wall orientations.
+    """
+    if depth <= 0 or thickness <= 0:
+        raise ValueError("depth and thickness must be positive")
+    doc = model.doc
+    _marked(doc, sketch, 0, False)
+    if cut and not merge:
+        raise ValueError("merge=False is only meaningful for a boss")
+    if (wall == "two_side") != (thickness2 is not None) or (thickness2 is not None and thickness2 <= 0):
+        raise ValueError("two_side requires positive thickness2; other wall modes exclude it")
+    mode = {"one_side":0,"opposite":1,"center":2,"two_side":3}[wall]
+    common = (True,False,reverse,0,0,depth,0.,False,False,False,False,
+              0.,0.,False,False,False,False)
+    tail = (thickness,thickness2 or 0.,0.,mode,0,False,0.,True,True,0,0.,False)
+    fm = doc.FeatureManager
+    feature = fm.FeatureCutThin2(*common,*tail) if cut else fm.FeatureExtrusionThin2(*common,merge,*tail)
+    return _check(feature, "thin cut" if cut else "thin extrusion")
+
+
+def base_flange(model, sketch, thickness: float, bend_radius: float, *,
+                k_factor: float = 0.5, symmetric: bool = False, reverse: bool = False,
+                depth: float | None = None, bend_allowance: float | None = None,
+                bend_deduction: float | None = None):
+    """Create a sheet-metal base flange (SI).
+
+    Open profiles require depth (extension length); reverse controls extension
+    direction for open profiles. Explicit bend allowance/deduction (m)
+    replaces K-factor calculation.
+
+    K-factor is dimensionless; symmetric centres thickness about the sketch.
+    Uses the native BaseFlangeFeatureData creation API (SOLIDWORKS 2022+).
+    """
+    if thickness <= 0 or bend_radius <= 0 or not 0 <= k_factor <= 1:
+        raise ValueError("positive thickness/radius and K-factor in [0,1] required")
+    if symmetric and reverse:
+        raise ValueError("reverse is only meaningful for one-sided thickness")
+    if depth is not None and depth <= 0:
+        raise ValueError("depth must be positive")
+    if bend_allowance is not None and bend_deduction is not None:
+        raise ValueError("specify bend_allowance or bend_deduction, not both")
+    if any(v is not None and v < 0 for v in (bend_allowance,bend_deduction)):
+        raise ValueError("bend allowance/deduction must be nonnegative")
+    doc = model.doc
+    fm = doc.FeatureManager
+    _marked(doc, sketch, 0, False)
+    allowance = _check(fm.CreateCustomBendAllowance(), "bend allowance")
+    if bend_allowance is not None:
+        allowance.Type = 3
+        allowance.BendAllowance = bend_allowance
+    elif bend_deduction is not None:
+        allowance.Type = 4
+        allowance.BendDeduction = bend_deduction
+    else:
+        allowance.Type = 2
+        allowance.KFactor = k_factor
+    data = _check(fm.CreateDefinition(_c.swFeatureNameID_e.swFmBaseFlange), "base flange definition")
+    data.Initialize(False, True, allowance, False, 1, True, .5, .001, .001)
+    data.OverrideDefaultSheetMetalParameters = True
+    data.Thickness = thickness
+    data.BendRadius = bend_radius
+    data.SymmetricThickness = symmetric
+    # Closed profiles: ReverseThickness changes the flag but not the
+    # geometry in SW 2026 SP4.1. ReverseDirection flips actual thickness.
+    data.ReverseDirection = reverse
+    if depth is not None:
+        data.D1EndConditionType = 0
+        data.D1EndConditionDistance = depth
+    return _check(fm.CreateFeature(data), "base flange")
+
+
+def helix(model, sketch, pitch: float | None = None, revolutions: float | None = None, *,
+          clockwise: bool = True, reverse: bool = False,
+          start_angle: float = 0.0, taper: float = 0.0, outward: bool = False,
+          height: float | None = None, spiral: bool = False):
+    """Constant-pitch helix or planar spiral. Supply two of pitch/height/revolutions."""
+    if sum(v is not None for v in (pitch, revolutions, height)) != 2 or any(v is not None and v <= 0 for v in (pitch,revolutions,height)):
+        raise ValueError("provide exactly two positive values of pitch, revolutions, height")
+    if spiral and (height is not None or taper):
+        raise ValueError("spiral uses pitch and revolutions without taper")
+    mode = 3 if spiral else 0 if height is None else 1 if pitch is None else 2
+    if height is None:
+        height = pitch * revolutions
+    elif pitch is None:
+        pitch = height / revolutions
+    else:
+        revolutions = height / pitch
+    doc = model.doc
+    _marked(doc, sketch, 0, False)
+    before = doc.FeatureByPositionReverse(0)
+    doc.InsertHelix(reverse, clockwise, bool(taper), outward, mode,
+                    height, pitch, revolutions, taper, start_angle)
+    return _last_feature(doc, before, "helix")
+
+
+def variable_helix(model, sketch, first_pitch: float, first_diameter: float, regions, *,
+                   clockwise: bool=True, reverse: bool=False, start_angle: float=0.0):
+    """Variable-pitch helix, defined by cumulative (height, diameter, revolutions).
+
+    Lengths in metres, starting angle in radians. The initial region is at
+    height=0 and revolutions=0, with first_pitch and first_diameter.
+    Subsequent heights and revolutions must strictly increase.
+    """
+    rows = [tuple(row) for row in regions]
+    if first_pitch <= 0 or first_diameter <= 0 or not rows:
+        raise ValueError("positive first pitch/diameter and at least one region required")
+    h0 = r0 = 0.
+    for h,d,r in rows:
+        if h <= h0 or d <= 0 or r <= r0:
+            raise ValueError("regions require increasing height/revolutions and positive diameter")
+        h0,r0 = h,r
+    doc = model.doc
+    fm = doc.FeatureManager
+    _marked(doc, sketch, 0, False)
+    if not fm.InsertVariablePitchHelix(reverse,clockwise,1,start_angle):
+        raise FeatureError("start variable-pitch helix failed")
+    if not fm.AddVariablePitchHelixFirstPitchAndDiameter(first_pitch,first_diameter):
+        raise FeatureError("initial helix region failed")
+    for h,d,r in rows:
+        if not fm.AddVariablePitchHelixSegment(h,d,r):
+            raise FeatureError("variable-pitch helix region failed")
+    return _check(fm.EndVariablePitchHelix(),"variable-pitch helix")
+
+
+def suppress(model, features, *, suppressed: bool = True, configurations=None, dependents=False):
+    """Set suppression in active (None), all ('all'), or named configurations.
+
+    dependents=True unsuppresses dependent features as well.
+    """
+    if suppressed and dependents:
+        raise ValueError("dependents applies only when unsuppressing")
+    if configurations is None:
+        option,names = 1,None
+    elif configurations == "all":
+        option,names = 2,None
+    else:
+        names = [configurations] if isinstance(configurations,str) else list(configurations)
+        if not names:
+            raise ValueError("configuration names must not be empty")
+        option = 3
+    action = 0 if suppressed else 2 if dependents else 1
+    for feature in _as_list(features):
+        if not feature.SetSuppression2(action, option, names):
+            raise FeatureError(f"feature suppression failed: {feature.Name}")
+
+
+def modify_feature(model, feature, edit):
+    """Edit a native FeatureData object via callback, then commit ModifyDefinition.
+
+    For data types with AccessSelections, opens selection access and releases it
+    on an unsuccessful edit. edit(data) mutates the data; it must not rebuild
+    or change the document independently.
+    """
+    doc = model.doc
+    if isinstance(feature,str):
+        feature = _check(doc.FeatureByName(feature),"feature by name")
+    data = _check(feature.GetDefinition(), "feature definition")
+    accessed = False
+    committed = False
+    try:
+        if hasattr(data, "AccessSelections"):
+            if not data.AccessSelections(doc, None):
+                raise FeatureError("feature definition selection access failed")
+            accessed = True
+        edit(data)
+        if not feature.ModifyDefinition(data, doc, None):
+            raise FeatureError("modify feature definition failed")
+        committed = True
+        return feature
+    finally:
+        if accessed and not committed:
+            data.ReleaseSelectionAccess()
+
+
+def _marked(doc, items, mark, append=True):
+    items = _as_list(items)
+    if not items or _select(doc, items, append=append, mark=mark) != len(items):
+        raise FeatureError(f"feature selection failed (mark {mark})")
+
+
+def _circular_sweep_selection(doc,profile,path,diameter,guides,twist,keep_normal):
+    import math
+    if not math.isfinite(diameter) or diameter<=0:
+        raise ValueError("circular diameter must be positive and finite")
+    if profile is not None or guides is not None or twist or keep_normal:
+        raise ValueError("circular profile sweep requires profile=None and no guide/twist/orientation options")
+    _marked(doc,path,4,False)
+
+
+def sweep(model, profile, path, *, cut=False, merge=True, guides=None, twist=0.0, thickness=None, thickness2=None, wall="center", keep_normal=False,circular_diameter=None):
+    """Sweep a closed profile along a sketch/edge; optional guide curves."""
+    if cut and not merge:
+        raise ValueError("merge=False is only meaningful for a boss")
+    doc = model.doc
+    if circular_diameter is not None:
+        if thickness is not None or thickness2 is not None or wall!="center":
+            raise ValueError("thin-wall options are not supported for circular profile sweep")
+        _circular_sweep_selection(doc,profile,path,circular_diameter,guides,twist,keep_normal)
+        fm=doc.FeatureManager
+        common=(False,True,0,False,False,0,0,False,0.,0.,0,0)
+        if cut:
+            feature=fm.InsertCutSwept5(*common,True,True,0.,True,True,True,False,True,circular_diameter,0)
+        else:
+            feature=fm.InsertProtrusionSwept4(*common,merge,True,True,0.,True,True,circular_diameter,0)
+        return _check(feature,"circular sweep")
+    _marked(doc, profile, 1, False)
+    _marked(doc, path, 4)
+    if guides is not None:
+        _marked(doc, guides, 2)
+    fm = doc.FeatureManager
+    # Follow path; explicit twist uses the native twist-along-path mode.
+    mode = (9 if twist else 1) if keep_normal else (8 if twist else 0)
+    thin, thin_type, t1, t2 = _thin_wall(thickness, thickness2, wall)
+    common = (False, False, mode, False, False, 0, 0, thin, t1, t2, thin_type, 0)
+    if cut:
+        feature = fm.InsertCutSwept5(*common, True, True, twist, True,
+                                    False, True, False, False, 0.0, 0)
+    else:
+        feature = fm.InsertProtrusionSwept4(*common, merge, True, True, twist, True, False, 0.0, 0)
+    return _check(feature, "sweep")
+
+
+def loft(model, profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None):
+    """Loft through ordered closed profile sketches, optionally with guide curves."""
+    if cut and not merge:
+        raise ValueError("merge=False is only meaningful for a boss")
+    if (start_weight is not None and (not start_normal or start_weight <= 0)) or (end_weight is not None and (not end_normal or end_weight <= 0)):
+        raise ValueError("positive tangent weight requires corresponding normal constraint")
+    if cut and (start_weight is not None or end_weight is not None):
+        raise ValueError("tangent weights are only supported for boss lofts")
+    doc = model.doc
+    profiles = _as_list(profiles)
+    if len(profiles) < 2:
+        raise ValueError("loft requires at least two profiles")
+    _marked(doc, profiles, 1, False)
+    if guides is not None:
+        _marked(doc, guides, 2)
+    fm = doc.FeatureManager
+    if cut:
+        feature = fm.InsertCutBlend(closed, False, False, 1.0, int(start_normal), int(end_normal),
+                                   False, 0.0, 0.0, 0, True, True)
+    else:
+        feature = fm.InsertProtrusionBlend2(closed, False, False, 1.0, int(start_normal), int(end_normal),
+                                           start_weight or (1. if start_normal else 0.),
+                                           end_weight or (1. if end_normal else 0.),
+                                           start_normal, end_normal, False, 0.0, 0.0,
+                                           0, merge, True, True, 0)
+    return _check(feature, "loft")
+
+
+def rib(model, sketch, thickness, *, both=True, reverse=False, reverse_material=False,
+        normal=False):
+    """Create a native rib from an open sketch; thickness in metres."""
+    if thickness <= 0:
+        raise ValueError("rib thickness must be positive")
+    doc = model.doc
+    _marked(doc, sketch, 0, False)
+    before = doc.FeatureByPositionReverse(0)
+    doc.FeatureManager.InsertRib(both, reverse, thickness, 0, reverse_material,
+                                 False, False, 0.0, normal, False)
+    feature = doc.FeatureByPositionReverse(0)
+    if feature is None or feature == before or feature.GetTypeName2() != "Rib":
+        raise FeatureError("rib failed")
+    return _check(feature, "rib")
+
+
+def combine(model, bodies, operation="add", main=None):
+    """Native multibody Boolean feature: add, intersect, or subtract tools from main."""
+    from swpy.com import dispatch_array
+    code = {"add": 15903, "intersect": 15901, "subtract": 15902}[operation]
+    bodies = _as_list(bodies)
+    if operation == "subtract":
+        if main is None or not bodies:
+            raise ValueError("subtract requires main and tool bodies")
+    elif main is not None or len(bodies) < 2:
+        raise ValueError("add/intersect requires at least two bodies and no main")
+    model.doc.ClearSelection2(True)
+    return _check(model.doc.FeatureManager.InsertCombineFeature(code, main, dispatch_array(bodies)),
+                  "combine " + operation)
+
+
+def mirror(model, features, plane, merge=True, geometry=False):
+    """Mirror features about a reference plane or planar face."""
+    doc = model.doc
+    features = _as_list(features)
+    if not features or _select(doc, [plane], mark=2) != 1 or _select(doc, features, append=True, mark=1) != len(features):
+        raise FeatureError("mirror: selection failed")
+    return _check(doc.FeatureManager.InsertMirrorFeature2(False, geometry, merge, False, 0), "mirror")
+
+
+def _skip_pattern(model, feature, skip):
+    if skip is not None:
+        from System import Array, Int32
+        modify_feature(model, feature, lambda data: setattr(data, "SkippedItemArray", Array[Int32](skip)))
+    return _check(feature, "pattern")
+
+
+def linear_pattern(model, features, direction, count, spacing, reverse=False, geometry=False,
+                   *, direction2=None, count2=1, spacing2=0., reverse2=False, seed_only2=False, skip=None):
+    """One or two direction feature pattern; counts include the seed."""
+    doc = model.doc
+    features = _as_list(features)
+    if direction2 is None and (count2 != 1 or spacing2 or reverse2 or seed_only2):
+        raise ValueError("second direction options require direction2")
+    if direction2 is not None and (count2 < 2 or spacing2 <= 0):
+        raise ValueError("second direction requires count2 >= 2 and positive spacing2")
+    _marked(doc, direction, 1, False)
+    if direction2 is not None:
+        _marked(doc, direction2, 2)
+    _marked(doc, features, 4)
+    feature = _check(doc.FeatureManager.FeatureLinearPattern5(
+        count, spacing, count2, spacing2, reverse, reverse2, "", "", geometry, False,
+        False, False, True, True, False, False, False, False, 0, 0, seed_only2, False),
+        "linear pattern")
+    return _skip_pattern(model, feature, skip)
+
+
+def circular_pattern(model, features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, skip=None):
+    """Pattern over total angle, or incremental angle if equal_spacing=False."""
+    import math
+    if not equal_spacing and angle is None:
+        raise ValueError("incremental spacing requires an explicit angle")
+    if (count2 is None) != (angle2 is None) or (count2 is not None and (count2 < 2 or angle2 <= 0)):
+        raise ValueError("second direction requires count2 >= 2 and positive angle2")
+    if count2 is None and not equal_spacing2:
+        raise ValueError("equal_spacing2 requires second direction")
+    doc = model.doc
+    features = _as_list(features)
+    if not features or _select(doc, [axis], mark=1) != 1 or _select(doc, features, append=True, mark=4) != len(features):
+        raise FeatureError("circular pattern: selection failed")
+    feature = _check(doc.FeatureManager.FeatureCircularPattern5(
+        count, 2 * math.pi if angle is None else angle, reverse, "", geometry,
+        equal_spacing, False, False, count2 is not None, False,
+        count2 or 0, angle2 or 0., "", equal_spacing2 if count2 is not None else False), "circular pattern")
+    return _skip_pattern(model, feature, skip)
+
+
+def face_fillet(model, first, second, radius=None, *, center=None, propagate=True):
+    """Face fillet between two face sets, or full-round with a center face set.
+
+    Full-round derives radius from the geometry and excludes radius.
+    """
+    from swpy.com import dispatch_array
+    if center is None and (radius is None or radius <= 0):
+        raise ValueError("face fillet requires positive radius")
+    if center is not None and radius is not None:
+        raise ValueError("full round determines its own radius")
+    groups = [_as_list(first), _as_list(second)] if center is None else [
+        _as_list(first), _as_list(center), _as_list(second)]
+    if any(not group or any("IFace2" not in getattr(f,"interfaces",()) for f in group) for group in groups):
+        raise ValueError("face fillet requires nonempty face sets")
+    doc = model.doc
+    doc.ClearSelection2(True)
+    fm = doc.FeatureManager
+    data = _check(fm.CreateDefinition(_c.swFeatureNameID_e.swFmFillet), "face fillet definition")
+    data.Initialize(2 if center is None else 3)
+    for i, group in enumerate(groups, 1):
+        data.SetFaces(i,dispatch_array(group))
+    if center is None:
+        data.DefaultRadius = radius
+    data.PropagateToTangentFaces = propagate
+    return _check(fm.CreateFeature(data), "face fillet")
+
+
+def variable_fillet(model, edge, start_radius, end_radius, *, middle_radius, view="*Isometric"):
+    """Variable-radius fillet on one straight edge with a midpoint control.
+
+    End radii correspond to GetStartVertex/GetEndVertex order; all radii
+    are metres. Native POINTREF selection needs an unambiguous view.
+    """
+    import math
+    from System import Array, Double
+    if any(not math.isfinite(r) or r<=0 for r in (start_radius,end_radius,middle_radius)):
+        raise ValueError("positive finite fillet radii required")
+    if "IEdge" not in getattr(edge,"interfaces",()) or not edge.GetCurve().IsLine():
+        raise ValueError("variable_fillet currently requires one straight edge")
+    p,q=edge.GetStartVertex(),edge.GetEndVertex()
+    if p is None or q is None:
+        raise ValueError("variable fillet requires two endpoints")
+    mid=tuple((x+y)/2 for x,y in zip(p.GetPoint(),q.GetPoint()))
+    doc=model.doc
+    try:
+        if view is not None:
+            doc.ShowNamedView2(view,7 if view=="*Isometric" else -1)
+            doc.ViewZoomtofit2()
+        _marked(doc,edge,1,False)
+        if not doc.Extension.SelectByID2("Unknown","POINTREF",*mid,True,256,None,0):
+            raise FeatureError("variable fillet midpoint selection failed")
+        sm=doc.SelectionManager
+        if (sm.GetSelectedObjectCount2(1)!=1 or sm.GetSelectedObject6(1,1)!=edge
+                or sm.GetSelectedObjectCount2(256)!=1 or sm.GetSelectedObjectType3(1,256)!=41
+                or math.dist(sm.GetSelectionPoint2(1,256),mid)>1e-8):
+            raise FeatureError("variable fillet midpoint selection mismatch")
+        return _check(doc.FeatureManager.FeatureFillet3(
+            7,0.,0.,0.,1,0,0,Array[Double]([start_radius,end_radius]),
+            None,None,None,Array[Double]([middle_radius]),None,None),"variable fillet")
+    finally:
+        doc.ClearSelection2(True)
+
+
+def fillet(model, items, radius, *, propagate=True):
+    """Constant radius, or one constant radius per selected edge (metres)."""
     doc = model.doc
     items = _as_list(items)
-    if _select(doc, items) == 0:
-        raise FeatureError("fillet: nothing to fillet (no edges selected)")
+    _marked(doc, items, 0, False)
     o = _c.swFeatureFilletOptions_e
+    if isinstance(radius, (int, float)):
+        if radius <= 0:
+            raise ValueError("radius must be positive")
+        options = o.swFeatureFilletUniformRadius
+        radii = None
+    else:
+        from System import Array, Double
+        values = list(radius)
+        if len(values) != len(items) or not values or any(v <= 0 for v in values):
+            raise ValueError("one positive radius per selected edge required")
+        if any("IEdge" not in getattr(e, "interfaces", ()) for e in items):
+            raise ValueError("multiple radii require edge selections")
+        radius = values[0]
+        radii = Array[Double](values)
+        options = 0
     feature = doc.FeatureManager.FeatureFillet3(
-        o.swFeatureFilletUniformRadius | o.swFeatureFilletPropagate, radius, 0, 0,
-        _c.swFeatureFilletType_e.swFeatureFilletType_Simple, 0, 0, None, None, None, None, None, None, None)
+        options | (o.swFeatureFilletPropagate if propagate else 0), radius, 0, 0,
+        _c.swFeatureFilletType_e.swFeatureFilletType_Simple, 0, 0, radii, None, None, None, None, None, None)
     return _check(feature, "fillet", "radius too large for the selected edges?")
 
 
-def chamfer(model, items, distance, angle=None):
-    """Distance-angle chamfer on edges (default 45 degrees)."""
+def chamfer(model, items, distance, angle=None, *, distance2=None):
+    """Distance-angle (default 45 degrees) or double-distance chamfer (SI)."""
     import math
+    if angle is not None and distance2 is not None:
+        raise ValueError("specify angle or distance2, not both")
     doc = model.doc
     items = _as_list(items)
-    if _select(doc, items) == 0:
-        raise FeatureError("chamfer: nothing to chamfer (no edges selected)")
+    _marked(doc, items, 0, False)
     feature = doc.FeatureManager.InsertFeatureChamfer(
         _c.swFeatureChamferOption_e.swFeatureChamferTangentPropagation,
-        _c.swChamferType_e.swChamferAngleDistance, distance, angle if angle is not None else math.pi / 4, 0, 0, 0, 0)
+        _c.swChamferType_e.swChamferDistanceDistance if distance2 is not None else _c.swChamferType_e.swChamferAngleDistance,
+        distance, 0. if distance2 is not None else angle if angle is not None else math.pi / 4,
+        distance2 if distance2 is not None else 0., 0, 0, 0)
     return _check(feature, "chamfer", "distance too large for the selected edges?")
 
 
-def shell(model, faces, thickness, outward=False):
-    """Hollow the part, removing the given faces (may be empty for a closed shell)."""
+def shell(model, faces, thickness, outward=False, *, alternate=None):
+    """Shell with optional ordered (face, thickness) pairs; lengths in metres."""
+    import math
+    if not math.isfinite(thickness) or thickness <= 0:
+        raise ValueError("shell thickness must be positive")
     doc = model.doc
     before = doc.FeatureByPositionReverse(0)
-    _select(doc, _as_list(faces))
-    doc.InsertFeatureShell(thickness, outward)
-    feature = doc.FeatureByPositionReverse(0)
-    if feature is None or feature == before or feature.GetTypeName2() != "Shell":
-        raise FeatureError("shell failed: thickness too large for the part?")
+    items = _as_list(faces)
+    pairs = [] if alternate is None else list(alternate)
+    extra = [f for f,t in pairs]
+    if any(not math.isfinite(t) or t<=0 for f,t in pairs):
+        raise ValueError("alternate thicknesses must be positive and finite")
+    if any("IFace2" not in getattr(f,"interfaces",()) for f in items+extra):
+        raise ValueError("shell requires face references")
+    if any(f==q for i,f in enumerate(items+extra) for q in (items+extra)[:i]):
+        raise ValueError("shell faces must be distinct")
+    try:
+        if _select(doc,items,mark=1 if pairs else 0)!=len(items):
+            raise FeatureError("shell: face selection failed")
+        if pairs:
+            _marked(doc,extra,2)
+            for f,t in pairs:
+                doc.InsertFeatureShellAddThickness(t)
+        doc.InsertFeatureShell(thickness, outward)
+        feature = doc.FeatureByPositionReverse(0)
+        if feature is None or feature == before or feature.GetTypeName2() != "Shell":
+            raise FeatureError("shell failed: thickness too large for the part?")
+        return _check(feature, "shell")
+    finally:
+        doc.ClearSelection2(True)
+
+
+def split_body(model, tools):
+    """Native parametric Split, retaining every resulting body in this part.
+
+    Accepts cutting references (e.g. a plane). No external part files are
+    created or consumed. Preview bodies are transient native objects.
+    """
+    from System import Array, Double, String
+    from swpy.com import dispatch_array
+    from swpy._host import _sw
+    doc=model.doc
+    fm=doc.FeatureManager
+    try:
+        _marked(doc,tools,0,False)
+        bodies=fm.PreSplitBody2()
+        if not bodies:
+            raise FeatureError("split body produced no preview bodies")
+        mu=_sw.GetMathUtility()
+        origins=dispatch_array([mu.CreatePoint(Array[Double]([0.,0.,0.])) for q in bodies])
+        return _check(fm.PostSplitBody2(dispatch_array(bodies),False,origins,
+                                      Array[String]([""]*len(bodies)),""),"split body")
+    finally:
+        doc.ClearSelection2(True)
+
+
+def simple_hole(model, face, point, diameter, depth=None):
+    """Native SketchHole on a planar face, at an exact model-space point.
+
+    All lengths are metres. depth=None cuts through all, otherwise blind.
+    The hole cuts inward from the selected face. Not a Hole Wizard hole.
+    """
+    import math
+    from swpy.geometry import contains_point
+    point = tuple(point)
+    if len(point) != 3 or not all(math.isfinite(x) for x in point):
+        raise ValueError("hole location must be finite XYZ")
+    if not math.isfinite(diameter) or diameter <= 0 or (
+            depth is not None and (not math.isfinite(depth) or depth <= 0)):
+        raise ValueError("positive finite hole diameter and depth required")
+    if "IFace2" not in getattr(face,"interfaces",()) or not face.GetSurface().IsPlane():
+        raise ValueError("simple hole requires a planar face")
+    if not contains_point(face,point):
+        raise ValueError("hole location must lie on the selected finite face")
+    doc=model.doc
     doc.ClearSelection2(True)
-    return feature
+    try:
+        data=doc.SelectionManager.CreateSelectData()
+        data.X,data.Y,data.Z=point
+        if not face.Select4(False,data):
+            raise FeatureError("simple hole face selection failed")
+        feature=doc.FeatureManager.SimpleHole2(
+            diameter,True,False,False,1 if depth is None else 0,0,
+            depth or 0.,0.,False,False,False,False,0.,0.,
+            False,False,False,False,True,True,False,True,False)
+        return _check(feature,"simple hole")
+    finally:
+        doc.ClearSelection2(True)

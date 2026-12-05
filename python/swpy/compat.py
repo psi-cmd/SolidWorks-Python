@@ -15,6 +15,23 @@ class PersistentReference:
             raise ValueError("SOLIDWORKS did not return a persistent reference for this object")
         self.bytes = bytes(ref)
 
+    @classmethod
+    def from_bytes(cls, doc, data):
+        """Bind a previously serialized ID to the same reopened document."""
+        ref = cls.__new__(cls)
+        ref.doc = doc
+        ref.bytes = bytes(data)
+        if not ref.bytes:
+            raise ValueError("persistent reference cannot be empty")
+        return ref
+
+    def same_as(self, other):
+        """Compare native ID semantics within the same document, not byte equality."""
+        if self.doc != other.doc:
+            raise ValueError("persistent references must belong to the same document")
+        return bool(self.doc.Extension.IsSamePersistentID(
+            Array[Byte](list(self.bytes)), Array[Byte](list(other.bytes))))
+
     def resolve(self):
         obj, status = self.doc.Extension.GetObjectByPersistReference3(Array[Byte](list(self.bytes)))
         if obj is None or int(status) != 0:

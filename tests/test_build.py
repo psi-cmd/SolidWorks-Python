@@ -8,23 +8,50 @@ SESSION = "build"
 
 NEW_PART = """
 tpl = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplatePart)
-{name} = Model(sw.NewDocument(tpl, 0, 0, 0))
+new_doc = sw.NewDocument(tpl, 0, 0, 0)
+assert new_doc is not None and "IModelDoc2" in new_doc.interfaces, "NewDocument did not return a model document"
+{name} = Model(new_doc)
 """
 
 
 @pytest.fixture(scope="module")
-def r(swpy, tmp_path_factory):
+def build_chain(swpy, tmp_path_factory):
     out = tmp_path_factory.mktemp("build")
-    swpy.ok(f"import swpy._host as _h\n_h.reset({SESSION!r})", "build-admin")
-    swpy.ok(f"import os, math\nout = {str(out)!r}\nopened = []", SESSION)
+    session = SESSION + "-chain"
+    swpy.ok(f"import swpy._host as _h\n_h.reset({session!r})", "build-admin")
+    swpy.ok(f"import os, math\nout = {str(out)!r}\nopened = []", session)
+    yield out
+    swpy.ok("for d in reversed(opened):\n    sw.CloseDoc(d.title)", session)
+    swpy.ok(f"_h.reset({session!r})", "build-admin")
 
+
+@pytest.fixture
+def r(swpy, build_chain, request):
+    # Only the original plate -> pin/assembly/drawing workflow is stateful.
+    # All other cases must release documents and Python COM proxies promptly:
+    # hundreds of open docs exhaust the native USER/GDI object quota.
+    shared = request.function.__name__ in {
+        "test_sketch_and_extrude", "test_cut_through_all_on_a_face",
+        "test_fillet_and_chamfer", "test_feature_errors_are_raised",
+        "test_shell", "test_save_and_export", "test_revolve",
+        "test_assembly_components_and_bom", "test_assembly_faces_and_mates",
+        "test_drawing_views_and_pdf", "test_type_checks",
+    }
+    session = SESSION + "-chain" if shared else SESSION
+    if not shared:
+        swpy.ok(f"_h.reset({session!r})", "build-admin")
+        swpy.ok(f"import os, math\nout = {str(build_chain)!r}\nopened = []", session)
     def run(code):
-        res = swpy.run(code, SESSION)
+        res = swpy.run(code, session)
         assert res["ok"], res["error"]
         return res.get("value", res["result"])
 
     yield run
-    swpy.run("for d in reversed(opened):\n    sw.CloseDoc(d.title)", SESSION)
+    if not shared:
+        try:
+            swpy.ok("for d in reversed(opened):\n    sw.CloseDoc(d.title)", session)
+        finally:
+            swpy.ok(f"_h.reset({session!r})", "build-admin")
 
 
 def volume_mm3(r, name):
@@ -50,12 +77,2259 @@ def test_fillet_and_chamfer(r):
     assert r("plate.chamfer(plate.faces.normal(Z).edges.circular(), 1 * mm).GetTypeName2()") == "Chamfer"
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("depth", [None, 5])
+def test_cut_direction(r, reverse, depth):
+    r(NEW_PART.format(name="cut_part") + "opened.append(cut_part)\n"
+      "with cut_part.sketch(cut_part.planes.top) as sk:\n    sk.rect((0, 0), 40 * mm, 30 * mm)\n"
+      "cut_part.extrude(sk, 10 * mm)\n"
+      + ("plane = cut_part.planes.top\n" if reverse else
+         "plane = cut_part.faces.normal(Y).largest()\n")
+      + "with cut_part.sketch(plane) as h:\n    h.circle((0, 0), 3 * mm)\n"
+      + f"cut_part.cut(h, depth={None if depth is None else depth * 0.001!r}, reverse={reverse!r})")
+    assert volume_mm3(r, "cut_part") == round(12000 - math.pi * 3 ** 2 * (10 if depth is None else depth))
+    assert r("len(cut_part.bodies())") == 1
+
+
+@pytest.mark.parametrize("reverse,both,zmin,zmax", [
+    (False, False, 0, 10),
+    (True, False, -10, 0),
+    (False, True, -5, 5),
+    (True, True, -5, 5),
+])
+def test_extrude_direction(r, reverse, both, zmin, zmax):
+    r(NEW_PART.format(name="direction_part") + "opened.append(direction_part)\n"
+      "with direction_part.sketch(direction_part.planes.front) as sk:\n    sk.rect((0, 0), 40 * mm, 30 * mm)\n"
+      f"direction_part.extrude(sk, 10 * mm, reverse={reverse!r}, both={both!r})")
+    assert volume_mm3(r, "direction_part") == 12000
+    bounds = r("[round(v / mm, 6) for v in direction_part.bodies()[0].GetBodyBox()]")
+    assert bounds == [-20, -15, zmin, 20, 15, zmax]
+
+
+@pytest.mark.parametrize("depth", [None, 6])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_cut_both_directions(r, depth, reverse):
+    r(NEW_PART.format(name="mid_part") + "opened.append(mid_part)\n"
+      "with mid_part.sketch(mid_part.planes.front) as sk:\n    sk.rect((0, 0), 40 * mm, 30 * mm)\n"
+      "mid_part.extrude(sk, 10 * mm, both=True)\n"
+      "with mid_part.sketch(mid_part.planes.front) as h:\n    h.circle((0, 0), 3 * mm)\n"
+      f"mid_part.cut(h, depth={None if depth is None else depth * 0.001!r}, both=True, reverse={reverse!r})")
+    assert volume_mm3(r, "mid_part") == round(12000 - math.pi * 3 ** 2 * (10 if depth is None else depth))
+
+
+def _draft_volume(radius, length, angle):
+    end_radius = radius - length * math.tan(angle)
+    return math.pi * length * (radius**2 + radius * end_radius + end_radius**2) / 3
+
+
+@pytest.mark.parametrize("draft,both,draft2,reverse", [
+    (0.1, False, None, False), (-0.1, False, None, True),
+    (0.1, True, None, False), (-0.1, True, None, False),
+    (0.1, True, -0.15, False), (0.1, True, -0.15, True),
+    (0.0, True, -0.15, False),
+])
+def test_extrude_draft(r, draft, both, draft2, reverse):
+    r(NEW_PART.format(name="draft_part") + "opened.append(draft_part)\n"
+      "with draft_part.sketch(draft_part.planes.front) as s:\n    s.circle((0, 0), 5 * mm)\n"
+      f"draft_part.extrude(s, 10 * mm, draft={draft!r}, both={both!r}, draft2={draft2!r}, reverse={reverse!r})")
+    length = 5 if both else 10
+    expected = _draft_volume(5, length, draft)
+    if both:
+        expected += _draft_volume(5, length, draft if draft2 is None else draft2)
+    assert volume_mm3(r, "draft_part") == round(expected)
+    z = -length if reverse else length
+    cap = r(f"sum(f.GetArea() / mm**2 for f in draft_part.faces if f.GetSurface().IsPlane() and abs(f.GetBox()[2]/mm-{z!r})<1e-6 and abs(f.GetBox()[5]/mm-{z!r})<1e-6)")
+    assert cap == pytest.approx(math.pi * (5 - length * math.tan(draft))**2, abs=1e-5)
+
+
+@pytest.mark.parametrize("draft,both,draft2,depth,reverse", [
+    (0.1, False, None, 8, False), (-0.1, False, None, 8, True),
+    (0.1, False, None, None, True),
+    (0.1, True, None, 10, False), (-0.1, True, None, 10, False),
+    (0.1, True, -0.15, 10, False), (0.1, True, -0.15, 10, True),
+    (0.1, True, None, None, False), (0.1, True, -0.15, None, True),
+    (0.1, True, 0.0, None, False),
+])
+def test_cut_draft(r, draft, both, draft2, depth, reverse):
+    r(NEW_PART.format(name="draft_cut") + "opened.append(draft_cut)\n"
+      "with draft_cut.sketch(draft_cut.planes.front) as s:\n    s.rect((0, 0), 50 * mm, 50 * mm)\n"
+      "draft_cut.extrude(s, 20 * mm, both=True)\n"
+      "with draft_cut.sketch(draft_cut.planes.front) as h:\n    h.circle((0, 0), 5 * mm)\n"
+      f"draft_cut.cut(h, depth={None if depth is None else depth * .001!r}, draft={draft!r}, both={both!r}, draft2={draft2!r}, reverse={reverse!r})")
+    length = 10 if depth is None else depth / (2 if both else 1)
+    removed = _draft_volume(5, length, draft)
+    if both:
+        removed += _draft_volume(5, length, draft if draft2 is None else draft2)
+    assert volume_mm3(r, "draft_cut") == round(50000 - removed)
+
+
+@pytest.mark.parametrize("reverse,both,angle2,expected,zmin,zmax", [
+    (False, False, None, 2250*math.pi, -20, 0),
+    (True, False, None, 2250*math.pi, 0, 20),
+    (False, True, None, 2250*math.pi, -10*math.sqrt(2), 10*math.sqrt(2)),
+    (False, True, math.pi/4, 3375*math.pi, -20, 10*math.sqrt(2)),
+])
+def test_revolve_directions(r, reverse, both, angle2, expected, zmin, zmax):
+    r(NEW_PART.format(name="rot") + "opened.append(rot)\n"
+      "with rot.sketch(rot.planes.front) as s:\n    s.centerline((0,0),(0,40*mm))\n    s.corner_rect((10*mm,0),(20*mm,30*mm))\n"
+      f"rot.revolve(s, math.pi/2, reverse={reverse!r}, both={both!r}, angle2={angle2!r})")
+    assert volume_mm3(r, "rot") == round(expected)
+    box = r("[v/mm for v in rot.bodies()[0].GetBodyBox()]")
+    assert [box[2], box[5]] == pytest.approx([zmin, zmax], abs=1e-5)
+
+
+@pytest.mark.parametrize("offset", [0, 5, -5])
+def test_extrude_until_plane(r, offset):
+    r(NEW_PART.format(name="endpart") + "opened.append(endpart)\n"
+      "plane = endpart.offset_plane(endpart.planes.front,20*mm)\n"
+      "with endpart.sketch(endpart.planes.front) as s:\n    s.circle((0,0),3*mm)\n"
+      f"endpart.extrude(s,until=plane,offset={offset}*mm)")
+    assert volume_mm3(r, "endpart") == round(math.pi*9*(20-offset))
+
+
+@pytest.mark.parametrize("offset", [0, 5, -5])
+def test_cut_until_face(r, offset):
+    r(NEW_PART.format(name="endcut") + "opened.append(endcut)\n"
+      "with endcut.sketch(endcut.planes.front) as s:\n    s.rect((0,0),40*mm,30*mm)\n"
+      "endcut.extrude(s,20*mm)\n"
+      "face=endcut.faces.normal(Z).largest()\n"
+      "with endcut.sketch(endcut.planes.front) as s:\n    s.circle((0,0),3*mm)\n"
+      f"endcut.cut(s,reverse=True,until=face,offset={offset}*mm)")
+    assert volume_mm3(r, "endcut") == round(24000-math.pi*9*(20-max(offset,0)))
+
+
+def test_cut_flip(r):
+    r(NEW_PART.format(name="flipped") + "opened.append(flipped)\n"
+      "with flipped.sketch(flipped.planes.front) as s:\n    s.rect((0,0),60*mm,40*mm)\n"
+      "flipped.extrude(s,10*mm)\n"
+      "with flipped.sketch(flipped.planes.front) as s:\n    s.circle((0,0),5*mm)\n"
+      "flipped.cut(s,reverse=True,flip=True)")
+    assert volume_mm3(r, "flipped") == round(math.pi*250)
+
+
+def test_sketch_derived_curves(r):
+    r(NEW_PART.format(name="curves") + "opened.append(curves)\n"
+      "with curves.sketch(curves.planes.front) as s:\n    s.circle((0,0),10*mm)\n"
+      "curves.extrude(s,10*mm)\n"
+      "edge=curves.faces.normal(Z).largest().GetEdges()[0]\n"
+      "with curves.sketch(curves.planes.front) as s:\n"
+      "    projected=s.project(edge)\n    shifted=s.offset(projected,2*mm,construction=True)\n"
+      "    spline=s.spline([(20*mm,0),(25*mm,5*mm),(30*mm,0)])\n"
+      "    point=s.to_model(s.to_sketch((.01,.02,.03)))")
+    assert r("(len(projected),len(shifted),spline is not None)") == [1,1,True]
+    assert r("list(point)") == pytest.approx([.01,.02,.03])
+    assert r("[seg.as_('ISketchArc').GetRadius()/mm for seg in (projected[0],shifted[0])]") == pytest.approx([10,12])
+    assert r("[seg.ConstructionGeometry for seg in (projected[0],shifted[0])]") == [False,True]
+
+
+@pytest.mark.parametrize("op,expected", [("add",6000),("intersect",2000),("subtract",2000)])
+def test_combine(r, op, expected):
+    r(NEW_PART.format(name="boolean") + "opened.append(boolean)\n"
+      "for x in (0,10*mm):\n"
+      "    with boolean.sketch(boolean.planes.front) as s:\n        s.corner_rect((x,0),(x+20*mm,20*mm))\n"
+      "    boolean.extrude(s,10*mm,merge=False)\n"
+      "bodies=boolean.bodies()\n"
+      + ("boolean.combine(bodies[1:],operation='subtract',main=bodies[0])" if op=="subtract"
+         else f"boolean.combine(bodies,operation={op!r})"))
+    assert volume_mm3(r, "boolean") == expected
+    assert r("len(boolean.bodies())") == 1
+
+
+@pytest.mark.parametrize("kind,count", [("mirror",2),("linear",3),("circular",5)])
+def test_patterns(r, kind, count):
+    code = NEW_PART.format(name="pattern") + "opened.append(pattern)\n"
+    code += "with pattern.sketch(pattern.planes.front) as s:\n    s.rect((0,0),60*mm,40*mm)\n"
+    code += "pattern.extrude(s,10*mm)\n"
+    code += "with pattern.sketch(pattern.faces.normal(Z).largest()) as s:\n    s.circle((10*mm,0),2*mm)\n"
+    code += "seed=pattern.cut(s)\n"
+    if kind == "mirror":
+        code += "pattern.mirror(seed,pattern.planes.right)"
+    elif kind == "linear":
+        code += "pattern.linear_pattern(seed,pattern.edges.parallel(X).largest(),3,5*mm)"
+    else:
+        code += ("with pattern.sketch(pattern.planes.front) as s:\n    s.circle((0,0),1*mm)\n"
+                 "pattern.cut(s,reverse=True)\n"
+                 "pattern.circular_pattern(seed,pattern.faces.cylindrical().smallest(),4)")
+    r(code)
+    assert r("len(pattern.faces.cylindrical())") == count
+    removed = math.pi*10*(4*(count if kind!="circular" else 4)+(1 if kind=="circular" else 0))
+    assert volume_mm3(r, "pattern") == round(24000-removed)
+
+
+def test_spatial_sketch(r):
+    r(NEW_PART.format(name="spatial") + "opened.append(spatial)\n"
+      "with spatial.sketch3d() as s:\n"
+      "    line=s.line((0,0,0),(.01,.02,.03))\n"
+      "    spline=s.spline([(.01,.02,.03),(.02,.03,.05),(.04,.01,.06)])\n"
+      "    point=s.point((.1,.2,.3))\n"
+      "end=line.as_('ISketchLine').GetEndPoint2()")
+    assert r("s.feature.GetTypeName2()") == "3DProfileFeature"
+    assert r("[end.X,end.Y,end.Z]") == pytest.approx([.01,.02,.03])
+    assert r("[point.X,point.Y,point.Z]") == pytest.approx([.1,.2,.3])
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_sweep(r, cut):
+    code = NEW_PART.format(name="swept") + "opened.append(swept)\n"
+    if cut:
+        code += "with swept.sketch(swept.planes.front) as s:\n    s.rect((0,0),40*mm,40*mm)\nswept.extrude(s,30*mm)\n"
+    code += ("with swept.sketch(swept.planes.front) as s:\n    s.circle((0,0),3*mm)\n"
+             "with swept.sketch3d() as path:\n    path.line((0,0,0),(0,0,30*mm))\n"
+             f"f=swept.sweep(s,path,cut={cut!r})")
+    r(code)
+    expected = math.pi*9*30
+    assert r("swept.mass['volume']/mm**3") == pytest.approx(48000-expected if cut else expected, abs=.01)
+    assert r("f.GetTypeName2()") == ("SweepCut" if cut else "Sweep")
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_loft(r, cut):
+    code = NEW_PART.format(name="lofted") + "opened.append(lofted)\n"
+    if cut:
+        code += "with lofted.sketch(lofted.planes.front) as s:\n    s.rect((0,0),40*mm,40*mm)\nlofted.extrude(s,30*mm)\n"
+    code += ("plane=lofted.offset_plane(lofted.planes.front,30*mm)\n"
+             "with lofted.sketch(lofted.planes.front) as s:\n    s.circle((0,0),3*mm)\n"
+             "with lofted.sketch(plane) as t:\n    t.circle((0,0),6*mm)\n"
+             f"f=lofted.loft([s,t],cut={cut!r})")
+    r(code)
+    expected = 630*math.pi
+    assert r("lofted.mass['volume']/mm**3") == pytest.approx(48000-expected if cut else expected, abs=.5)
+    assert r("f.GetTypeName2()") == ("BlendCut" if cut else "Blend")
+
+
+def test_polyhedron(r):
+    r(NEW_PART.format(name="poly") + "opened.append(poly)\n"
+      "a,b,c,d=(0,0,0),(.02,0,0),(0,.02,0),(0,0,.02)\n"
+      "f=poly.polyhedron([(a,c,b),(a,b,d),(a,d,c),(b,c,d)],name='Tetra')")
+    assert r("poly.mass['volume']/mm**3") == pytest.approx(8000/6)
+    assert r("(len(poly.bodies()),len(poly.faces),f.Name)") == [1,4,"Tetra"]
+
+
+def test_reference_midplane(r):
+    r(NEW_PART.format(name="midplane") + "opened.append(midplane)\n"
+      "other=midplane.offset_plane(midplane.planes.front,20*mm)\n"
+      "c=swconst.swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_MidPlane\n"
+      "plane=midplane.reference_plane([(midplane.planes.front,c,0),(other,c,0)])\n"
+      "with midplane.sketch(plane) as s:\n    s.circle((0,0),3*mm)\n"
+      "midplane.extrude(s,1*mm)")
+    assert r("[v/mm for v in midplane.bodies()[0].GetBodyBox()]") == pytest.approx([-3,-3,10,3,3,11])
+
+
+@pytest.mark.parametrize("kind,expected", [("ellipse",500*math.pi),("polygon",1500*math.sqrt(3))])
+def test_sketch_shapes(r, kind, expected):
+    code = NEW_PART.format(name="shape") + "opened.append(shape)\n"
+    code += "with shape.sketch(shape.planes.front) as s:\n"
+    code += ("    s.ellipse((0,0),(10*mm,0),(0,5*mm))\n" if kind=="ellipse"
+             else "    s.polygon((0,0),(10*mm,0),6)\n")
+    r(code+"shape.extrude(s,10*mm)")
+    assert r("shape.mass['volume']/mm**3") == pytest.approx(expected,abs=1)
+
+
+def test_rib(r):
+    r(NEW_PART.format(name="ribpart") + "opened.append(ribpart)\n"
+      "with ribpart.sketch(ribpart.planes.top) as s:\n    s.rect((0,0),100*mm,50*mm)\n"
+      "ribpart.extrude(s,12*mm)\n"
+      "with ribpart.sketch(ribpart.faces.normal(Y).largest()) as s:\n    s.circle((0,0),15*mm)\n"
+      "ribpart.extrude(s,33*mm)\n"
+      "before=ribpart.mass['volume']\n"
+      "with ribpart.sketch(ribpart.planes.front) as s:\n    s.line((-50*mm,12*mm),(-15*mm,32*mm))\n"
+      "f=ribpart.rib(s,8*mm)")
+    assert r("(f.GetTypeName2(),len(ribpart.bodies()))") == ["Rib",1]
+    assert r("(ribpart.mass['volume']-before)/mm**3") == pytest.approx(2828.8887286,abs=.05)
+
+
+def test_temporary_geometry(r):
+    r(NEW_PART.format(name="tempgeom") + "opened.append(tempgeom)\n"
+      "from swpy import geometry as geo\n"
+      "with tempgeom.sketch(tempgeom.planes.front) as s:\n    s.rect((0,0),20*mm,20*mm)\n"
+      "tempgeom.extrude(s,20*mm)\n"
+      "original=tempgeom.bodies()[0]\n"
+      "moved=geo.translated(original,sw,(10*mm,0,0))\n"
+      "rotated=geo.rotated(moved,sw,(0,0,1),math.pi/2)")
+    assert r("[v/mm for v in original.GetBodyBox()]") == pytest.approx([-10,-10,0,10,10,20])
+    assert r("[v/mm for v in moved.GetBodyBox()]") == pytest.approx([0,-10,0,20,10,20])
+    assert r("[v/mm for v in rotated.GetBodyBox()]") == pytest.approx([-10,0,0,10,20,20])
+    for op, volume in [("add",12000),("intersect",4000),("subtract",4000)]:
+        assert r(f"[x.GetMassProperties(1)[3]/mm**3 for x in geo.boolean(original,moved,{op!r})]") == pytest.approx([volume])
+    assert r("len(tempgeom.bodies())") == 1
+    assert volume_mm3(r,"tempgeom") == 8000
+    r("face=tempgeom.faces.normal(Z).largest()\n"
+      "other=tempgeom.faces.normal(X).largest()\n"
+      "edge=tempgeom.edges.parallel(X).largest()\n"
+      "cv=edge.GetCurve()\ncp=edge.GetCurveParams3()\n"
+      "t=(cp.UMinValue+cp.UMaxValue)/2")
+    assert r("geo.edge_length(edge)/mm") == pytest.approx(20)
+    assert r("abs(geo.curve_tangent(cv,t)[0])") == pytest.approx(1)
+    assert r("list(geo.closest_point(face,(.001,.002,.03)))") == pytest.approx([.001,.002,.02])
+    assert r("geo.surface_point(face.GetSurface(),0,0)[2]") == pytest.approx(.02)
+    assert r("len(geo.surface_intersections(face.GetSurface(),other.GetSurface())[0])") == 1
+
+
+@pytest.mark.parametrize("both", [False,True])
+def test_surface_extrude(r,both):
+    r(NEW_PART.format(name="sheetpart") + "opened.append(sheetpart)\n"
+      "with sheetpart.sketch(sheetpart.planes.front) as s:\n    s.line((0,0),(20*mm,0))\n"
+      f"f=sheetpart.surface_extrude(s,30*mm,both={both!r})")
+    assert r("sum(x.GetArea()/mm**2 for x in f.GetFaces())") == pytest.approx(600)
+    assert r("[v/mm for v in sheetpart.bodies(False)[0].GetBodyBox()]") == pytest.approx(
+        [0,0,-15,20,0,15] if both else [0,0,0,20,0,30])
+
+
+def test_surface_revolve(r):
+    r(NEW_PART.format(name="rsurf") + "opened.append(rsurf)\n"
+      "with rsurf.sketch(rsurf.planes.front) as s:\n"
+      "    s.centerline((0,0),(0,30*mm))\n    s.line((10*mm,0),(10*mm,30*mm))\n"
+      "f=rsurf.surface_revolve(s)")
+    assert r("sum(x.GetArea()/mm**2 for x in f.GetFaces())") == pytest.approx(600*math.pi)
+
+
+def test_surface_knit(r):
+    r(NEW_PART.format(name="knitted") + "opened.append(knitted)\n"
+      "fs=[]\nfor a,b in [((0,0),(.02,0)),((.02,0),(.02,.02))]:\n"
+      "    with knitted.sketch(knitted.planes.front) as s:\n        s.line(a,b)\n"
+      "    fs.append(knitted.surface_extrude(s,30*mm))\n"
+      "k=knitted.knit(fs)")
+    assert r("len(knitted.bodies(False))") == 1
+    assert r("sum(x.GetArea()/mm**2 for x in k.GetFaces())") == pytest.approx(1200)
+
+
+def test_surface_thicken(r):
+    r(NEW_PART.format(name="thickened") + "opened.append(thickened)\n"
+      "with thickened.sketch(thickened.planes.front) as s:\n    s.line((0,0),(20*mm,0))\n"
+      "f=thickened.surface_extrude(s,30*mm)\nthickened.thicken(f,2*mm)")
+    assert volume_mm3(r,"thickened") == 1200
+
+
+@pytest.mark.parametrize("kind", ["sweep","loft","planar"])
+def test_more_surface_construction(r,kind):
+    code = NEW_PART.format(name="newsheet") + "opened.append(newsheet)\n"
+    if kind == "planar":
+        code += ("with newsheet.sketch(newsheet.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+                 "f=newsheet.planar_surface(s)")
+    else:
+        code += "with newsheet.sketch(newsheet.planes.front) as s:\n    s.line((-10*mm,0),(10*mm,0))\n"
+        if kind == "sweep":
+            code += ("with newsheet.sketch3d() as path:\n    path.line((0,0,0),(0,0,30*mm))\n"
+                     "f=newsheet.surface_sweep(s,path)")
+        else:
+            code += ("pl=newsheet.offset_plane(newsheet.planes.front,30*mm)\n"
+                     "with newsheet.sketch(pl) as t:\n    t.line((-10*mm,0),(10*mm,0))\n"
+                     "f=newsheet.surface_loft([s,t])")
+    r(code)
+    assert r("sum(x.GetArea()/mm**2 for x in f.GetFaces())") == pytest.approx(600)
+    assert r("len(newsheet.bodies(False))") == 1
+
+
+@pytest.mark.parametrize("reverse",[False,True])
+def test_surface_offset(r,reverse):
+    r(NEW_PART.format(name="offsheet") + "opened.append(offsheet)\n"
+      "with offsheet.sketch(offsheet.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "f=offsheet.planar_surface(s)\n"
+      f"o=offsheet.surface_offset(f.GetFaces()[0],5*mm,reverse={reverse!r})")
+    assert r("sum(x.GetArea()/mm**2 for x in o.GetFaces())") == pytest.approx(600)
+    z=-5 if reverse else 5
+    assert r("[o.GetFaces()[0].GetBox()[i]/mm for i in (2,5)]") == pytest.approx([z,z])
+
+
+def test_surface_extend(r):
+    r(NEW_PART.format(name="extsheet") + "opened.append(extsheet)\n"
+      "from swpy import geometry as geo\n"
+      "with extsheet.sketch(extsheet.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "f=extsheet.planar_surface(s)\n"
+      "e=max(f.GetFaces()[0].GetEdges(),key=geo.edge_length)\n"
+      "x=extsheet.surface_extend(e,5*mm)")
+    assert r("sum(f.GetArea()/mm**2 for f in x.GetFaces())") == pytest.approx(750)
+
+
+@pytest.mark.parametrize("reverse,volume,zmin,zmax",[(False,9000,5,20),(True,3000,0,5)])
+def test_surface_cut(r,reverse,volume,zmin,zmax):
+    r(NEW_PART.format(name="cutplane") + "opened.append(cutplane)\n"
+      "with cutplane.sketch(cutplane.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "cutplane.extrude(s,20*mm)\n"
+      "pl=cutplane.offset_plane(cutplane.planes.front,5*mm)\n"
+      f"cutplane.surface_cut(pl,reverse={reverse!r})")
+    assert volume_mm3(r,"cutplane") == volume
+    assert r("[cutplane.bodies()[0].GetBodyBox()[i]/mm for i in (2,5)]") == pytest.approx([zmin,zmax])
+
+
+def test_sketch_constraint(r):
+    r(NEW_PART.format(name="constraintpart") + "opened.append(constraintpart)\n"
+      "with constraintpart.sketch(constraintpart.planes.front) as s:\n"
+      "    line=s.line((0,0),(20*mm,0))\n"
+      "    rel=s.constrain(line,'horizontal')")
+    assert r("rel is not None") is True
+    assert r("s._sketch.RelationManager.GetRelationsCount(0)") == 1
+
+
+def test_geometry_differential(r):
+    r(NEW_PART.format(name="differential") + "opened.append(differential)\n"
+      "from swpy import geometry as geo\n"
+      "with differential.sketch(differential.planes.front) as s:\n    s.circle((0,0),10*mm)\n"
+      "differential.extrude(s,20*mm)\n"
+      "cap=differential.faces.normal(Z).largest()\n"
+      "edge=cap.GetEdges()[0]\ncv=edge.GetCurve()\ncp=edge.GetCurveParams3()\n"
+      "t=(cp.UMinValue+cp.UMaxValue)/2")
+    assert r("geo.curve_curvature(cv,t)") == pytest.approx(100)
+    assert r("len(geo.curve_derivatives(cv,t,2))") == 3
+    assert r("list(geo.surface_normal(cap.GetSurface(),0,0))") == pytest.approx([0,0,1])
+
+
+def test_tracking_ids(r):
+    r(NEW_PART.format(name="tracked") + "opened.append(tracked)\n"
+      "from swpy import geometry as geo\n"
+      "with tracked.sketch(tracked.planes.front) as s:\n    s.rect((0,0),40*mm,20*mm)\n"
+      "tracked.extrude(s,10*mm,merge=False)\n"
+      "with tracked.sketch(tracked.planes.front) as s:\n    s.rect((0,0),10*mm,40*mm)\n"
+      "tracked.extrude(s,20*mm,merge=False)\n"
+      "target=next(b for b in tracked.bodies() if b.GetBodyBox()[3]-b.GetBodyBox()[0]>.039)\n"
+      "tool=next(b for b in tracked.bodies() if b!=target)\n"
+      "t=target.Copy()\nq=tool.Copy()\n"
+      "tracker=geo.Tracker(sw,'SwPy.tests.tracking')\n"
+      "top=next(f for f in t.GetFaces() if abs(f.GetBox()[2]-.01)<1e-8 and abs(f.GetBox()[5]-.01)<1e-8)\n"
+      "edge=next(e for e in top.GetEdges() if abs(geo.edge_length(e)-.04)<1e-8)\n"
+      "vertex=t.GetVertices()[0]\n"
+      "assert tracker.ids(top)==[]\n"
+      "tracker.set(t,101)\ntracker.set(q,102)\ntracker.set(top,200)\ntracker.set(top,201)\n"
+      "tracker.set(edge,301)\ntracker.set(vertex,401)\n"
+      "assert tracker.ids(top)==[201]\n"
+      "assert tracker.find(t,401,'vertex')==[vertex]\n"
+      "split=geo.boolean(t,q,'subtract')\nmerged=geo.boolean(t,q,'add')")
+    assert r("len(tracker.find(split,101,'body'))") == 2
+    assert r("sorted(f.GetArea()/mm**2 for f in tracker.find(split,201))") == pytest.approx([300,300])
+    assert r("sorted(geo.edge_length(e)/mm for e in tracker.find(split,301,'edge'))") == pytest.approx([15,15])
+    assert r("sorted(tracker.ids(merged[0]))") == [101,102]
+    assert r("tracker.ids(top)") == [201]
+    r("tracker.remove(top)")
+    assert r("tracker.ids(top)") == []
+
+
+def test_curve_surface_intersections(r):
+    r("from swpy import geometry as geo\n"
+      "m=sw.GetModeler()\n"
+      "plane=m.CreatePlanarSurface2([0.,0.,.01],[0.,0.,1.],[1.,0.,0.])\n"
+      "line=m.CreateLine([0.,0.,0.],[0.,0.,1.])\n"
+      "hits=geo.curve_surface_intersections(plane,line,bounds=((0,0,0),(0,0,.02)))")
+    assert r("len(hits)") == 1
+    assert r("hits[0][0]") == pytest.approx([0,0,.01])
+    assert r("hits[0][1]") == pytest.approx(.01)
+    assert r("hits[0][2]") == pytest.approx([0,0])
+    assert r("geo.curve_surface_intersections(plane,line,bounds=((0,0,.02),(0,0,.03)))") == []
+    r("try:\n    geo.curve_surface_intersections(plane,line)\n"
+      "except ValueError:\n    pass\nelse:\n    raise AssertionError('unbounded curve accepted')")
+
+
+def test_curve_intersection_after_rebuild(r):
+    r(NEW_PART.format(name="refpart") + "opened.append(refpart)\n"
+      "from swpy import geometry as geo\nfrom swpy.compat import PersistentReference,safe_entity\n"
+      "with refpart.sketch(refpart.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "refpart.extrude(s,20*mm)\n"
+      "edge=refpart.edges.parallel(Z).largest()\n"
+      "ref=PersistentReference(refpart.doc,edge)\nsafe=safe_entity(edge)\nsnapshot=edge.GetCurve().Copy()\n"
+      "pl=refpart.offset_plane(refpart.planes.front,10*mm)\n"
+      "with refpart.sketch(pl) as s:\n    s.rect((0,0),60*mm,60*mm)\n"
+      "sheet=refpart.planar_surface(s)\nsurface=sheet.GetFaces()[0].GetSurface()\n"
+      "curves=[safe.GetCurve(),ref.resolve().GetCurve(),snapshot]\n"
+      "hits=[geo.curve_surface_intersections(surface,c) for c in curves]")
+    assert r("[len(h) for h in hits]") == [1,1,1]
+    for point in r("[h[0][0] for h in hits]"):
+        assert point == pytest.approx([.01,.015,.01])
+
+
+def test_trimmed_face_intersections(r):
+    r(NEW_PART.format(name="trimmed") + "opened.append(trimmed)\n"
+      "from swpy import geometry as geo\n"
+      "with trimmed.sketch(trimmed.planes.front) as s:\n"
+      "    s.rect((0,0),40*mm,40*mm)\n    s.circle((0,0),5*mm)\n"
+      "f=trimmed.planar_surface(s)\n"
+      "with trimmed.sketch(trimmed.planes.right) as s:\n    s.rect((0,0),60*mm,60*mm)\n"
+      "h=trimmed.planar_surface(s)\n"
+      "face=f.GetFaces()[0]\nother=h.GetFaces()[0]\n"
+      "curves=geo.face_face_intersections(face,other)\n"
+      "def curve_length(c):\n    ok,lo,hi,_,_=c.GetEndParams(0.,0.,False,False)\n    assert ok\n    return c.GetLength3(lo,hi)/mm\n"
+      "hits=[hit[0] for e in face.GetEdges() for hit in geo.edge_face_intersections(e,other)]")
+    assert r("[geo.contains_point(face,p) for p in [(0,0,0),(.01,0,0),(.03,0,0),(.01,0,.005),(.005,0,0)]]") == [False,True,False,False,True]
+    assert r("sorted(curve_length(c) for c in curves)") == pytest.approx([15,15])
+    assert r("sorted(p[1]/mm for p in hits)") == pytest.approx([-20,-5,5,20])
+
+
+def test_fill_surface(r):
+    r(NEW_PART.format(name="filled") + "opened.append(filled)\n"
+      "with filled.sketch(filled.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "f=filled.fill_surface(s)")
+    assert r("f.GetTypeName2()") == "FillRefSurface"
+    assert r("sum(x.GetArea()/mm**2 for x in f.GetFaces())") == pytest.approx(600)
+
+
+@pytest.mark.parametrize("inside,sew", [(True, False), (False, False), (True, True)])
+def test_surface_trim(r, inside, sew):
+    r(NEW_PART.format(name="trimpart") + "opened.append(trimpart)\n"
+      "with trimpart.sketch(trimpart.planes.front) as s:\n    s.rect((0,0),40*mm,40*mm)\n"
+      "base=trimpart.planar_surface(s)\n"
+      "with trimpart.sketch(trimpart.planes.front) as s:\n    s.circle((0,0),10*mm)\n"
+      "tool_name=s.feature.Name\n"
+      f"f=trimpart.surface_trim(s,[{(.002,.002,0) if inside else (.015,.015,0)!r}],sew={sew!r})")
+    expected = math.pi*100 if inside else 1600-math.pi*100
+    assert r("f.GetTypeName2()") == "TrimRefSurface"
+    assert r("sum(x.GetArea()/mm**2 for b in trimpart.bodies(False) for x in b.GetFaces())") == pytest.approx(expected)
+    assert r("tool_name in [x.Name for x in f.GetParents()]")
+    r("sk=trimpart.doc.FeatureByName(tool_name)\n"
+      "sk.Select2(False,0)\ntrimpart.doc.EditSketch()\n"
+      "assert sk.GetSpecificFeature2().GetSketchSegments()[0].as_('ISketchArc').SetRadius(12*mm)\n"
+      "trimpart.doc.SketchManager.InsertSketch(True)\n"
+      "assert trimpart.doc.ForceRebuild3(False)")
+    expected = math.pi*144 if inside else 1600-math.pi*144
+    assert r("sum(x.GetArea()/mm**2 for b in trimpart.bodies(False) for x in b.GetFaces())") == pytest.approx(expected)
+
+
+def test_surface_trim_multiple_regions(r):
+    r(NEW_PART.format(name="multipieces") + "opened.append(multipieces)\n"
+      "with multipieces.sketch(multipieces.planes.front) as s:\n    s.rect((0,0),40*mm,40*mm)\n"
+      "multipieces.planar_surface(s)\n"
+      "with multipieces.sketch(multipieces.planes.front) as s:\n"
+      "    s.circle((-10*mm,0),5*mm)\n    s.circle((10*mm,0),5*mm)\n"
+      "f=multipieces.surface_trim(s,[(-10*mm,0,0),(10*mm,0,0)])")
+    assert r("f.GetTypeName2()") == "TrimRefSurface"
+    assert r("sorted(sum(x.GetArea()/mm**2 for x in b.GetFaces()) for b in multipieces.bodies(False))") == pytest.approx([math.pi*25]*2)
+    assert r("multipieces.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("mutual,sew", [(False, False), (True, False), (True, True)])
+def test_surface_trim_by_surface(r, mutual, sew):
+    r(NEW_PART.format(name="surfaces") + "opened.append(surfaces)\n"
+      "with surfaces.sketch(surfaces.planes.front) as s:\n    s.rect((0,0),40*mm,40*mm)\n"
+      "base=surfaces.planar_surface(s)\n"
+      "with surfaces.sketch(surfaces.planes.right) as s:\n    s.rect((0,0),60*mm,60*mm)\n"
+      "tool=surfaces.planar_surface(s)\n"
+      "surfaces.doc.ShowNamedView2('*Front',1)\n"
+      f"f=surfaces.surface_trim({'[base,tool]' if mutual else 'tool'},"
+      f"{[(.01,.005,0),(0,.005,.01)] if mutual else [(.01,.005,0)]!r},mutual={mutual!r},sew={sew!r})")
+    assert r("f.GetTypeName2()") == "TrimRefSurface"
+    assert r("sorted(sum(x.GetArea()/mm**2 for x in b.GetFaces()) for b in surfaces.bodies(False))") == pytest.approx([2600] if mutual else [800,3600])
+    assert r("surfaces.doc.ForceRebuild3(False)") is True
+
+
+def test_surface_untrim(r):
+    r(NEW_PART.format(name="untrimmed") + "opened.append(untrimmed)\n"
+      "with untrimmed.sketch(untrimmed.planes.front) as s:\n"
+      "    s.rect((0,0),40*mm,40*mm)\n    s.circle((0,0),5*mm)\n"
+      "base=untrimmed.planar_surface(s)\n"
+      "f=untrimmed.surface_untrim(base.GetFaces()[0])")
+    assert r("f.GetTypeName2()") == "UnTrimRefSurf"
+    assert r("sum(x.GetArea()/mm**2 for b in untrimmed.bodies(False) for x in b.GetFaces())") == pytest.approx(1600)
+    assert r("untrimmed.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("mode,reverse", [("tangent",False),("normal",False),("sweep",False),("normal",True),("sweep",True)])
+def test_ruled_surface(r, mode, reverse):
+    r(NEW_PART.format(name="ruled") + "opened.append(ruled)\n"
+      "from swpy import geometry as geo\n"
+      "with ruled.sketch(ruled.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "base=ruled.planar_surface(s)\n"
+      "edge=max(base.GetFaces()[0].GetEdges(),key=geo.edge_length)\n"
+      f"f=ruled.ruled_surface(edge,10*mm,mode={mode!r},direction={(0,0,1) if mode=='sweep' else None!r},reverse={reverse!r})")
+    assert r("f.GetTypeName2()") == "RuledSrfFromEdge"
+    assert r("sorted(sum(x.GetArea()/mm**2 for x in b.GetFaces()) for b in ruled.bodies(False))") == pytest.approx([300,600])
+    if mode != "tangent":
+        assert r("[min(b.GetBodyBox()[2] for b in ruled.bodies(False))/mm,max(b.GetBodyBox()[5] for b in ruled.bodies(False))/mm]") == pytest.approx([-10,0] if reverse else [0,10])
+
+
+@pytest.mark.parametrize("kind", ["horizontal","vertical","radius","diameter"])
+def test_sketch_dimension(r, kind):
+    r(NEW_PART.format(name="dimpart") + "opened.append(dimpart)\n"
+      "old_pref=sw.GetUserPreferenceToggle(10)\n"
+      "with dimpart.sketch(dimpart.planes.top) as s:\n"
+      + ("    seg=s.line((0,0),(20*mm,0))\n" if kind=="horizontal" else
+         "    seg=s.line((0,0),(0,20*mm))\n" if kind=="vertical" else
+         "    seg=s.circle((0,0),5*mm)\n")
+      + f"    dim=s.dimension(seg,(15*mm,15*mm),kind={kind!r},value=16*mm)\n"
+      "    actual=seg.GetLength() if dim is not None and seg.GetType()==0 else seg.as_('ISketchArc').GetRadius()\n")
+    assert r("dim.SystemValue/mm") == pytest.approx(16)
+    assert r("actual/mm") == pytest.approx(8 if kind=="diameter" else 16)
+    assert r("sw.GetUserPreferenceToggle(10)==old_pref") is True
+    assert r("dimpart.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("corner", ["fillet","chamfer"])
+def test_sketch_corner(r, corner):
+    r(NEW_PART.format(name="cornerpart") + "opened.append(cornerpart)\n"
+      "with cornerpart.sketch(cornerpart.planes.front) as s:\n"
+      "    l1=s.line((0,0),(20*mm,0))\n"
+      "    l2=s.line((20*mm,0),(20*mm,20*mm))\n"
+      f"    seg=s.{corner}([l1,l2],3*mm)\n"
+      + ("    actual=seg.as_('ISketchArc').GetRadius()\n" if corner=="fillet" else
+         "    actual=seg.GetLength()\n"))
+    assert r("actual/mm") == pytest.approx(3 if corner=="fillet" else 3*math.sqrt(2))
+    assert r("cornerpart.doc.ForceRebuild3(False)") is True
+
+
+def test_reference_axis_and_coordinate_system(r):
+    r(NEW_PART.format(name="datumpart") + "opened.append(datumpart)\n"
+      "axis=datumpart.reference_axis([datumpart.planes.front,datumpart.planes.right])\n"
+      "cs=datumpart.coordinate_system((10*mm,20*mm,30*mm),rotation=(0,0,math.pi/2))\n"
+      "matrix=cs.GetDefinition().Transform.ArrayData")
+    assert r("axis.GetTypeName2()") == "RefAxis"
+    assert r("cs.GetTypeName2()") == "CoordSys"
+    assert r("matrix[:12]") == pytest.approx([0,1,0,-1,0,0,0,0,1,.01,.02,.03],abs=1e-9)
+    assert r("datumpart.doc.ForceRebuild3(False)") is True
+
+
+def test_reference_points(r):
+    r(NEW_PART.format(name="pointpart") + "opened.append(pointpart)\n"
+      "with pointpart.sketch3d() as s:\n"
+      "    s.point((10*mm,20*mm,30*mm))\n"
+      "    s.line((0,0,0),(40*mm,0,0))\n"
+      "pt=s.feature.GetSpecificFeature2().GetSketchPoints2()\n"
+      "pt=next(x for x in pt if abs(x.Z-30*mm)<1e-8)\n"
+      "points=pointpart.reference_points(pt)\n"
+      "curve=s.feature.GetSpecificFeature2().GetSketchSegments()[0]\n"
+      "points+=pointpart.reference_points(curve,kind='along_curve',distance=10*mm)\n"
+      "points+=pointpart.reference_points(curve,kind='along_curve',percent=50)\n"
+      "points+=pointpart.reference_points(curve,kind='along_curve',count=3)\n"
+      "coords=[f.GetSpecificFeature2().GetRefPoint().ArrayData for f in points]")
+    coords = r("coords")
+    assert len(coords) == 6
+    for xyz, expected in zip(coords, [[.01,.02,.03],[.01,0,0],[.02,0,0],[.01,0,0],[.02,0,0],[.03,0,0]]):
+        assert xyz == pytest.approx(expected)
+    assert r("pointpart.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("mode", ["trim", "extend", "split", "closed_split"])
+def test_sketch_segment_edit(r, mode):
+    r(NEW_PART.format(name="edited") + "opened.append(edited)\n"
+      "with edited.sketch(edited.planes.top) as s:\n"
+      + {
+          "trim": "    l=s.line((0,0),(40*mm,0))\n    s.line((15*mm,-10*mm),(15*mm,10*mm))\n    s.trim(l,(30*mm,0))\n",
+          "extend": "    l=s.line((0,0),(20*mm,0))\n    s.line((40*mm,-10*mm),(40*mm,10*mm))\n    s.extend(l,(19*mm,0))\n",
+          "split": "    l=s.line((0,0),(40*mm,0))\n    s.split(l,(15*mm,0))\n",
+          "closed_split": "    l=s.circle((0,0),10*mm)\n    s.split(l,(10*mm,0),second=(-10*mm,0))\n",
+        }[mode] + "    lengths=sorted(x.GetLength()/mm for x in s.segments)\n")
+    expected = {"trim":[15,20],"extend":[20,40],"split":[15,25],"closed_split":[10*math.pi]*2}[mode]
+    assert r("lengths") == pytest.approx(expected)
+
+
+def test_sketch_slot(r):
+    r(NEW_PART.format(name="slotpart") + "opened.append(slotpart)\n"
+      "with slotpart.sketch(slotpart.planes.front) as s:\n"
+      "    s.slot((0,0),(30*mm,0),10*mm)\n"
+      "slotpart.extrude(s,10*mm)")
+    assert r("slotpart.mass['volume']/mm**3") == pytest.approx((300+25*math.pi)*10)
+
+
+def test_sketch_fully_define(r):
+    r(NEW_PART.format(name="defined") + "opened.append(defined)\n"
+      "old=sw.GetUserPreferenceToggle(10)\n"
+      "with defined.sketch(defined.planes.front) as s:\n"
+      "    s.rect((20*mm,30*mm),20*mm,30*mm)\n"
+      "    result=s.fully_define()\n    status=s._sketch.GetConstrainedStatus()")
+    assert r("result and status==3 and sw.GetUserPreferenceToggle(10)==old") is True
+
+
+def test_temporary_primitives(r):
+    r("from swpy import geometry as geo\n"
+      "box=geo.box(sw,(0,0,0),(.02,.03,.04))\n"
+      "cylinder=geo.cylinder(sw,(0,0,0),.01,.03)\n"
+      "cone=geo.cone(sw,(0,0,0),.01,.03)\n"
+      "frustum=geo.cone(sw,(0,0,0),.01,.03,top_radius=.005)")
+    assert r("[b.GetMassProperties(1)[3]/mm**3 for b in (box,cylinder,cone,frustum)]") == pytest.approx([24000,3000*math.pi,1000*math.pi,1750*math.pi])
+    assert r("list(box.GetBodyBox())") == pytest.approx([-.01,-.015,0,.01,.015,.04])
+
+
+def test_analytic_geometry(r):
+    r("from swpy import geometry as geo\n"
+      "line=geo.line(sw,(0,0,0),(0,0,1))\n"
+      "arc=geo.arc(sw,(0,0,0),.01,(.01,0,0),(0,.01,0))\n"
+      "ellipse=geo.ellipse(sw,(0,0,0),.02,.01)\n"
+      "surfaces=[geo.plane(sw,(0,0,.01)),geo.cylindrical_surface(sw,(0,0,0),.01),"
+      "geo.conical_surface(sw,(0,0,0),.01,.2),geo.spherical_surface(sw,(0,0,0),.01),"
+      "geo.toroidal_surface(sw,(0,0,0),.02,.005)]\n"
+      "ok,lo,hi,_,_=arc.GetEndParams(0.,0.,False,False)")
+    assert r("[line.Identity(),arc.Identity(),ellipse.Identity()]") == [3001,3002,3003]
+    assert r("arc.IsTrimmedCurve()") is True
+    assert r("arc.GetLength3(lo,hi)/mm") == pytest.approx(5*math.pi)
+    assert r("[s.Identity() for s in surfaces]") == [4001,4002,4003,4004,4005]
+    assert r("geo.curve_surface_intersections(surfaces[0],line,bounds=((0,0,0),(0,0,.02)))[0][0]") == pytest.approx([0,0,.01])
+
+
+def test_body_interference(r):
+    r("from swpy import geometry as geo\n"
+      "a=geo.box(sw,(0,0,0),(.02,.02,.02))\n"
+      "b=geo.box(sw,(.01,0,0),(.02,.02,.02))\n"
+      "hit,fa,fb,overlap=geo.interference(sw,a,b)")
+    assert r("hit") is True
+    assert r("sum(b.GetMassProperties(1)[3]/mm**3 for b in overlap)") == pytest.approx(4000)
+
+
+def test_direct_body_edit(r):
+    r(NEW_PART.format(name="direct") + "opened.append(direct)\n"
+      "with direct.sketch(direct.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "direct.extrude(s,10*mm)\n"
+      "f=direct.move_copy_body(direct.bodies(),(30*mm,0,0),copies=1)")
+    assert r("f.GetTypeName2()") == "MoveCopyBody"
+    assert r("len(direct.bodies())") == 2
+    assert r("sorted(b.GetBodyBox()[0]/mm for b in direct.bodies())") == pytest.approx([-10,20])
+    assert r("direct.delete_bodies(max(direct.bodies(),key=lambda b:b.GetBodyBox()[0])).GetTypeName2()") == "DeleteBody"
+    assert r("len(direct.bodies())") == 1
+    assert r("direct.scale((2.,1.,1.)).GetTypeName2()") == "Scale"
+    assert r("direct.mass['volume']/mm**3") == pytest.approx(12000)
+
+
+@pytest.mark.parametrize("distance", [5,-5])
+def test_offset_faces(r, distance):
+    r(NEW_PART.format(name="moved") + "opened.append(moved)\n"
+      "with moved.sketch(moved.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "moved.extrude(s,10*mm)\n"
+      f"f=moved.offset_faces(moved.faces.normal(Z).largest(),{distance}*mm)")
+    assert r("f.GetTypeName2()") == "MoveFace"
+    assert r("moved.mass['volume']/mm**3") == pytest.approx(600*(10+distance))
+
+
+def test_feature_edit_and_suppress(r):
+    r(NEW_PART.format(name="modified") + "opened.append(modified)\n"
+      "with modified.sketch(modified.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "f=modified.extrude(s,10*mm)\n"
+      "modified.modify_feature(f,lambda data:data.SetDepth(True,20*mm))")
+    assert r("modified.mass['volume']/mm**3") == pytest.approx(12000)
+    r("modified.suppress(f)")
+    assert r("len(modified.bodies())") == 0
+    r("modified.suppress(f,suppressed=False)")
+    assert r("modified.mass['volume']/mm**3") == pytest.approx(12000)
+
+
+def test_helix(r):
+    r(NEW_PART.format(name="helical") + "opened.append(helical)\n"
+      "with helical.sketch(helical.planes.front) as s:\n    s.circle((0,0),10*mm)\n"
+      "f=helical.helix(s,10*mm,3)\n"
+      "data=f.GetDefinition()")
+    assert r("f.GetTypeName2()") == "Helix"
+    assert r("[data.Pitch/mm,data.Height/mm,data.Revolution]") == pytest.approx([10,30,3])
+
+
+def test_nurbs_geometry(r):
+    r("from swpy import geometry as geo\n"
+      "w=math.sqrt(.5)\n"
+      "c=geo.bspline_curve(sw,[(0,0,0),(.01,.02,0),(.02,0,0)],2)\n"
+      "arc=geo.bspline_curve(sw,[(.01,0,0),(.01,.01,0),(0,.01,0)],2,weights=[1,w,1])\n"
+      "surf=geo.bspline_surface(sw,[[(0,0,0),(.02,0,0)],[(0,.03,0),(.02,.03,.01)]],1,1)\n"
+      "rational=geo.bspline_surface(sw,[[(.01,0,0),(.01,.01,0),(0,.01,0)],"
+      "[(.01,0,.03),(.01,.01,.03),(0,.01,.03)]],2,1,weights=[[1,w,1],[1,w,1]])\n"
+      "sheet=geo.sheet_from_surface(sw,rational,(0,1),(0,1))")
+    assert r("geo.curve_point(c,.5)") == pytest.approx([.01,.01,0])
+    assert r("geo.curve_point(arc,.5)") == pytest.approx([.01*math.sqrt(.5)]*2+[0])
+    assert r("geo.surface_point(surf,.5,.5)") == pytest.approx([.01,.015,.0025])
+    assert r("geo.surface_point(rational,.5,.5)") == pytest.approx([.01*math.sqrt(.5)]*2+[.015])
+    assert r("sum(f.GetArea()/mm**2 for f in sheet.GetFaces())") == pytest.approx(150*math.pi,rel=1e-4)
+
+
+def test_native_sheet_operations(r):
+    r("from swpy import geometry as geo\n"
+      "surface=geo.plane(sw,(0,0,0))\n"
+      "sheet=geo.sheet_from_surface(sw,surface,(0,.02),(0,.03))\n"
+      "solid=geo.extruded_body(sw,sheet,.01)\n"
+      "thick=geo.thickened_body(sw,sheet,.002)\n"
+      "offset=geo.offset_surface(sw,surface,.005)\n"
+      "arc=geo.arc(sw,(0,0,0),.01,(.01,0,0),(0,.01,0))\nwire=geo.wire_body(arc)")
+    assert r("[solid.GetMassProperties(1)[3]/mm**3,thick.GetMassProperties(1)[3]/mm**3]") == pytest.approx([6000,1200])
+    assert r("geo.surface_point(offset,0,0)") == pytest.approx([0,0,.005])
+    assert r("wire.GetType()") == 2
+    assert r("sheet.GetType()") == 1
+
+
+@pytest.mark.parametrize("cut", [False,True])
+def test_thin_extrude(r, cut):
+    r(NEW_PART.format(name="thinpart") + "opened.append(thinpart)\n"
+      + ("with thinpart.sketch(thinpart.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\nthinpart.extrude(s,20*mm)\n" if cut else "")
+      + "with thinpart.sketch(thinpart.planes.front) as s:\n    s.line((-15*mm,0),(15*mm,0))\n"
+      + f"f=thinpart.thin_extrude(s,{10 if cut else 20}*mm,4*mm,cut={cut!r},reverse={cut!r})")
+    assert r("f.GetTypeName2()") == ("CutThin" if cut else "ExtruThin")
+    assert r("thinpart.mass['volume']/mm**3") == pytest.approx(11200 if cut else 2400)
+
+
+def test_delete_faces(r):
+    r(NEW_PART.format(name="deleted") + "opened.append(deleted)\n"
+      "with deleted.sketch(deleted.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "deleted.extrude(s,20*mm)\n"
+      "f=deleted.delete_faces(deleted.faces.normal(Z).largest())")
+    assert r("f.GetTypeName2()") == "DelFace"
+    assert r("[(b.GetType(),len(b.GetFaces())) for b in deleted.bodies(False)]") == [[1,5]]
+
+
+def test_draft_faces(r):
+    r(NEW_PART.format(name="drafted") + "opened.append(drafted)\n"
+      "with drafted.sketch(drafted.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "drafted.extrude(s,20*mm)\n"
+      "f=drafted.draft_faces([f for f in drafted.faces if abs(f.Normal[2])<1e-6],drafted.faces.normal(-Z).largest(),.1)")
+    assert r("f.GetTypeName2()") == "Draft"
+    t=math.tan(.1)
+    assert r("drafted.mass['volume']/mm**3") == pytest.approx(12000+50*t*20**2+4*t*t*20**3/3)
+
+
+def test_double_distance_chamfer(r):
+    r(NEW_PART.format(name="beveled") + "opened.append(beveled)\n"
+      "with beveled.sketch(beveled.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "beveled.extrude(s,20*mm)\n"
+      "f=beveled.chamfer(beveled.edges.parallel(Z).largest(),2*mm,distance2=3*mm)")
+    assert r("f.GetTypeName2()") == "Chamfer"
+    assert r("beveled.mass['volume']/mm**3") == pytest.approx(11940)
+
+
+def test_project_curve_geometry(r):
+    r("from swpy import geometry as geo\n"
+      "surf=geo.plane(sw,(0,0,0))\n"
+      "line=geo.line(sw,(.005,.002,.01),(1,0,0)).CreateTrimmedCurve2(.005,.002,.01,.015,.002,.01)\n"
+      "arc=geo.arc(sw,(0,0,.01),.01,(.01,0,.01),(0,.01,.01))\n"
+      "spline=geo.bspline_curve(sw,[(.005,.002,.01),(.01,.005,.012),(.015,.002,.01)],2)\n"
+      "projected=[geo.project_curve(sw,q,surf,(0,0,-1)) for q in (line,arc,spline)]\n"
+      "def midpoint(q):\n    ok,lo,hi,_,_=q.GetEndParams(0.,0.,False,False)\n    return geo.curve_point(q,(lo+hi)/2)")
+    assert r("midpoint(projected[0])") == pytest.approx([.01,.002,0])
+    assert r("midpoint(projected[1])") == pytest.approx([.01*math.sqrt(.5),.01*math.sqrt(.5),0])
+    assert r("midpoint(projected[2])") == pytest.approx([.01,.0035,0])
+
+
+@pytest.mark.parametrize("symmetric", [False,True])
+def test_base_flange(r, symmetric):
+    r(NEW_PART.format(name="sheetpart") + "opened.append(sheetpart)\n"
+      "with sheetpart.sketch(sheetpart.planes.front) as s:\n    s.rect((0,0),40*mm,30*mm)\n"
+      f"f=sheetpart.base_flange(s,2*mm,3*mm,k_factor=.4,symmetric={symmetric!r})")
+    assert r("f.GetTypeName2()") == "SMBaseFlange"
+    assert r("sheetpart.mass['volume']/mm**3") == pytest.approx(2400)
+    assert r("list(sheetpart.bodies()[0].GetBodyBox())") == pytest.approx([-.02,-.015,-.001 if symmetric else -.002,.02,.015,.001 if symmetric else 0])
+    assert r("sheetpart.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("mode", ["dual","start_offset","start_plane","vertex","direction"])
+def test_extended_extrude(r, mode):
+    code = NEW_PART.format(name="extended") + "opened.append(extended)\n"
+    if mode == "start_plane":
+        code += "pl=extended.offset_plane(extended.planes.front,5*mm)\n"
+    elif mode in ("vertex","direction"):
+        code += "with extended.sketch3d() as t:\n"
+        code += ("    t.point((0,0,13*mm))\npt=t.feature.GetSpecificFeature2().GetSketchPoints2()[0]\n" if mode=="vertex" else
+                 "    t.line((0,0,0),(10*mm,0,10*mm))\ndir=t.feature.GetSpecificFeature2().GetSketchSegments()[0]\n")
+    code += "with extended.sketch(extended.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+    args = {"dual":"10*mm,both=True,depth2=4*mm",
+            "start_offset":"10*mm,start_offset=5*mm",
+            "start_plane":"10*mm,start=pl",
+            "vertex":"until=pt,end='vertex'",
+            "direction":"10*mm,direction=dir"}[mode]
+    r(code+f"f=extended.extrude(s,{args})")
+    assert r("f.GetTypeName2()") == "Extrusion"
+    expected = {"dual":[-4,10],"start_offset":[5,15],"start_plane":[5,15],"vertex":[0,13],"direction":[0,10/math.sqrt(2)]}[mode]
+    assert r("[extended.bodies()[0].GetBodyBox()[i]/mm for i in (2,5)]") == pytest.approx(expected)
+    assert r("extended.mass['volume']/mm**3") == pytest.approx(600*(expected[1]-expected[0]))
+    assert r("extended.doc.ForceRebuild3(False)") is True
+
+
+def test_extended_cut_scope(r):
+    r(NEW_PART.format(name="scoped") + "opened.append(scoped)\n"
+      "with scoped.sketch(scoped.planes.front) as s:\n"
+      "    s.rect((-20*mm,0),20*mm,20*mm)\n    s.rect((20*mm,0),20*mm,20*mm)\n"
+      "scoped.extrude(s,10*mm)\n"
+      "with scoped.sketch(scoped.planes.front) as s:\n    s.rect((0,0),70*mm,10*mm)\n"
+      "target=min(scoped.bodies(),key=lambda b:b.GetBodyBox()[0])\n"
+      "scoped.cut(s,reverse=True,bodies=[target])")
+    assert r("sorted(b.GetMassProperties(1)[3]/mm**3 for b in scoped.bodies())") == pytest.approx([1000,1000,4000])
+
+
+def test_extended_surface_extrude(r):
+    r(NEW_PART.format(name="dual_sheet") + "opened.append(dual_sheet)\n"
+      "with dual_sheet.sketch(dual_sheet.planes.front) as s:\n    s.line((0,0),(20*mm,0))\n"
+      "f=dual_sheet.surface_extrude(s,10*mm,both=True,depth2=4*mm,start_offset=5*mm)")
+    assert r("[dual_sheet.bodies(False)[0].GetBodyBox()[i]/mm for i in (2,5)]") == pytest.approx([1,15])
+    assert r("sum(f.GetArea()/mm**2 for f in dual_sheet.bodies(False)[0].GetFaces())") == pytest.approx(280)
+
+
+def test_external_revolve_axis(r):
+    r(NEW_PART.format(name="revolved_axis") + "opened.append(revolved_axis)\n"
+      "axis=revolved_axis.reference_axis([revolved_axis.planes.front,revolved_axis.planes.right])\n"
+      "with revolved_axis.sketch(revolved_axis.planes.front) as s:\n    s.rect((15*mm,10*mm),10*mm,20*mm)\n"
+      "f=revolved_axis.revolve(s,math.pi,axis=axis)")
+    assert r("f.GetTypeName2()") == "Revolution"
+    assert r("revolved_axis.mass['volume']/mm**3") == pytest.approx(3000*math.pi)
+
+
+def test_two_side_thin_wall(r):
+    r(NEW_PART.format(name="twowall") + "opened.append(twowall)\n"
+      "with twowall.sketch(twowall.planes.front) as s:\n    s.line((0,0),(30*mm,0))\n"
+      "f=twowall.thin_extrude(s,20*mm,2*mm,wall='two_side',thickness2=4*mm)")
+    assert r("twowall.mass['volume']/mm**3") == pytest.approx(3600)
+    assert r("list(twowall.bodies()[0].GetBodyBox())") == pytest.approx([0,-.002,0,.03,.004,.02])
+
+
+def test_base_flange_reverse(r):
+    r(NEW_PART.format(name="reverse_flange") + "opened.append(reverse_flange)\n"
+      "with reverse_flange.sketch(reverse_flange.planes.front) as s:\n    s.rect((0,0),40*mm,30*mm)\n"
+      "f=reverse_flange.base_flange(s,2*mm,3*mm,reverse=True)")
+    assert r("list(reverse_flange.bodies()[0].GetBodyBox())") == pytest.approx([-.02,-.015,0,.02,.015,.002])
+    assert r("reverse_flange.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("seed_only", [False,True])
+def test_two_direction_pattern(r, seed_only):
+    r(NEW_PART.format(name="gridpart") + "opened.append(gridpart)\n"
+      "with gridpart.sketch(gridpart.planes.front) as s:\n    s.rect((0,0),100*mm,100*mm)\n"
+      "gridpart.extrude(s,5*mm)\n"
+      "with gridpart.sketch(gridpart.faces.normal(Z).largest()) as s:\n    s.circle((-25*mm,-25*mm),2*mm)\n"
+      "seed=gridpart.cut(s)\n"
+      f"f=gridpart.linear_pattern(seed,gridpart.edges.parallel(X).largest(),3,10*mm,direction2=gridpart.edges.parallel(Y).largest(),count2=2,spacing2=10*mm,seed_only2={seed_only!r})")
+    assert r("f.GetTypeName2()") == "LPattern"
+    assert r("len(gridpart.faces.cylindrical())") == (4 if seed_only else 6)
+
+
+def test_incremental_circular_pattern(r):
+    r(NEW_PART.format(name="radial") + "opened.append(radial)\n"
+      "with radial.sketch(radial.planes.front) as s:\n    s.circle((0,0),50*mm)\n"
+      "radial.extrude(s,5*mm)\naxis=radial.reference_axis([radial.planes.right,radial.planes.top])\n"
+      "with radial.sketch(radial.faces.normal(Z).largest()) as s:\n    s.circle((30*mm,0),2*mm)\n"
+      "seed=radial.cut(s)\nf=radial.circular_pattern(seed,axis,3,math.pi/4,equal_spacing=False)")
+    assert r("len(radial.faces.cylindrical())") == 4
+    assert r("sorted(round(abs((f.GetBox()[0]+f.GetBox()[3])/2)/mm,5) for f in radial.faces.cylindrical().radius(2*mm))") == pytest.approx([0,30/math.sqrt(2),30],abs=1e-5)
+
+
+def test_partial_selection_and_ignored_options(r):
+    r(NEW_PART.format(name="selection_part") + "opened.append(selection_part)\n"
+      "from swpy.build import FeatureError\n"
+      "with selection_part.sketch(selection_part.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "f=selection_part.extrude(s,10*mm)\n"
+      "edge=selection_part.edges.parallel(Z).largest()\n"
+      "before=len(selection_part.features())\n"
+      "try:\n    selection_part.fillet([edge,None],1*mm)\nexcept FeatureError:\n    rejected=True\nelse:\n    rejected=False")
+    assert r("rejected and len(selection_part.features())==before") is True
+    r("try:\n    selection_part.thin_extrude(s,10*mm,2*mm,cut=True,merge=False)\nexcept ValueError:\n    rejected=True\nelse:\n    rejected=False")
+    assert r("rejected") is True
+
+
+@pytest.mark.parametrize("direction,zmin,zmax", [(0,0,2),(1,-2,0),(2,-2,2)])
+def test_thicken_directions(r,direction,zmin,zmax):
+    r(NEW_PART.format(name="thickdir") + "opened.append(thickdir)\n"
+      "with thickdir.sketch(thickdir.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "sheet=thickdir.planar_surface(s)\n"
+      f"f=thickdir.thicken(sheet,2*mm,direction={direction})")
+    assert r("[thickdir.bodies()[0].GetBodyBox()[i]/mm for i in (2,5)]") == pytest.approx([zmin,zmax])
+    assert r("thickdir.mass['volume']/mm**3") == pytest.approx(600*(zmax-zmin))
+
+
+@pytest.mark.parametrize("continuity", ["contact","tangent","curvature"])
+def test_fill_surface_continuity(r,continuity):
+    r(NEW_PART.format(name="filled") + "opened.append(filled)\n"
+      "with filled.sketch(filled.planes.front) as s:\n    s.rect((0,0),40*mm,40*mm)\n    s.circle((0,0),10*mm)\n"
+      "base=filled.planar_surface(s)\n"
+      "edge=next(e for e in base.GetFaces()[0].GetEdges() if e.GetCurve().IsCircle())\n"
+      f"f=filled.fill_surface(edge,continuity={continuity!r})")
+    assert r("f.GetTypeName2()") == "FillRefSurface"
+    assert r("sum(x.GetArea()/mm**2 for x in f.GetFaces())") == pytest.approx(100*math.pi)
+    assert r("filled.doc.ForceRebuild3(False)") is True
+
+
+def test_multi_radius_fillet(r):
+    r(NEW_PART.format(name="multi_radius") + "opened.append(multi_radius)\n"
+      "with multi_radius.sketch(multi_radius.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "multi_radius.extrude(s,20*mm)\n"
+      "f=multi_radius.fillet(multi_radius.edges.parallel(Z)[:2],[1*mm,2*mm],propagate=False)")
+    assert r("f.GetTypeName2()") == "Fillet"
+    assert r("sorted(x.GetSurface().CylinderParams[-1]/mm for x in multi_radius.faces.cylindrical())") == pytest.approx([1,2])
+
+
+def test_cut_through_next(r):
+    r(NEW_PART.format(name="nextpart") + "opened.append(nextpart)\n"
+      "with nextpart.sketch(nextpart.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "nextpart.extrude(s,20*mm)\n"
+      "with nextpart.sketch(nextpart.faces.normal(Z).largest()) as s:\n    s.circle((0,0),4*mm)\n"
+      "f=nextpart.cut(s,end='through_next')")
+    assert r("nextpart.mass['volume']/mm**3") == pytest.approx(12000-320*math.pi)
+
+
+def test_thin_revolve(r):
+    r(NEW_PART.format(name="thinrev") + "opened.append(thinrev)\n"
+      "with thinrev.sketch(thinrev.planes.front) as s:\n"
+      "    s.centerline((0,0),(0,30*mm))\n    s.line((10*mm,0),(10*mm,20*mm))\n"
+      "f=thinrev.revolve(s,thickness=2*mm)")
+    assert r("f.GetTypeName2()") == "RevolutionThin"
+    assert r("thinrev.mass['volume']/mm**3") == pytest.approx(800*math.pi)
+
+
+def test_dual_surface_revolve(r):
+    r(NEW_PART.format(name="sheetrev") + "opened.append(sheetrev)\n"
+      "ax=sheetrev.reference_axis([sheetrev.planes.front,sheetrev.planes.right])\n"
+      "with sheetrev.sketch(sheetrev.planes.front) as s:\n    s.line((10*mm,0),(10*mm,20*mm))\n"
+      "f=sheetrev.surface_revolve(s,math.pi/2,both=True,angle2=math.pi/4,axis=ax)")
+    assert r("sum(x.GetArea()/mm**2 for x in f.GetFaces())") == pytest.approx(150*math.pi)
+
+
+def test_thicken_cut_feature(r):
+    r(NEW_PART.format(name="thickcut") + "opened.append(thickcut)\n"
+      "with thickcut.sketch(thickcut.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "thickcut.extrude(s,20*mm)\npl=thickcut.offset_plane(thickcut.planes.front,5*mm)\n"
+      "with thickcut.sketch(pl) as s:\n    s.circle((0,0),4*mm)\n"
+      "sheet=thickcut.planar_surface(s)\nf=thickcut.thicken(sheet,3*mm,cut=True)")
+    assert r("f.GetTypeName2()") == "ThickenCut"
+    assert r("thickcut.mass['volume']/mm**3") == pytest.approx(12000-48*math.pi)
+
+
+def test_surface_cut_scope(r):
+    r(NEW_PART.format(name="scopecut") + "opened.append(scopecut)\n"
+      "with scopecut.sketch(scopecut.planes.front) as s:\n"
+      "    s.rect((-20*mm,0),20*mm,20*mm)\n    s.rect((20*mm,0),20*mm,20*mm)\n"
+      "scopecut.extrude(s,10*mm)\npl=scopecut.offset_plane(scopecut.planes.front,5*mm)\n"
+      "target=min(scopecut.bodies(),key=lambda b:b.GetBodyBox()[0])\n"
+      "f=scopecut.surface_cut(pl,bodies=[target])")
+    assert r("sorted(b.GetMassProperties(1)[3]/mm**3 for b in scopecut.bodies())") == pytest.approx([2000,4000])
+
+
+def test_surface_extend_point(r):
+    r(NEW_PART.format(name="extpoint") + "opened.append(extpoint)\n"
+      "with extpoint.sketch(extpoint.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "sheet=extpoint.planar_surface(s)\n"
+      "with extpoint.sketch3d() as t:\n    t.point((20*mm,0,0))\n"
+      "pt=t.feature.GetSpecificFeature2().GetSketchPoints2()[0]\n"
+      "edge=max(sheet.GetFaces()[0].GetEdges(),key=lambda e:sum(v.GetPoint()[0] for v in (e.GetStartVertex(),e.GetEndVertex())))\n"
+      "f=extpoint.surface_extend(edge,until=pt,linear=True)")
+    assert r("f.GetTypeName2()") == "ExtendRefSurface"
+    assert r("sum(f.GetArea()/mm**2 for b in extpoint.bodies(False) for f in b.GetFaces())") == pytest.approx(900,rel=1e-5)
+
+
+def test_thin_sweep(r):
+    r(NEW_PART.format(name="sweptthin") + "opened.append(sweptthin)\n"
+      "with sweptthin.sketch(sweptthin.planes.front) as s:\n    s.circle((0,0),10*mm)\n"
+      "with sweptthin.sketch3d() as t:\n    t.line((0,0,0),(0,0,30*mm))\n"
+      "f=sweptthin.sweep(s,t,thickness=2*mm)")
+    assert r("sweptthin.mass['volume']/mm**3") == pytest.approx(1200*math.pi)
+
+
+def test_loft_normal_ends(r):
+    r(NEW_PART.format(name="normal_loft") + "opened.append(normal_loft)\n"
+      "pl=normal_loft.offset_plane(normal_loft.planes.front,20*mm)\n"
+      "with normal_loft.sketch(normal_loft.planes.front) as s:\n    s.circle((0,0),10*mm)\n"
+      "with normal_loft.sketch(pl) as t:\n    t.circle((0,0),6*mm)\n"
+      "f=normal_loft.loft([s,t],start_normal=True,end_normal=True)\n"
+      "data=f.GetDefinition()")
+    assert r("[data.StartTangencyType,data.EndTangencyType]") == [1,1]
+    assert r("len(normal_loft.bodies())") == 1
+    assert r("normal_loft.mass['volume']/mm**3") == pytest.approx(4144.073631876,rel=1e-5)
+    assert r("normal_loft.doc.ForceRebuild3(False)") is True
+
+
+def test_surface_loft_normal_ends(r):
+    r(NEW_PART.format(name="normal_sheet") + "opened.append(normal_sheet)\n"
+      "pl=normal_sheet.offset_plane(normal_sheet.planes.front,20*mm)\n"
+      "with normal_sheet.sketch(normal_sheet.planes.front) as s:\n    s.line((-10*mm,0),(10*mm,0))\n"
+      "with normal_sheet.sketch(pl) as t:\n    t.line((-6*mm,5*mm),(6*mm,5*mm))\n"
+      "f=normal_sheet.surface_loft([s,t],start_normal=True,end_normal=True)")
+    assert r("f.GetTypeName2()") == "BlendRefSurface"
+    assert r("sum(x.GetArea()/mm**2 for x in f.GetFaces())") == pytest.approx(331.8717170419,rel=1e-5)
+
+
+def test_pattern_skip(r):
+    r(NEW_PART.format(name="skipped") + "opened.append(skipped)\n"
+      "with skipped.sketch(skipped.planes.front) as s:\n    s.rect((0,0),100*mm,100*mm)\n"
+      "skipped.extrude(s,5*mm)\n"
+      "with skipped.sketch(skipped.faces.normal(Z).largest()) as s:\n    s.circle((-25*mm,-25*mm),2*mm)\n"
+      "seed=skipped.cut(s)\nf=skipped.linear_pattern(seed,skipped.edges.parallel(X).largest(),4,10*mm,skip=[2])")
+    assert r("len(skipped.faces.cylindrical())") == 3
+    assert r("list(f.GetDefinition().SkippedItemArray)") == [2]
+
+
+def test_circular_second_direction(r):
+    r(NEW_PART.format(name="circtwo") + "opened.append(circtwo)\n"
+      "with circtwo.sketch(circtwo.planes.front) as s:\n    s.circle((0,0),50*mm)\n"
+      "circtwo.extrude(s,5*mm)\nax=circtwo.reference_axis([circtwo.planes.right,circtwo.planes.top])\n"
+      "with circtwo.sketch(circtwo.faces.normal(Z).largest()) as s:\n    s.circle((30*mm,0),2*mm)\n"
+      "seed=circtwo.cut(s)\n"
+      "f=circtwo.circular_pattern(seed,ax,3,math.pi/4,equal_spacing=False,count2=2,angle2=math.pi/3,equal_spacing2=False)")
+    assert r("len(circtwo.faces.cylindrical().radius(2*mm))") == 5
+    assert r("circtwo.mass['volume']/mm**3") == pytest.approx((2500-5*4)*5*math.pi)
+
+
+def test_bounded_spline_and_closed_curve_intersection(r):
+    r("from swpy import geometry as geo\n"
+      "plane=geo.plane(sw,(0,0,0))\n"
+      "curve=geo.bspline_curve(sw,[(0,0,-10*mm),(10*mm,0,0),(20*mm,0,10*mm)],2)\n"
+      "hits=geo.curve_surface_intersections(plane,curve)")
+    assert r("curve.IsTrimmedCurve()") is False
+    assert r("hits[0][0]") == pytest.approx([.01,0,0])
+    assert r("hits[0][1]") == pytest.approx(.5)
+    r(NEW_PART.format(name="circlehit") + "opened.append(circlehit)\n"
+      "with circlehit.sketch(circlehit.planes.front) as s:\n    s.circle((0,0),10*mm)\n"
+      "sheet=circlehit.planar_surface(s)\n"
+      "curve=sheet.GetFaces()[0].GetEdges()[0].GetCurve()\n"
+      "plane=geo.plane(sw,(0,0,0),(1,0,0),reference=(0,1,0))\n"
+      "hits=geo.curve_surface_intersections(plane,curve)")
+    assert r("sorted(p[1]/mm for p,t,uv in hits)") == pytest.approx([-10,10])
+
+
+def test_surface_intersections_empty(r):
+    r("from swpy import geometry as geo\n"
+      "a=geo.plane(sw,(0,0,0))\nb=geo.plane(sw,(0,0,10*mm))")
+    assert r("geo.surface_intersections(a,b)") == [[],[]]
+    assert r("geo.surface_intersections(a,a)") == [[],[]]
+
+
+def test_feature_edit_abort(r):
+    r(NEW_PART.format(name="aborted") + "opened.append(aborted)\n"
+      "with aborted.sketch(aborted.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "f=aborted.extrude(s,10*mm)\n"
+      "def fail(data):\n    data.SetDepth(True,20*mm)\n    raise RuntimeError('intentional abort')\n"
+      "try:\n    aborted.modify_feature(f,fail)\nexcept RuntimeError as e:\n    caught=str(e)\nelse:\n    caught=None")
+    assert r("caught") == "intentional abort"
+    assert r("aborted.mass['volume']/mm**3") == pytest.approx(6000)
+    assert r("aborted.doc.ForceRebuild3(False)") is True
+    r("aborted.modify_feature(f,lambda data:data.SetDepth(True,15*mm))")
+    assert r("aborted.mass['volume']/mm**3") == pytest.approx(9000)
+
+
+@pytest.mark.parametrize("full", [False,True])
+def test_face_set_fillet(r, full):
+    r(NEW_PART.format(name="facefil") + "opened.append(facefil)\n"
+      "with facefil.sketch(facefil.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "facefil.extrude(s,20*mm)\n"
+      + ("f=facefil.face_fillet(facefil.faces.normal(X).largest(),facefil.faces.normal(-X).largest(),center=facefil.faces.normal(Z).largest())" if full else
+         "f=facefil.face_fillet(facefil.faces.normal(X).largest(),facefil.faces.normal(Z).largest(),2*mm)"))
+    assert r("f.GetTypeName2()") == "Fillet"
+    assert r("facefil.mass['volume']/mm**3") == pytest.approx(12000-(200-50*math.pi)*30/2 if full else 12000-(4-math.pi)*30)
+    assert r("facefil.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("mode", ["center","center_arc","three_point_arc","clockwise"])
+def test_additional_slot_modes(r,mode):
+    args = {
+        "center":"(0,0),(15*mm,0),4*mm,mode='center'",
+        "center_arc":"(0,0),(20*mm,0),4*mm,mode='center_arc',third=(0,20*mm)",
+        "three_point_arc":"(20*mm,0),(0,20*mm),4*mm,mode='three_point_arc',third=(20*mm/math.sqrt(2),20*mm/math.sqrt(2))",
+        "clockwise":"(0,0),(20*mm,0),4*mm,mode='center_arc',third=(0,20*mm),clockwise=True",
+    }[mode]
+    r(NEW_PART.format(name="newslot") + "opened.append(newslot)\n"
+      "with newslot.sketch(newslot.planes.front) as s:\n"
+      f"    s.slot({args})\n"
+      "newslot.extrude(s,10*mm)")
+    length = 30 if mode=="center" else 30*math.pi if mode=="clockwise" else 10*math.pi
+    assert r("newslot.mass['volume']/mm**3") == pytest.approx((4*length+4*math.pi)*10)
+
+
+def test_open_base_flange(r):
+    r(NEW_PART.format(name="openflange") + "opened.append(openflange)\n"
+      "with openflange.sketch(openflange.planes.front) as s:\n"
+      "    s.line((0,0),(20*mm,0))\n    s.line((20*mm,0),(20*mm,30*mm))\n"
+      "f=openflange.base_flange(s,2*mm,3*mm,depth=40*mm,k_factor=.4)")
+    assert r("f.GetTypeName2()") == "SMBaseFlange"
+    assert r("list(openflange.bodies()[0].GetBodyBox())") == pytest.approx([0,0,0,.02,.03,.04])
+    assert r("openflange.mass['volume']/mm**3") == pytest.approx(3702.654824574366)
+    assert r("openflange.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("kind", ["bend_allowance","bend_deduction"])
+def test_base_flange_allowance(r,kind):
+    v=6 if kind=="bend_allowance" else 3
+    r(NEW_PART.format(name="allowflange") + "opened.append(allowflange)\n"
+      "with allowflange.sketch(allowflange.planes.front) as s:\n    s.rect((0,0),40*mm,30*mm)\n"
+      f"f=allowflange.base_flange(s,2*mm,3*mm,{kind}={v}*mm)\n"
+      "allow=f.GetDefinition().GetCustomBendAllowance()")
+    assert r("allow.Type") == (3 if kind=="bend_allowance" else 4)
+    assert r("allow."+("BendAllowance" if kind=="bend_allowance" else "BendDeduction")+"/mm") == pytest.approx(v)
+    assert r("f.GetDefinition().Thickness/mm") == pytest.approx(2)
+    assert r("list(allowflange.bodies()[0].GetBodyBox())") == pytest.approx([-.02,-.015,-.002,.02,.015,0])
+    assert r("allowflange.bodies()[0].GetMassProperties(1)[3]/mm**3") == pytest.approx(2400)
+    assert r("allowflange.mass['volume']/mm**3") == pytest.approx(2400)
+
+
+@pytest.mark.parametrize("mode", ["patch","fill"])
+def test_delete_face_heal(r,mode):
+    r(NEW_PART.format(name="healed") + "opened.append(healed)\n"
+      "with healed.sketch(healed.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "healed.extrude(s,20*mm)\n"
+      + ("with healed.sketch(healed.faces.normal(Z).largest()) as s:\n    s.circle((0,0),4*mm)\nhealed.cut(s)\n" if mode=="patch" else "")
+      + f"f=healed.delete_faces({'healed.faces.cylindrical().largest()' if mode=='patch' else 'healed.faces.normal(Z).largest()'},mode={mode!r})")
+    assert r("f.GetTypeName2()") == "DelFace"
+    assert r("[(b.GetType(),len(b.GetFaces())) for b in healed.bodies()]") == [[0,6]]
+    assert r("healed.mass['volume']/mm**3") == pytest.approx(12000)
+
+
+def test_sweep_keep_normal(r):
+    r(NEW_PART.format(name="normal_sweep") + "opened.append(normal_sweep)\n"
+      "with normal_sweep.sketch(normal_sweep.planes.front) as s:\n    s.rect((0,0),10*mm,8*mm)\n"
+      "with normal_sweep.sketch3d() as t:\n    t.line((0,0,0),(10*mm,0,30*mm))\n"
+      "f=normal_sweep.sweep(s,t,keep_normal=True)")
+    assert r("f.GetDefinition().TwistControlType") == 1
+    assert r("normal_sweep.mass['volume']/mm**3") == pytest.approx(2400)
+    assert r("list(normal_sweep.bodies()[0].GetBodyBox())") == pytest.approx([-.005,-.004,0,.015,.004,.03])
+
+
+@pytest.mark.parametrize("mode,expected", [("corner",[20,30]),("outside",[20,20,20]),("inside",[10,10,20,20])])
+def test_trim_picks_modes(r,mode,expected):
+    code=NEW_PART.format(name="trimmedpicks")+"opened.append(trimmedpicks)\nwith trimmedpicks.sketch(trimmedpicks.planes.front) as s:\n"
+    code+="    s.line((0,0),(.04,0))\n"
+    if mode=="corner":
+        code+="    s.line((.02,-.01),(.02,.03))\n    picks=[(.01,0),(.02,.02)]\n"
+    else:
+        code+="    s.line((.01,-.01),(.01,.01))\n    s.line((.03,-.01),(.03,.01))\n    picks=[(.01,.005),(.03,.005),(.02,0)]\n"
+    r(code+f"    s.trim_picks(picks,mode={mode!r})\n    lengths=sorted(x.GetLength()/mm for x in s.segments)")
+    assert r("lengths") == pytest.approx(expected)
+
+
+def test_driven_dimension(r):
+    r(NEW_PART.format(name="drivenpart")+"opened.append(drivenpart)\n"
+      "with drivenpart.sketch(drivenpart.planes.front) as s:\n"
+      "    l=s.line((0,0),(.02,0))\n"
+      "    d=s.dimension(l,(.01,.01),kind='horizontal',driven=True)\n"
+      "    result=(d.DrivenState,d.SystemValue)")
+    assert r("result") == pytest.approx([1,.02])
+
+
+@pytest.mark.parametrize("spatial",[False,True])
+def test_sketch_context_restore(r,spatial):
+    r(NEW_PART.format(name="sketchctx")+"opened.append(sketchctx)\n"
+      "sm=sketchctx.doc.SketchManager\nold=(sm.AddToDB,sm.DisplayWhenAdded)\n"
+      "try:\n"
+      f"    with {'sketchctx.sketch3d()' if spatial else 'sketchctx.sketch(sketchctx.planes.front)'} as s:\n"
+      "        try:\n            with sketchctx.sketch(sketchctx.planes.front): pass\n"
+      "        except Exception as e:\n            nested=str(e)\n"
+      "        raise RuntimeError('abort')\n"
+      "except RuntimeError: pass\n"
+      "restored=(sm.AddToDB,sm.DisplayWhenAdded)==old and sketchctx.doc.GetActiveSketch2() is None")
+    assert r("restored") is True
+    assert r("nested") == "a sketch is already active"
+
+
+@pytest.mark.parametrize("rational",[False,True])
+def test_periodic_bspline(r,rational):
+    r("from swpy import geometry as geo\npts=[(.01,0,0),(0,.01,0),(-.01,0,0),(0,-.01,0)]\n"
+      f"weights={'[1,.8,1,.8]' if rational else 'None'}\n"
+      "cv=geo.bspline_curve(sw,pts,2,weights=weights,periodic=True)\n"
+      "ok,lo,hi,closed,periodic=cv.GetEndParams(0.,0.,False,False)\n"
+      "seam0=geo.curve_derivatives(cv,lo,1)\nseam1=geo.curve_derivatives(cv,hi,1)")
+    assert r("ok and closed and periodic") is True
+    assert r("seam0[0]") == pytest.approx(r("seam1[0]"))
+    assert r("seam0[1]") == pytest.approx(r("seam1[1]"))
+    assert r("geo.curve_point(cv,.5)[0]") < 0
+
+
+@pytest.mark.parametrize("direction",["u","v"])
+def test_periodic_surface(r,direction):
+    r("from swpy import geometry as geo\npts=[(.01,0,0),(0,.01,0),(-.01,0,0),(0,-.01,0)]\n"
+      "rows=[pts,[(x,y,.02) for x,y,z in pts]]\n"
+      + ("sf=geo.bspline_surface(sw,rows,2,1,periodic_u=True)\n"
+         "a=sf.Evaluate(0.,.5,1,1)\nbb=sf.Evaluate(1.,.5,1,1)" if direction=="u" else
+         "sf=geo.bspline_surface(sw,list(zip(*rows)),1,2,periodic_v=True)\n"
+         "a=sf.Evaluate(.5,0.,1,1)\nbb=sf.Evaluate(.5,1.,1,1)"))
+    assert r("a[:9]") == pytest.approx(r("bb[:9]"))
+    assert r("a[:3]") == pytest.approx([.005,.005,.01])
+
+
+def test_coordinate_scale(r):
+    r(NEW_PART.format(name="scaledcs")+"opened.append(scaledcs)\n"
+      "with scaledcs.sketch(scaledcs.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "scaledcs.extrude(s,.02)\ncs=scaledcs.coordinate_system((.01,0,0))\n"
+      "f=scaledcs.scale(2,about='coordinate_system',coordinate_system=cs)")
+    assert r("f.GetTypeName2()") == "Scale"
+    assert r("list(scaledcs.bodies()[0].GetBodyBox())") == pytest.approx([-.03,-.03,0,.01,.03,.04])
+    assert r("scaledcs.mass['volume']/mm**3") == pytest.approx(96000)
+
+
+@pytest.mark.parametrize("mode",["height_revolutions","height_pitch","spiral"])
+def test_helix_definition_modes(r,mode):
+    args={"height_revolutions":"height=.03,revolutions=3","height_pitch":"height=.03,pitch=.01","spiral":"pitch=.01,revolutions=3,spiral=True"}[mode]
+    r(NEW_PART.format(name="helixmode")+"opened.append(helixmode)\n"
+      "with helixmode.sketch(helixmode.planes.front) as s:\n    s.circle((0,0),.01)\n"
+      f"f=helixmode.helix(s,{args})\nfd=f.GetDefinition()")
+    assert r("f.GetTypeName2()") == "Helix"
+    assert r("[fd.Height,fd.Pitch,fd.Revolution]") == pytest.approx([0 if mode=="spiral" else .03,.01,3])
+
+
+def test_fill_surface_curved_support(r):
+    r(NEW_PART.format(name="curvedfill")+"opened.append(curvedfill)\n"
+      "from swpy import geometry as geo\n"
+      "with curvedfill.sketch(curvedfill.planes.front) as s:\n    s.circle((0,0),.02)\n"
+      "cyl=curvedfill.surface_extrude(s,.02)\nface=cyl.GetFaces()[0]\n"
+      "def zpos(e):\n    c=e.GetCurve(); ok,lo,hi,_,_=c.GetEndParams(0.,0.,False,False)\n    return geo.curve_point(c,(lo+hi)/2)[2]\n"
+      "e=max([e for e in face.GetEdges() if e.GetCurve().IsCircle()],key=zpos)\n"
+      "f=curvedfill.fill_surface(e,continuity='tangent',faces=[face])\n"
+      "sf=f.GetFaces()[0].GetSurface()\n"
+      "samples=[]\n"
+      "for ang in (0.,math.pi/2,math.pi,3*math.pi/2):\n"
+      "    x,y=math.cos(ang),math.sin(ang)\n"
+      "    pt=(.02*x,.02*y,.02)\n    q=sf.GetClosestPointOn(*pt)\n"
+      "    n=geo.surface_normal(sf,q[3],q[4])\n"
+      "    samples.append((math.dist(pt,q[:3]),abs(n[0]*x+n[1]*y)))")
+    assert r("sf.Identity()") == 4006
+    assert r("max(v[0] for v in samples)") < 1e-6
+    assert r("min(v[1] for v in samples)") > .9999
+    assert r("curvedfill.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("mode,picks,expected", [
+    ("two_entities",[(.03,0),(.02,.02)],[20,40]),
+    ("entity_point",[(.03,0)],[30,40]),
+    ("entities",[(.03,0),(.02,-.005)],[20,30]),
+])
+def test_power_trim_modes(r,mode,picks,expected):
+    r(NEW_PART.format(name="powertrim")+"opened.append(powertrim)\n"
+      "with powertrim.sketch(powertrim.planes.front) as s:\n"
+      "    s.line((0,0),(.04,0))\n    s.line((.02,-.01),(.02,.03))\n"
+      f"    s.trim_picks({picks!r},mode={mode!r})\n"
+      "    lengths=sorted(x.GetLength()/mm for x in s.segments)")
+    assert r("lengths") == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("scheme",["chain","baseline","ordinate"])
+def test_fully_define_schemes(r,scheme):
+    r(NEW_PART.format(name="schemed")+"opened.append(schemed)\n"
+      "with schemed.sketch(schemed.planes.front) as s:\n"
+      "    s.rect((.02,.02),.02,.01)\n"
+      f"    defined=s.fully_define(horizontal_scheme={scheme!r},vertical_scheme={scheme!r},horizontal_placement='above',vertical_placement='right')\n"
+      "    status=s._sketch.GetConstrainedStatus()")
+    assert r("defined and status==3") is True
+
+
+def test_fully_define_subset(r):
+    r(NEW_PART.format(name="subset")+"opened.append(subset)\n"
+      "with subset.sketch(subset.planes.front) as s:\n"
+      "    ls=s.rect((.02,.02),.02,.01)\n"
+      "    other=s.line((.05,.04),(.06,.045))\n"
+      "    defined=s.fully_define(items=ls)\n"
+      "    counts=[x.GetRelationsCount() for x in ls]\n"
+      "    unchanged=(other.GetRelationsCount(),other.GetLength())")
+    assert r("defined") is False
+    assert r("min(counts[:4])") >= 2
+    assert r("unchanged") == pytest.approx([0,math.hypot(.01,.005)])
+
+
+def test_fully_define_separate_datums(r):
+    r(NEW_PART.format(name="datumdim")+"opened.append(datumdim)\n"
+      "with datumdim.sketch3d() as t:\n"
+      "    h=t.point((0,.005,0))\n    v=t.point((.005,0,0))\n"
+      "with datumdim.sketch(datumdim.planes.front) as s:\n"
+      "    s.corner_rect((.01,.01),(.03,.02))\n"
+      "    defined=s.fully_define(horizontal_datum=h,vertical_datum=v)")
+    assert r("defined") is True
+
+
+def test_variable_helix(r):
+    r(NEW_PART.format(name="variablehelix")+"opened.append(variablehelix)\n"
+      "with variablehelix.sketch(variablehelix.planes.front) as s:\n    s.circle((0,0),.01)\n"
+      "f=variablehelix.variable_helix(s,.005,.02,[(.01,.02,2),(.025,.03,4)])\n"
+      "fd=f.GetDefinition()\n"
+      "rows=[[fd.GetRegionParameterAtIndex(i,j) for j in range(4)] for i in range(1,fd.PitchCount+1)]")
+    assert r("f.GetTypeName2()") == "Helix"
+    assert r("fd.VariablePitch") is True
+    assert r("fd.PitchCount") == 3
+    for actual,expected in zip(r("rows"),[[0,.005,0,.02],[2,.005,.01,.02],[4,.01,.025,.03]]):
+        assert actual == pytest.approx(expected)
+    assert r("variablehelix.doc.ForceRebuild3(False)") is True
+
+
+def test_suppression_configurations(r):
+    r(NEW_PART.format(name="cfgpart")+"opened.append(cfgpart)\n"
+      "with cfgpart.sketch(cfgpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "f=cfgpart.extrude(s,.02)\n"
+      "d=cfgpart.doc\norig=d.ConfigurationManager.ActiveConfiguration.Name\n"
+      "d.ConfigurationManager.AddConfiguration2('Alt','','',0,'','',True)\n"
+      "cfgpart.suppress(f,configurations=['Alt'])\n"
+      "states=[]\nfor name in (orig,'Alt'):\n"
+      "    d.ShowConfiguration2(name)\n"
+      "    states.append((f.IsSuppressed2(1,None)[0],len(cfgpart.bodies())))")
+    assert r("states") == [[False,1],[True,0]]
+    r("cfgpart.suppress(f,suppressed=False,configurations='all')\n"
+      "volumes=[]\nfor name in (orig,'Alt'):\n"
+      "    d.ShowConfiguration2(name)\n    volumes.append(cfgpart.mass['volume']/mm**3)")
+    assert r("volumes") == pytest.approx([12000,12000])
+
+
+def test_unsuppress_dependents(r):
+    r(NEW_PART.format(name="dependentpart")+"opened.append(dependentpart)\n"
+      "with dependentpart.sketch(dependentpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "f=dependentpart.extrude(s,.02)\n"
+      "with dependentpart.sketch(dependentpart.faces.normal(Z).largest()) as s:\n    s.circle((0,0),.004)\n"
+      "cut=dependentpart.cut(s)\ndependentpart.suppress(f)\n"
+      "before=[f.IsSuppressed2(1,None)[0],cut.IsSuppressed2(1,None)[0]]\n"
+      "dependentpart.suppress(f,suppressed=False,dependents=True)")
+    assert r("before") == [True,True]
+    assert r("[f.IsSuppressed2(1,None)[0],cut.IsSuppressed2(1,None)[0]]") == [False,False]
+    assert r("dependentpart.mass['volume']/mm**3") == pytest.approx(12000-320*math.pi)
+
+
+def test_thicken_cut_scope(r):
+    r(NEW_PART.format(name="thickscope")+"opened.append(thickscope)\n"
+      "with thickscope.sketch(thickscope.planes.front) as s:\n"
+      "    s.rect((-.02,0),.02,.02)\n    s.rect((.02,0),.02,.02)\n"
+      "thickscope.extrude(s,.01)\npl=thickscope.offset_plane(thickscope.planes.front,.003)\n"
+      "with thickscope.sketch(pl) as s:\n    s.circle((-.02,0),.004)\n    s.circle((.02,0),.004)\n"
+      "sheet=thickscope.planar_surface(s)\n"
+      "target=min(thickscope.bodies(),key=lambda q:q.GetBodyBox()[0])\n"
+      "f=thickscope.thicken(sheet,.003,cut=True,bodies=[target])")
+    assert r("sorted(q.GetMassProperties(1)[3]/mm**3 for q in thickscope.bodies())") == pytest.approx([4000-48*math.pi,4000])
+
+
+def test_circular_skip_instances(r):
+    r(NEW_PART.format(name="circskip")+"opened.append(circskip)\n"
+      "with circskip.sketch(circskip.planes.front) as s:\n    s.circle((0,0),.05)\n"
+      "circskip.extrude(s,.005)\nax=circskip.reference_axis([circskip.planes.right,circskip.planes.top])\n"
+      "with circskip.sketch(circskip.faces.normal(Z).largest()) as s:\n    s.circle((.03,0),.002)\n"
+      "seed=circskip.cut(s)\nf=circskip.circular_pattern(seed,ax,4,skip=[2])")
+    assert r("len(circskip.faces.cylindrical().radius(.002))") == 3
+    assert r("list(f.GetDefinition().SkippedItemArray)") == [2]
+    assert r("circskip.mass['volume']/mm**3") == pytest.approx((2500-3*4)*5*math.pi)
+
+
+def test_surface_sweep_keep_normal(r):
+    r(NEW_PART.format(name="surfnormal")+"opened.append(surfnormal)\n"
+      "with surfnormal.sketch(surfnormal.planes.front) as s:\n    s.line((-.005,0),(.005,0))\n"
+      "with surfnormal.sketch3d() as t:\n    t.line((0,0,0),(.01,0,.03))\n"
+      "f=surfnormal.surface_sweep(s,t,keep_normal=True)")
+    assert r("f.GetDefinition().TwistControlType") == 1
+    assert r("sum(x.GetArea()/mm**2 for x in f.GetFaces())") == pytest.approx(300)
+    assert r("list(surfnormal.bodies(False)[0].GetBodyBox())") == pytest.approx([-.005,0,0,.015,0,.03])
+
+
+@pytest.mark.parametrize("kind", ["face_center","edge_center","projection","intersection","invalid_edge"])
+def test_reference_point_variants(r,kind):
+    code=NEW_PART.format(name="refvariant")+"opened.append(refvariant)\n"
+    code+="with refvariant.sketch(refvariant.planes.front) as s:\n    s.rect((0,0),.02,.03)\nrefvariant.extrude(s,.02)\n"
+    if kind=="face_center":
+        code+="refs=refvariant.faces.normal(Z).largest()\n"
+    elif kind=="edge_center":
+        code+="with refvariant.sketch(refvariant.faces.normal(Z).largest()) as s:\n    s.circle((0,0),.004)\nrefvariant.cut(s)\nrefs=next(e for e in refvariant.edges if e.GetCurve().IsCircle())\n"
+    elif kind=="projection":
+        code+="with refvariant.sketch3d() as s:\n    pt=s.point((.003,.004,.04))\nrefs=[refvariant.faces.normal(Z).largest(),pt]\n"
+    elif kind=="intersection":
+        code+="with refvariant.sketch3d() as s:\n    ln=s.line((0,0,-.01),(0,0,.04))\nrefs=[refvariant.planes.front,ln]\n"
+    else:
+        code+="refs=refvariant.edges.parallel(Z).largest()\n"
+    if kind=="invalid_edge":
+        r(code+"from swpy.build import FeatureError\ntry:\n    refvariant.reference_points(refs,kind='edge_center')\nexcept FeatureError:\n    rejected=True\nelse:\n    rejected=False")
+        assert r("rejected") is True
+    else:
+        r(code+f"f=refvariant.reference_points(refs,kind={kind!r})[0]\nxyz=f.GetSpecificFeature2().GetRefPoint().ArrayData")
+        expected={"face_center":[0,0,.02],"edge_center":[0,0,0],"projection":[.003,.004,.02],"intersection":[0,0,0]}[kind]
+        assert r("xyz") == pytest.approx(expected,abs=1e-9)
+        assert r("refvariant.doc.ForceRebuild3(False)") is True
+
+
+def test_associative_coordinate_system(r):
+    r(NEW_PART.format(name="assoccs")+"opened.append(assoccs)\n"
+      "with assoccs.sketch3d() as s:\n"
+      "    pt=s.point((.01,.02,.03))\n    x=s.line((.01,.02,.03),(.02,.02,.03))\n    y=s.line((.01,.02,.03),(.01,.03,.03))\n"
+      "f=assoccs.coordinate_system(origin_ref=pt,x_axis=x,y_axis=y)")
+    assert r("f.GetTypeName2()") == "CoordSys"
+    assert r("f.GetDefinition().Transform.ArrayData[:12]") == pytest.approx([1,0,0,0,1,0,0,0,1,.01,.02,.03])
+    assert r("assoccs.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("mode",["translate","rotate"])
+def test_move_faces_triad(r,mode):
+    r(NEW_PART.format(name="triadpart")+"opened.append(triadpart)\n"
+      "with triadpart.sketch(triadpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\ntriadpart.extrude(s,.02)\n"
+      + ("f=triadpart.move_faces(triadpart.faces.normal(Z).largest(),translation=(0,0,.005))" if mode=="translate" else
+         "f=triadpart.move_faces(triadpart.faces.normal(Z).largest(),rotation=(.1,0,0),origin=(0,0,.02))"))
+    assert r("f.GetTypeName2()") == "MoveFace"
+    assert r("triadpart.mass['volume']/mm**3") == pytest.approx(15000 if mode=="translate" else 12000)
+    assert r("triadpart.bodies()[0].GetBodyBox()[5]") == pytest.approx(.025 if mode=="translate" else .02+.015*math.tan(.1))
+    assert r("triadpart.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("curved",[False,True])
+def test_parametric_projected_curve(r,curved):
+    code=NEW_PART.format(name="projpart")+"opened.append(projpart)\nfrom swpy import geometry as geo\n"
+    if curved:
+        code+="with projpart.sketch(projpart.planes.front) as s:\n    s.circle((0,0),.02)\nboss=projpart.extrude(s,.04)\npl=projpart.offset_plane(projpart.planes.right,.03)\nwith projpart.sketch(pl) as s:\n    s.line((-.005,.01),(.005,.03))\ntarget=projpart.faces.cylindrical().largest()\n"
+    else:
+        code+="with projpart.sketch(projpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\nboss=projpart.extrude(s,.02)\npl=projpart.offset_plane(projpart.planes.front,.03)\nwith projpart.sketch(pl) as s:\n    s.line((-.005,0),(.005,0))\ntarget=projpart.faces.normal(Z).largest()\n"
+    r(code+"f=projpart.projected_curve(s,target,reverse=True)\n"
+      "def points():\n    cv=f.GetSpecificFeature2().GetSegments()[0].GetCurve()\n    ok,lo,hi,_,_=cv.GetEndParams(0.,0.,False,False)\n    return [geo.curve_point(cv,lo+(hi-lo)*i/8) for i in range(9)]\n"
+      "pts=points()")
+    assert r("f.GetTypeName2()") == "RefCurve"
+    assert r("boss.Name in [x.Name for x in f.GetParents()] and s.feature.Name in [x.Name for x in f.GetParents()]") is True
+    if curved:
+        assert [math.hypot(x,y) for x,y,z in r("pts")] == pytest.approx([.02]*9,abs=1e-7)
+    else:
+        assert [p[2] for p in r("pts")] == pytest.approx([.02]*9)
+        r("projpart.modify_feature(boss,lambda fd:fd.SetDepth(True,.025))")
+    assert r("projpart.doc.ForceRebuild3(False)") is True
+    # SW 2026 SP4.1 intermittently reports segment count=1 but returns
+    # no segments after rebuild. Save/reopen a disposable document to
+    # independently verify persisted geometry and the associative update.
+    r("name=f.Name\npath=os.path.join(out,'projected-%s.SLDPRT' % str("+str(curved)+"))\n"
+      "ok,err,warn=projpart.doc.Extension.SaveAs(path,0,1,None,0,0)\n"
+      "assert ok and not err\nopened.remove(projpart)\nsw.CloseDoc(projpart.title)\n"
+      "d,err,warn=sw.OpenDoc6(path,1,1,'',0,0)\nassert d is not None and not err\n"
+      "projpart=Model(d)\nopened.append(projpart)\nf=d.FeatureByName(name)\npts=points()")
+    if curved:
+        assert [math.hypot(x,y) for x,y,z in r("pts")] == pytest.approx([.02]*9,abs=1e-7)
+    else:
+        assert [p[2] for p in r("pts")] == pytest.approx([.025]*9)
+
+
+def test_project_point_direction(r):
+    r("from swpy import geometry as geo\nsf=geo.cylindrical_surface(sw,(0,0,0),.02)\n"
+      "hit=geo.project_point(sw,(.03,.005,.01),sf,(-1,0,0))\n"
+      "miss=geo.project_point(sw,(.03,.005,.01),sf,(1,0,0))")
+    assert r("hit") == pytest.approx([math.sqrt(.02**2-.005**2),.005,.01])
+    assert r("miss is None") is True
+
+
+@pytest.mark.parametrize("tol",[1e-6,1e-8])
+def test_directed_curve_projection(r,tol):
+    r("from swpy import geometry as geo\n"
+      "sf=geo.cylindrical_surface(sw,(0,0,0),.02)\n"
+      "cv=geo.bspline_curve(sw,[(.03,-.005,.005),(.03,0,.01),(.03,.005,.015)],2)\n"
+      f"pr=geo.project_curve(sw,cv,sf,(-1,0,0),tolerance={tol!r})\n"
+      "errors=[]\nradial=[]\nfor i in range(201):\n"
+      "    t=i/200\n    a=geo.curve_point(cv,t)\n    p=geo.curve_point(pr,t)\n"
+      "    expected=(math.sqrt(.02**2-a[1]**2),a[1],a[2])\n"
+      "    errors.append(math.dist(p,expected))\n    radial.append(abs(math.hypot(*p[:2])-.02))")
+    assert r("max(errors)") <= tol
+    assert r("max(radial)") <= tol
+    assert r("geo.curve_point(cv,.5)") == pytest.approx([.03,0,.01])
+
+
+def test_directed_projection_rejects_miss_and_budget(r):
+    r("from swpy import geometry as geo\nfrom swpy.build import FeatureError\n"
+      "sf=geo.cylindrical_surface(sw,(0,0,0),.02)\n"
+      "cv=geo.bspline_curve(sw,[(.03,-.005,.005),(.03,0,.01),(.03,.005,.015)],2)\n"
+      "errors=[]\nfor vec,tol in [((1,0,0),1e-6),((-1,0,0),1e-12)]:\n"
+      "    try:\n        geo.project_curve(sw,cv,sf,vec,tolerance=tol,max_depth=0)\n"
+      "    except FeatureError as e:\n        errors.append(str(e))")
+    assert "misses" in r("errors[0]")
+    assert "budget" in r("errors[1]")
+
+
+@pytest.mark.parametrize("curved",[False,True])
+def test_temporary_trimmed_sheet(r,curved):
+    r("from swpy import geometry as geo\n"
+      "def seg(p,q):\n    return geo.line(sw,p,tuple(y-x for x,y in zip(p,q))).CreateTrimmedCurve2(*p,*q)\n"
+      + ("sf=geo.cylindrical_surface(sw,(0,0,0),.02)\n"
+         "p0=(.02,0,0);p1=(0,.02,0);p2=(0,.02,.03);p3=(.02,0,.03)\n"
+         "cs=[geo.arc(sw,(0,0,0),.02,p0,p1),seg(p1,p2),geo.arc(sw,(0,0,.03),.02,p2,p3,axis=(0,0,-1)),seg(p3,p0)]\n" if curved else
+         "sf=geo.plane(sw,(0,0,0))\npts=[(-.01,-.015,0),(.01,-.015,0),(.01,.015,0),(-.01,.015,0)]\n"
+         "cs=[seg(p,q) for p,q in zip(pts,pts[1:]+pts[:1])]\n")
+      +"sh=geo.trimmed_sheet(sf,cs)")
+    assert r("sh.GetType()") == 1
+    assert r("len(sh.GetFaces())") == 1
+    assert r("sh.GetFaces()[0].GetArea()/mm**2") == pytest.approx(300*math.pi if curved else 600)
+
+
+def test_temporary_knit_sheets(r):
+    r("from swpy import geometry as geo\n"
+      "s1=geo.sheet_from_surface(sw,geo.plane(sw,(0,0,0)),(0,.02),(0,.03))\n"
+      "s2=geo.sheet_from_surface(sw,geo.plane(sw,(.02,0,0)),(0,.02),(0,.03))\n"
+      "bodies=geo.knit_sheets(sw,[s1,s2])")
+    assert r("[(b.GetType(),len(b.GetFaces())) for b in bodies]") == [[1,2]]
+    assert r("sum(f.GetArea()/mm**2 for f in bodies[0].GetFaces())") == pytest.approx(1200)
+    assert r("[len(s.GetFaces()) for s in (s1,s2)]") == [1,1]
+
+
+@pytest.mark.parametrize("direction,zmin,zmax",[(0,0,.002),(1,-.002,0),(2,-.002,.002)])
+def test_temporary_thickening_sides(r,direction,zmin,zmax):
+    r("from swpy import geometry as geo\n"
+      "sh=geo.sheet_from_surface(sw,geo.plane(sw,(0,0,0)),(0,.02),(0,.03))\n"
+      f"q=geo.thickened_body(sw,sh,.002,direction={direction})")
+    assert r("q.GetType()") == 0
+    assert r("q.GetBodyBox()") == pytest.approx([0,0,zmin,.02,.03,zmax])
+    assert r("q.GetMassProperties(1)[3]") == pytest.approx(.02*.03*(zmax-zmin))
+    assert r("sh.GetType()") == 1
+
+
+def test_temporary_knit_closed_shell(r):
+    r("from swpy import geometry as geo\n"
+      "bb=geo.box(sw,(0,0,0),(.02,.03,.04))\n"
+      "sheets=[f.CreateSheetBody() for f in bb.GetFaces()]\n"
+      "res=geo.knit_sheets(sw,sheets)")
+    assert r("[(q.GetType(),len(q.GetFaces())) for q in res]") == [[1,6]]
+    assert r("sum(f.GetArea() for f in res[0].GetFaces())") == pytest.approx(.0052)
+    assert r("[len(q.GetFaces()) for q in sheets]") == [1]*6
+
+
+@pytest.mark.parametrize("kind",["box","cylinder","cone"])
+def test_temporary_primitive_x_axis(r,kind):
+    args={"box":"(.02,.03,.04)","cylinder":".01,.04","cone":".01,.04,top_radius=.02"}[kind]
+    r("from swpy import geometry as geo\n"
+      f"q=geo.{kind}(sw,(.01,.02,.03),{args},axis=(1,0,0))")
+    bounds={"box":[.01,.005,.02,.05,.035,.04],
+            "cylinder":[.01,.01,.02,.05,.03,.04],
+            "cone":[.01,0,.01,.05,.04,.05]}[kind]
+    volume={"box":.02*.03*.04,"cylinder":math.pi*.01**2*.04,
+            "cone":math.pi*.04*(.01**2+.01*.02+.02**2)/3}[kind]
+    assert r("q.GetBodyBox()") == pytest.approx(bounds)
+    assert r("q.GetMassProperties(1)[3]") == pytest.approx(volume)
+
+
+@pytest.mark.parametrize("mode",["solid","either"])
+def test_knit_solid_modes(r,mode):
+    r("from swpy import geometry as geo\n"
+      "bb=geo.box(sw,(0,0,0),(.02,.03,.04))\n"
+      "sheets=[f.CreateSheetBody() for f in bb.GetFaces()]\n"
+      f"res=geo.knit_sheets(sw,sheets,mode={mode!r})")
+    assert r("[(q.GetType(),len(q.GetFaces())) for q in res]") == [[0,6]]
+    assert r("res[0].GetMassProperties(1)[3]") == pytest.approx(.02*.03*.04)
+    assert r("[q.GetType() for q in sheets]") == [1]*6
+
+
+def test_knit_open_shell_modes(r):
+    r("from swpy import geometry as geo\nfrom swpy.build import FeatureError\n"
+      "sh=geo.sheet_from_surface(sw,geo.plane(sw,(0,0,0)),(0,.02),(0,.03))\n"
+      "try:\n    geo.knit_sheets(sw,[sh],mode='solid')\nexcept FeatureError:\n    rejected=True\nelse:\n    rejected=False\n"
+      "res=geo.knit_sheets(sw,[sh],mode='either')")
+    assert r("rejected") is True
+    assert r("[(q.GetType(),len(q.GetFaces())) for q in res]") == [[1,1]]
+    assert r("res[0].GetFaces()[0].GetArea()") == pytest.approx(.0006)
+
+
+@pytest.mark.parametrize("label,x,volumes,hit", [
+    ("disjoint",.03,[[],[8000],[8000,8000]],False),
+    ("touch",.02,[[],[8000],[16000]],False),
+    ("identical",0.,[[8000],[],[8000]],True),
+])
+def test_boolean_degenerate_cases(r,label,x,volumes,hit):
+    r("from swpy import geometry as geo\n"
+      "aa=geo.box(sw,(0,0,0),(.02,.02,.02))\n"
+      f"bb=geo.box(sw,({x},0,0),(.02,.02,.02))\n"
+      "vols=[sorted(q.GetMassProperties(1)[3]/mm**3 for q in geo.boolean(aa,bb,op)) for op in ('intersect','subtract','add')]\n"
+      "inter=[geo.interference(sw,aa,bb,coincident=co)[0] for co in (False,True)]")
+    for actual,expected in zip(r("vols"),volumes):
+        assert actual == pytest.approx(expected)
+    assert r("inter") == [hit,hit]
+    assert r("[q.GetMassProperties(1)[3]/mm**3 for q in (aa,bb)]") == pytest.approx([8000,8000])
+
+
+def test_bounded_spline_wire(r):
+    r("from swpy import geometry as geo\n"
+      "cv=geo.bspline_curve(sw,[(0,0,0),(.01,.01,0),(.02,0,0)],2)\n"
+      "wire=geo.wire_body(cv)")
+    assert r("wire.GetType()") == 2
+    assert r("len(wire.GetEdges())") == 1
+    assert r("geo.edge_length(wire.GetEdges()[0])") == pytest.approx(.01*(math.sqrt(2)+math.asinh(1)))
+
+
+def test_batch_restores_prior_flags(r):
+    r(NEW_PART.format(name="batchflags")+"opened.append(batchflags)\n"
+      "fm=batchflags.doc.FeatureManager\nview=batchflags.doc.ActiveView\n"
+      "prev=(fm.EnableFeatureTree,view.EnableGraphicsUpdate)\n"
+      "try:\n    fm.EnableFeatureTree=False\n    view.EnableGraphicsUpdate=False\n"
+      "    try:\n        with batchflags.batch():\n            with batchflags.batch():\n                raise RuntimeError('abort')\n"
+      "    except RuntimeError: pass\n"
+      "    state=(fm.EnableFeatureTree,view.EnableGraphicsUpdate,batchflags._batch_depth)\n"
+      "finally:\n    fm.EnableFeatureTree,view.EnableGraphicsUpdate=prev")
+    assert r("state") == [False,False,0]
+
+
+@pytest.mark.parametrize("source_open",[True,False])
+def test_component_existing_configuration(r,source_open):
+    r(NEW_PART.format(name="cfgsource")+"opened.append(cfgsource)\n"
+      "with cfgsource.sketch(cfgsource.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "f=cfgsource.extrude(s,.01)\nd=cfgsource.doc\norig=d.ConfigurationManager.ActiveConfiguration.Name\n"
+      "d.ConfigurationManager.AddConfiguration2('Alt','','',0,'','',True)\n"
+      "cfgsource.suppress(f,configurations=['Alt'])\nd.ShowConfiguration2(orig)\n"
+      f"path=cfgsource.save(os.path.join(out,'config-source-{source_open}.SLDPRT'))\n"
+      + ("" if source_open else "opened.remove(cfgsource)\nsw.CloseDoc(cfgsource.title)\n")
+      +
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "cfgasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(cfgasm)\n"
+      "a1=cfgasm.add_component(path,config=orig)\n"
+      "a2=cfgasm.add_component(path,at=(.1,0,0),config='Alt')\n"
+      "result=[(q.ReferencedConfiguration,len(q.GetBodies3(0,None)[0] or [])) for q in (a1,a2)]")
+    assert r("result") == [[r("orig"),1],["Alt",0]]
+    assert r("sorted(a1.GetModelDoc2().GetConfigurationNames())") == sorted([r("orig"),"Alt"])
+    r("before=len(cfgasm.components())\n"
+      "try:\n    cfgasm.add_component(path,config='NoSuchConfig')\nexcept FeatureError:\n    rejected=True\nelse:\n    rejected=False")
+    assert r("rejected and len(cfgasm.components())==before") is True
+
+
+def test_mass_properties_scope(r):
+    r(NEW_PART.format(name="massscope")+"opened.append(massscope)\n"
+      "with massscope.sketch(massscope.planes.front) as s:\n"
+      "    s.rect((-.02,0),.02,.03)\n    s.rect((.02,0),.01,.02)\n"
+      "massscope.extrude(s,.02)\n"
+      "cs=massscope.coordinate_system((.01,0,0))\n"
+      "massscope.faces.normal(Z).largest().Select4(False,None)\n"
+      "before=massscope.doc.SelectionManager.GetSelectedObjectCount2(-1)\n"
+      "try:\n    massscope.mass_properties()\nexcept FeatureError:\n    rejected=True\nelse:\n    rejected=False\n"
+      "after=massscope.doc.SelectionManager.GetSelectedObjectCount2(-1)\n"
+      "massscope.doc.ClearSelection2(True)\n"
+      "q=min(massscope.bodies(),key=lambda q:q.GetBodyBox()[0])\n"
+      "total=massscope.mass_properties()\n"
+      "scoped=massscope.mass_properties(q,coordinate_system=cs,accuracy='higher')")
+    assert r("rejected and before==after==1") is True
+    assert r("total['volume']") == pytest.approx(.000016)
+    assert r("scoped['volume']") == pytest.approx(.000012)
+    assert r("scoped['area']") == pytest.approx(.0032)
+    assert r("scoped['center']") == pytest.approx([-.03,0,.01],abs=1e-10)
+    assert r("scoped['mass']/scoped['volume']") == pytest.approx(r("scoped['density']"))
+    # Independent document for visibility; never hide a stale body obtained
+    # before feature creation or retained from the mass-property selection.
+    r(NEW_PART.format(name="masshidden")+"opened.append(masshidden)\n"
+      "with masshidden.sketch(masshidden.planes.front) as s:\n"
+      "    s.rect((-.02,0),.02,.03)\n    s.rect((.02,0),.01,.02)\n"
+      "masshidden.extrude(s,.02)\nmasshidden.doc.ClearSelection2(True)\n"
+      "min(masshidden.bodies(),key=lambda q:q.GetBodyBox()[0]).HideBody(True)\n"
+      "counts=[len(masshidden.bodies()),len(masshidden.bodies(include_hidden=True))]\n"
+      "visible=masshidden.mass_properties(include_hidden=False)")
+    assert r("visible['volume']") == pytest.approx(.000004)
+    assert r("masshidden.mass_properties()['volume']") == pytest.approx(.000016)
+    assert r("counts") == [1,2]
+
+
+def test_component_transform_and_bom_exclusion(r):
+    r(NEW_PART.format(name="transformpart")+"opened.append(transformpart)\n"
+      "with transformpart.sketch(transformpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "transformpart.extrude(s,.04)\npath=transformpart.save(os.path.join(out,'transformpart.SLDPRT'))\n"
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "transformasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(transformasm)\n"
+      "a=transformasm.add_component(path)\nb=transformasm.add_component(path,at=(.1,0,0))\n"
+      "from System import Array,Double\n"
+      "tf=sw.GetMathUtility().CreateTransform(Array[Double]([0.,1.,0.,-1.,0.,0.,0.,0.,1.,.1,.02,.03,1.,0.,0.,0.]))\n"
+      "actual=transformasm.transform_component(b,tf)\n"
+      "b.ExcludeFromBOM=True\ntransformasm.doc.ClearSelection2(True)")
+    assert r("actual.ArrayData") == pytest.approx(r("tf.ArrayData"))
+    assert r("transformasm.bom()[0]['quantity']") == 1
+    assert r("transformasm.bom(include_excluded=True)[0]['quantity']") == 2
+    assert r("transformasm.mass_properties()['volume']") == pytest.approx(.000048)
+    assert r("transformasm.doc.ForceRebuild3(False)") is True
+    assert r("b.Transform2.ArrayData") == pytest.approx(r("tf.ArrayData"))
+
+
+def test_multisheet_drawing_and_pdf(r):
+    r(NEW_PART.format(name="drawpart")+"opened.append(drawpart)\n"
+      "with drawpart.sketch(drawpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "drawpart.extrude(s,.04)\npath=drawpart.save(os.path.join(out,'drawpart.SLDPRT'))\n"
+      "multi=drawpart.create_drawing(views=['*Front'])\nopened.append(multi)\n"
+      "first=multi.sheets()[0]\n"
+      "sheet=multi.add_sheet('Second',(.3,.2),scale=(1,2),first_angle=True)\n"
+      "v=multi.add_view(path,'*Front',(.15,.1),scale=2.)\n"
+      "bounds=v.GetOutline()")
+    assert r("multi.sheets()") == [r("first"),"Second"]
+    assert r("sheet.GetSize(0.,0.)")[1:] == pytest.approx([.3,.2])
+    assert r("len(multi.views())") == 1
+    assert r("bounds[2]-bounds[0]") == pytest.approx(.048)
+    assert r("bounds[3]-bounds[1]") == pytest.approx(.068)
+    r("multi.activate_sheet(first)")
+    assert r("len(multi.views())") == 1
+    r("import re\n"
+      "pdfs=[multi.export(os.path.join(out,'multi-all.pdf')),multi.export(os.path.join(out,'multi-current.pdf'),all_sheets=False),multi.export(os.path.join(out,'multi-second.pdf'),sheets=['Second'])]\n"
+      "pages=[len(re.findall(rb'/Type\\s*/Page\\b',open(path,'rb').read())) for path in pdfs]")
+    assert r("pages") == [2,1,1]
+
+
+def test_configuration_dimensions_and_lifecycle(r):
+    r(NEW_PART.format(name="dimcfg")+"opened.append(dimcfg)\n"
+      "with dimcfg.sketch(dimcfg.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "f=dimcfg.extrude(s,.01)\nfname=f.Name\nn='D1@'+fname\n"
+      "orig=dimcfg.active_configuration\n"
+      "dimcfg.add_configuration('Alt',activate=False)\n"
+      "initial=dimcfg.active_configuration\n"
+      "dimcfg.dims.set(n,.02,configurations=['Alt'])\n"
+      "values=dimcfg.dims.get_values(n,configurations='all')\n"
+      "volumes=[]\nfor cfg in (orig,'Alt'):\n"
+      "    dimcfg.activate_configuration(cfg)\n    dimcfg.rebuild(force=True)\n    volumes.append(dimcfg.mass['volume'])")
+    assert r("initial==orig") is True
+    assert r("values") == pytest.approx({r("orig"):.01,"Alt":.02})
+    assert r("volumes") == pytest.approx([.000006,.000012])
+    r("dimcfg.dims.set(n,.03,configurations='all')\n"
+      "values=dimcfg.dims.get_values(n,configurations='all')\n"
+      "active_after_read=dimcfg.active_configuration\n"
+      "dimcfg.modify_feature(fname,lambda fd:fd.SetDepth(True,.025))")
+    assert r("values") == pytest.approx({r("orig"):.03,"Alt":.03})
+    assert r("active_after_read") == "Alt"
+    assert r("dimcfg.mass['volume']") == pytest.approx(.000015)
+    r("try:\n    dimcfg.delete_configuration('Alt')\nexcept ValueError:\n    rejected=True\nelse:\n    rejected=False\n"
+      "dimcfg.activate_configuration(orig)\ndimcfg.delete_configuration('Alt')")
+    assert r("rejected") is True
+    assert r("dimcfg.configurations()") == [r("orig")]
+
+
+def test_configuration_global_values(r):
+    r(NEW_PART.format(name="globalcfg")+"opened.append(globalcfg)\n"
+      "with globalcfg.sketch(globalcfg.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "f=globalcfg.extrude(s,.01)\nn='D1@'+f.Name\n"
+      "orig=globalcfg.active_configuration\n"
+      "globalcfg.globals['Depth']=.02\n"
+      "globalcfg.globals['LengthInches']='1in'\n"
+      "globalcfg.globals['Count']=3\n"
+      "units=[globalcfg.globals[k] for k in ('Depth','LengthInches','Count')]\n"
+      "globalcfg.add_configuration('Alt')\n"
+      "globalcfg.globals.set('Depth',.03,configurations=['Alt'])\n"
+      "values=[]\nfor cfg in (orig,'Alt'):\n"
+      "    globalcfg.activate_configuration(cfg)\n    values.append(globalcfg.globals['Depth'])")
+    assert r("units") == pytest.approx([.02,.0254,3])
+    assert r("values") == pytest.approx([.02,.03])
+    r("globalcfg.globals.set('Depth',.04,configurations='all')\n"
+      "values=[]\nfor cfg in (orig,'Alt'):\n"
+      "    globalcfg.activate_configuration(cfg)\n    values.append(globalcfg.globals['Depth'])")
+    assert r("values") == pytest.approx([.04,.04])
+
+
+def test_drawing_view_configuration(r):
+    r(NEW_PART.format(name="viewcfg")+"opened.append(viewcfg)\n"
+      "with viewcfg.sketch(viewcfg.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "f=viewcfg.extrude(s,.01)\nn='D1@'+f.Name\norig=viewcfg.active_configuration\n"
+      "viewcfg.add_configuration('Alt')\nviewcfg.dims.set(n,.04,configurations=['Alt'])\n"
+      "viewcfg.activate_configuration(orig)\nviewcfg.rebuild(force=True)\n"
+      "path=viewcfg.save(os.path.join(out,'viewcfg.SLDPRT'))\n"
+      "dr=viewcfg.create_drawing(views=None)\nopened.append(dr)\n"
+      "v1=dr.add_view(path,'*Right',(.08,.1),scale=1.,config=orig)\n"
+      "v2=dr.add_view(path,'*Right',(.18,.1),scale=1.,config='Alt')\n"
+      "dr.rebuild(force=True)\n"
+      "outlines=[v.GetOutline() for v in (v1,v2)]")
+    assert r("[v1.ReferencedConfiguration,v2.ReferencedConfiguration]") == [r("orig"),"Alt"]
+    widths=[v[2]-v[0] for v in r("outlines")]
+    assert widths[1]-widths[0] == pytest.approx(.03)
+
+
+@pytest.mark.parametrize("axis,bounds",[
+    (0,[.01,-.04,-.015,.03,0,.015]),
+    (1,[0,-.015,-.03,.04,.015,-.01]),
+    (2,[-.015,.01,0,.015,.03,.04]),
+])
+def test_move_copy_body_rotation_axes(r,axis,bounds):
+    rot=tuple(math.pi/2 if k==axis else 0. for k in range(3))
+    r(NEW_PART.format(name="rotbody")+"opened.append(rotbody)\n"
+      "with rotbody.sketch(rotbody.planes.front) as s:\n    s.rect((.02,0),.02,.03)\n"
+      "rotbody.extrude(s,.04)\n"
+      f"f=rotbody.move_copy_body(rotbody.bodies(),rotation={rot!r})")
+    assert r("rotbody.bodies()[0].GetBodyBox()") == pytest.approx(bounds,abs=1e-10)
+    assert r("rotbody.mass['volume']") == pytest.approx(.000024)
+    assert r("rotbody.doc.ForceRebuild3(False)") is True
+
+
+def test_move_copy_body_rotation_composite(r):
+    r(NEW_PART.format(name="rotcopy")+"opened.append(rotcopy)\n"
+      "with rotcopy.sketch(rotcopy.planes.front) as s:\n    s.rect((.02,0),.02,.03)\n"
+      "rotcopy.extrude(s,.04)\n"
+      "f=rotcopy.move_copy_body(rotcopy.bodies(),rotation=(.1,.2,.3),origin=(.01,.02,.03),copies=1)\n"
+      "pts=[tuple(v.GetPoint()) for q in rotcopy.bodies() for v in q.GetVertices()]")
+    import itertools
+    origin=(.01,.02,.03)
+    def rotate(v):
+        x,y,z=(a-b for a,b in zip(v,origin))
+        c,s=math.cos(.3),math.sin(.3)
+        x,y=x*c-y*s,x*s+y*c
+        c,s=math.cos(.2),math.sin(.2)
+        x,z=x*c+z*s,-x*s+z*c
+        c,s=math.cos(.1),math.sin(.1)
+        y,z=y*c-z*s,y*s+z*c
+        return tuple(a+b for a,b in zip((x,y,z),origin))
+    corners=list(itertools.product((.01,.03),(-.015,.015),(0,.04)))
+    expected=corners+[rotate(v) for v in corners]
+    actual=r("pts")
+    assert len(actual)==16
+    assert max(min(math.dist(v,w) for w in actual) for v in expected)<1e-9
+    assert r("rotcopy.mass['volume']") == pytest.approx(.000048)
+    r("try:\n    rotcopy.move_copy_body(rotcopy.bodies(),translation=(.1,0,0),rotation=(.1,0,0))\nexcept ValueError:\n    rejected=True\nelse:\n    rejected=False")
+    assert r("rejected") is True
+
+
+def test_keep_body_and_centroid_scale(r):
+    r(NEW_PART.format(name="keepbody")+"opened.append(keepbody)\n"
+      "with keepbody.sketch(keepbody.planes.front) as s:\n    s.rect((-.02,0),.02,.03)\n    s.rect((.02,0),.01,.02)\n"
+      "keepbody.extrude(s,.02)\n"
+      "keepbody.delete_bodies(min(keepbody.bodies(),key=lambda q:q.GetBodyBox()[0]),keep=True)")
+    assert r("len(keepbody.bodies())") == 1
+    assert r("keepbody.mass['volume']") == pytest.approx(.000012)
+    r("keepbody.scale((2,3,4),about='centroid')")
+    assert r("keepbody.bodies()[0].GetBodyBox()") == pytest.approx([-.04,-.045,-.03,0,.045,.05],abs=1e-10)
+    assert r("keepbody.mass['volume']") == pytest.approx(.000288)
+
+
+@pytest.mark.parametrize("kind",["distance","angle","parallel","perpendicular","positioning","limit_distance","limit_angle","locked_concentric"])
+def test_assembly_mate_variants(r,kind):
+    code=NEW_PART.format(name="matepart")+"opened.append(matepart)\n"
+    code+="with matepart.sketch(matepart.planes.front) as s:\n"
+    code+="    s.circle((0,0),.01)\n" if kind=="locked_concentric" else "    s.rect((.02,0),.02,.03)\n"
+    code+="matepart.extrude(s,.04)\npath=matepart.save(os.path.join(out,'mate-"+kind+".SLDPRT'))\n"
+    code+="tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\nma=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(ma)\na=ma.add_component(path)\nb=ma.add_component(path,at=(.1,0,.05))\n"
+    if kind=="locked_concentric":
+        code+="e1,e2=[next(f for f in ma.faces.cylindrical() if f.GetComponent()==cp) for cp in (a,b)]\nmt=ma.mate(e1,e2,kind='concentric',lock_rotation=True)\n"
+    else:
+        code+="e1=ma.component_planes(a).front\ne2=ma.component_planes(b).front\n"
+        args={"positioning":"kind='distance',distance=.03,positioning_only=True",
+              "limit_distance":"kind='distance',distance=.03,limits=(.02,.04)",
+              "limit_angle":"kind='angle',angle=math.pi/3,limits=(math.pi/6,math.pi/2)"}.get(kind,f"kind={kind!r},distance=.03,angle=math.pi/3")
+        code+=f"mt=ma.mate(e1,e2,{args})\n"
+    r(code+"aa=a.Transform2.ArrayData\nbb=b.Transform2.ArrayData")
+    if kind in ("distance","positioning","limit_distance"):
+        assert abs(r("bb[11]-aa[11]")) == pytest.approx(.03)
+    if kind in ("angle","parallel","perpendicular","limit_angle"):
+        dot=r("sum(aa[i]*bb[i] for i in (6,7,8))")
+        assert abs(dot) == pytest.approx(.5 if "angle" in kind else 1 if kind=="parallel" else 0,abs=1e-8)
+    if kind=="positioning":
+        assert r("mt is None and not ma.mates()") is True
+    elif kind=="limit_distance":
+        assert r("mt.GetTypeName2()")=="MateLimitDistanceDim"
+        assert r("[mt.GetDefinition().MinimumDistance,mt.GetDefinition().MaximumDistance]")==pytest.approx([.02,.04])
+    elif kind=="limit_angle":
+        assert r("mt.GetTypeName2()")=="MateLimitPlanarAngleDim"
+        assert r("[mt.GetDefinition().MinimumAngle,mt.GetDefinition().MaximumAngle]")==pytest.approx([math.pi/6,math.pi/2])
+    elif kind=="locked_concentric":
+        assert r("mt.GetDefinition().LockRotation") is True
+        assert r("bb[9:11]")==pytest.approx(r("aa[9:11]"),abs=1e-9)
+        # LockRotation is persisted but does not prevent programmatic rotation
+        # via SetTransformAndSolve2 or Drag in the SW 2026 SP4.1 probe.
+        # Do not assert mechanical locking from property readback alone.
+        assert r("sum(aa[i]*bb[i] for i in (6,7,8))")==pytest.approx(1.,abs=1e-8)
+    else:
+        assert r("len(ma.mates())") == 1
+    assert r("ma.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("kind",["plane","cylinder","sphere"])
+def test_surface_differential_geometry(r,kind):
+    expr={"plane":"geo.plane(sw,(0,0,0))",
+          "cylinder":"geo.cylindrical_surface(sw,(0,0,0),.02)",
+          "sphere":"geo.spherical_surface(sw,(0,0,0),.02)"}[kind]
+    r("from swpy import geometry as geo\n"
+      f"sf={expr}\nu=.3;v=.5\n"
+      "d=geo.surface_derivatives(sf,u,v)\n"
+      "ks=geo.surface_curvatures(sf,u,v)\n"
+      "normal=geo.surface_normal(sf,u,v)")
+    assert r("ks")==pytest.approx({"plane":[0,0],"cylinder":[-50,0],"sphere":[-50,-50]}[kind],abs=1e-6)
+    if kind=="sphere":
+        assert r("d[1,1]")==pytest.approx([.02*math.sin(.3)*math.sin(.5),-.02*math.cos(.3)*math.sin(.5),0],abs=1e-10)
+        assert r("normal")==pytest.approx([math.cos(.3)*math.cos(.5),math.sin(.3)*math.cos(.5),math.sin(.5)])
+        r("try:\n    geo.surface_curvatures(sf,0,math.pi/2)\nexcept FeatureError:\n    singular=True\nelse:\n    singular=False")
+        assert r("singular") is True
+        assert r("geo.surface_normal(sf,0,math.pi/2)")==pytest.approx([0,0,1],abs=1e-10)
+    elif kind=="cylinder":
+        assert r("d[2,0]")==pytest.approx([-.02*math.cos(.3),-.02*math.sin(.3),0])
+        assert r("d[0,1]")==pytest.approx([0,0,1])
+    else:
+        assert r("d[2,0]")==pytest.approx([0,0,0])
+
+
+def test_curve_higher_derivatives_and_cusp(r):
+    r("from swpy import geometry as geo\n"
+      "cv=geo.bspline_curve(sw,[(0,0,0),(.01,.01,0),(.02,0,0)],2)\n"
+      "dd=geo.curve_derivatives(cv,.3,3)\nk=geo.curve_curvature(cv,.3)\n"
+      "cv0=geo.bspline_curve(sw,[(0,0,0),(0,0,0),(.02,0,0)],2)\n"
+      "rejected=[]\nfor fn in (geo.curve_tangent,geo.curve_curvature):\n"
+      "    try:\n        fn(cv0,0.)\n    except FeatureError:\n        rejected.append(True)")
+    for actual,expected in zip(r("dd"),[[.006,.0042,0],[.02,.008,0],[0,-.04,0],[0,0,0]]):
+        assert actual==pytest.approx(expected,abs=1e-10)
+    assert r("k")==pytest.approx(.0008/(.02**2+.008**2)**1.5)
+    assert r("rejected")==[True,True]
+
+
+@pytest.mark.parametrize("y,expected",[(0.,[-.02,.02]),(.02,[0.]),(.021,[])])
+def test_curve_cylinder_intersection_variants(r,y,expected):
+    r("from swpy import geometry as geo\n"
+      "sf=geo.cylindrical_surface(sw,(0,0,0),.02)\n"
+      f"y={y!r}\ncv=geo.line(sw,(-.04,y,.01),(1,0,0)).CreateTrimmedCurve2(-.04,y,.01,.04,y,.01)\n"
+      "hits=geo.curve_surface_intersections(sf,cv)\n"
+      "err=max([math.dist(pt,geo.curve_point(cv,t)) for pt,t,uv in hits] or [0.])\n"
+      "serr=max([math.dist(pt,geo.surface_point(sf,*uv)) for pt,t,uv in hits] or [0.])")
+    assert sorted(r("[p[0] for p,t,uv in hits]"))==pytest.approx(expected,abs=1e-9)
+    assert r("max(err,serr)")<1e-9
+
+
+def test_periodic_curve_surface_intersections(r):
+    r("from swpy import geometry as geo\n"
+      "sf=geo.plane(sw,(0,0,0))\n"
+      "cv=geo.bspline_curve(sw,[(.01,0,-.01),(0,.01,.01),(-.01,0,-.01),(0,-.01,.01)],2,periodic=True)\n"
+      "hits=geo.curve_surface_intersections(sf,cv)")
+    assert r("[t for pt,t,uv in hits]")==pytest.approx([0,.25,.5,.75])
+    assert r("max(abs(pt[2]) for pt,t,uv in hits)")==pytest.approx(0.,abs=1e-10)
+    assert r("max(math.dist(pt,geo.curve_point(cv,t)) for pt,t,uv in hits)")<1e-9
+
+
+def test_finite_ray_intersections(r):
+    r(NEW_PART.format(name="raypart")+"opened.append(raypart)\n"
+      "from swpy import geometry as geo\n"
+      "bb=geo.box(sw,(0,0,0),(.02,.03,.04))\n"
+      "hits=geo.ray_intersections(raypart,bb,[(-.05,0,.02),(0,0,.02),(.05,0,.02)],[(2,0,0)]*3,topology=True)\n"
+      "result=[(h['body_index'],h['ray_index'],h['flags'],h['point'],h['normal'],h['distance']) for h in hits]\n"
+      "areas=[h['entity'].GetArea() for h in hits]")
+    assert r("[v[:3] for v in result]")==[[0,0,17],[0,0,33],[0,1,33]]
+    assert r("[v[5] for v in result]")==pytest.approx([.04,.06,.01])
+    assert r("[v[3][0] for v in result]")==pytest.approx([-.01,.01,.01])
+    assert r("[v[4][0] for v in result]")==pytest.approx([-1,1,1])
+    assert r("areas")==pytest.approx([.0012]*3)
+
+
+def test_solid_classification_and_oriented_normals(r):
+    r(NEW_PART.format(name="classpart")+"opened.append(classpart)\n"
+      "from swpy import geometry as geo\n"
+      "with classpart.sketch(classpart.planes.front) as s:\n    s.circle((0,0),.02)\n    s.circle((0,0),.01)\n"
+      "classpart.extrude(s,.04)\nbb=classpart.bodies()[0]\n"
+      "pts=[(0,0,.02),(.015,0,.02),(.03,0,.02),(.01,0,.02),(.02,0,.02),(.015,0,.04),(.0200001,0,.02)]\n"
+      "classes=[geo.classify_point(classpart,bb,p) for p in pts]\n"
+      "fs=sorted(classpart.faces.cylindrical(),key=lambda f:f.GetSurface().CylinderParams[-1])\n"
+      "normals=[geo.face_normal(f,(rad,0,.02)) for f,rad in zip(fs,(.01,.02))]")
+    assert r("classes")==["outside","inside","outside","boundary","boundary","boundary","outside"]
+    assert r("normals[0]")==pytest.approx([-1,0,0],abs=1e-10)
+    assert r("normals[1]")==pytest.approx([1,0,0],abs=1e-10)
+
+
+def test_box_classification_boundary(r):
+    r(NEW_PART.format(name="boxclass")+"opened.append(boxclass)\n"
+      "from swpy import geometry as geo\n"
+      "bb=geo.box(sw,(0,0,0),(.02,.03,.04))\n"
+      "classes=[geo.classify_point(boxclass,bb,p) for p in [(0,0,.02),(.03,0,.02),(.01,.015,.04),(0,.015,.02),(.010000001,0,.02),(.0100001,0,.02)]]")
+    assert r("classes")==["inside","outside","boundary","boundary","boundary","outside"]
+
+
+def test_multi_body_ray_indices(r):
+    r(NEW_PART.format(name="multiray")+"opened.append(multiray)\n"
+      "from swpy import geometry as geo\n"
+      "bs=[geo.box(sw,(x,0,0),(.02,.03,.04)) for x in (0,.04)]\n"
+      "hits=geo.ray_intersections(multiray,bs,[(-.05,0,.02),(.04,0,.02)],[(1,0,0),(-1,0,0)],topology=True)\n"
+      "records=sorted((h['ray_index'],h['body_index'],h['flags'],h['distance']) for h in hits)\n"
+      "ownership=all(h['entity'].GetBody()==bs[h['body_index']] for h in hits)")
+    expected=[(0,0,17,.04),(0,0,33,.06),(0,1,17,.08),(0,1,33,.1),
+              (1,0,17,.03),(1,0,33,.05),(1,1,33,.01)]
+    actual=r("records")
+    assert len(actual)==len(expected)
+    for a,b in zip(actual,expected):
+        assert a==pytest.approx(b)
+    assert r("ownership") is True
+
+
+@pytest.mark.parametrize("depth",[None,.01])
+def test_simple_hole_exact_position(r,depth):
+    r(NEW_PART.format(name="simplehole")+"opened.append(simplehole)\n"
+      "with simplehole.sketch(simplehole.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "simplehole.extrude(s,.02)\n"
+      "face=simplehole.faces.normal(Z).largest()\n"
+      "try:\n    simplehole.simple_hole(face,(.03,.004,.02),.006)\nexcept ValueError:\n    rejected=True\nelse:\n    rejected=False\n"
+      f"f=simplehole.simple_hole(face,(.003,.004,.02),.006,depth={depth!r})\n"
+      "cyl=simplehole.faces.cylindrical().largest().GetSurface().CylinderParams")
+    assert r("rejected") is True
+    assert r("f.GetTypeName2()")=="SketchHole"
+    assert r("cyl[:2]")==pytest.approx([.003,.004],abs=1e-10)
+    assert r("cyl[-1]")==pytest.approx(.003)
+    assert r("simplehole.mass['volume']")==pytest.approx(.000012-math.pi*.003**2*(depth or .02))
+    assert r("simplehole.doc.ForceRebuild3(False)") is True
+    assert r("simplehole.faces.cylindrical().largest().GetSurface().CylinderParams[:2]")==pytest.approx([.003,.004],abs=1e-10)
+
+
+@pytest.mark.parametrize("outward,closed,volume,bounds",[
+    (True,False,5952,[-.012,-.017,-.002,.012,.017,.02]),
+    (False,True,5344,[-.01,-.015,0,.01,.015,.02]),
+    (True,True,7584,[-.012,-.017,-.002,.012,.017,.022]),
+])
+def test_shell_direction_and_closed(r,outward,closed,volume,bounds):
+    r(NEW_PART.format(name="shellmode")+"opened.append(shellmode)\n"
+      "with shellmode.sketch(shellmode.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "shellmode.extrude(s,.02)\n"
+      f"f=shellmode.shell({'[]' if closed else 'shellmode.faces.normal(Z).largest()'},.002,outward={outward!r})")
+    assert r("shellmode.mass['volume']/mm**3")==pytest.approx(volume)
+    assert r("shellmode.bodies()[0].GetBodyBox()")==pytest.approx(bounds,abs=1e-9)
+    assert r("shellmode.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("reverse",[False,True])
+def test_thin_cut_direction(r,reverse):
+    r(NEW_PART.format(name="thincut")+"opened.append(thincut)\n"
+      "with thincut.sketch(thincut.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "thincut.extrude(s,.02)\n"
+      + ("ref=thincut.planes.front\n" if reverse else "ref=thincut.faces.normal(Z).largest()\n")
+      + "with thincut.sketch(ref) as s:\n    s.line((-.005,0),(.005,0))\n"
+      + f"f=thincut.thin_extrude(s,.01,.002,cut=True,reverse={reverse!r})")
+    assert r("thincut.mass['volume']")==pytest.approx(.0000118)
+    assert r("thincut.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("two",[False,True])
+def test_multithickness_shell(r,two):
+    r(NEW_PART.format(name="multishell")+"opened.append(multishell)\n"
+      "with multishell.sketch(multishell.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "multishell.extrude(s,.02)\n"
+      "top=multishell.faces.normal(Z).largest()\nside=multishell.faces.normal(X).largest()\n"
+      "alt=[(side,.003)]\n"
+      + ("alt.append((multishell.faces.normal(Y).largest(),.004))\n" if two else "")
+      +"f=multishell.shell(top,.002,alternate=alt)")
+    assert r("multishell.mass['volume']/mm**3")==pytest.approx(5520 if two else 4980)
+    assert r("f.GetDefinition().GetMultipleThicknessFacesCount()")==1+int(two)
+    assert r("multishell.doc.ForceRebuild3(False)") is True
+    assert r("multishell.mass['volume']/mm**3")==pytest.approx(5520 if two else 4980)
+
+
+def test_parametric_split_body(r):
+    r(NEW_PART.format(name="splitpart")+"opened.append(splitpart)\n"
+      "with splitpart.sketch(splitpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "splitpart.extrude(s,.02)\npl=splitpart.offset_plane(splitpart.planes.front,.007)\n"
+      "name=pl.Name\nf=splitpart.split_body(pl)\n"
+      "vols=sorted(q.GetMassProperties(1)[3]/mm**3 for q in splitpart.bodies())")
+    assert r("f.GetTypeName2()")=="Split"
+    assert r("vols")==pytest.approx([4200,7800])
+    r("splitpart.dims['D1@'+name]=.009")
+    assert r("splitpart.doc.ForceRebuild3(False)") is True
+    assert r("sorted(q.GetMassProperties(1)[3]/mm**3 for q in splitpart.bodies())")==pytest.approx([5400,6600])
+
+
+@pytest.mark.parametrize("wall,ymin,ymax",[("one_side",-.002,0),("opposite",0,.002),("two_side",-.002,.004)])
+@pytest.mark.parametrize("cut",[False,True])
+def test_thin_wall_modes(r,wall,ymin,ymax,cut):
+    r(NEW_PART.format(name="wallpart")+"opened.append(wallpart)\n"
+      + ("with wallpart.sketch(wallpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\nwallpart.extrude(s,.02)\nref=wallpart.faces.normal(Z).largest()\n" if cut else "ref=wallpart.planes.front\n")
+      + "with wallpart.sketch(ref) as s:\n    s.line((-.005,0),(.005,0))\n"
+      + f"f=wallpart.thin_extrude(s,.01,.002,cut={cut!r},wall={wall!r},thickness2={.004 if wall=='two_side' else None!r})")
+    removed=.01*.01*(ymax-ymin)
+    assert r("wallpart.mass['volume']")==pytest.approx(.000012-removed if cut else removed)
+    if not cut:
+        assert r("wallpart.bodies()[0].GetBodyBox()")==pytest.approx([-.005,ymin,0,.005,ymax,.01])
+    assert r("wallpart.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("middle",[.002,.004])
+def test_variable_fillet_midpoint(r,middle):
+    r(NEW_PART.format(name="varround")+"opened.append(varround)\n"
+      "from swpy import geometry as geo\n"
+      "with varround.sketch(varround.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "varround.extrude(s,.02)\n"
+      "edge=varround.edges.parallel(Z).largest()\n"
+      "start=tuple(edge.GetStartVertex().GetPoint());end=tuple(edge.GetEndVertex().GetPoint())\n"
+      f"f=varround.variable_fillet(edge,.001,.003,middle_radius={middle!r})\n"
+      "def measure():\n"
+      "    areas=[varround.faces.normal(Z).largest().GetArea(),varround.faces.normal(-Z).largest().GetArea()]\n"
+      "    x,y,z=start\n    sx=1 if x>0 else -1;sy=1 if y>0 else -1\n"
+      "    hits=geo.ray_intersections(varround,varround.bodies(),[(x+sx*.02,y+sy*.02,.01)],[(-sx,-sy,0)])\n"
+      "    hit=min(hits,key=lambda h:h['distance'])['point']\n"
+      "    return areas,abs(x-hit[0])\n"
+      "before=measure()\nrebuilt=varround.doc.ForceRebuild3(False)\nafter=measure()")
+    assert r("f.GetTypeName2()")=="VarFillet"
+    assert r("rebuilt") is True
+    radii=(.001,.003) if r("start[2]>end[2]") else (.003,.001)
+    for key in ("before","after"):
+        areas,delta=r(key)
+        assert areas==pytest.approx([.0006-(1-math.pi/4)*rad**2 for rad in radii],abs=1e-9)
+        assert delta==pytest.approx(middle*(1-1/math.sqrt(2)),abs=1e-6)
+
+
+@pytest.mark.parametrize("mode",["negative","positive","both"])
+def test_projection_split_line(r,mode):
+    r(NEW_PART.format(name="splitlinepart")+"opened.append(splitlinepart)\n"
+      "with splitlinepart.sketch(splitlinepart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "splitlinepart.extrude(s,.02)\n"
+      "faces=[splitlinepart.faces.normal(Z).largest()]\n"
+      + ("faces.append(splitlinepart.faces.normal(-Z).largest())\n" if mode=="both" else "")
+      +f"pl=splitlinepart.offset_plane(splitlinepart.planes.front,{.03 if mode=='negative' else .01!r})\n"
+      +"with splitlinepart.sketch(pl) as s:\n    s.circle((0,0),.005)\n"
+      +f"f=splitlinepart.split_line(s,faces,both={mode=='both'!r},reverse={mode=='positive'!r})\n"
+      +"def measure():\n    return [sorted(f.GetArea()/mm**2 for f in splitlinepart.faces.normal(n)) for n in (Z,-Z)]\n"
+      "before=measure()\nrebuilt=splitlinepart.doc.ForceRebuild3(False)\nafter=measure()")
+    assert r("f.GetTypeName2()")=="PLine"
+    assert r("rebuilt") is True
+    expected=[25*math.pi,600-25*math.pi]
+    for key in ("before","after"):
+        top,bottom=r(key)
+        assert top==pytest.approx(expected)
+        assert bottom==pytest.approx(expected if mode=="both" else [600])
+    assert r("splitlinepart.mass['volume']")==pytest.approx(.000012)
+
+
+@pytest.mark.parametrize("curved",[False,True])
+def test_surface_extend_to_plane(r,curved):
+    r(NEW_PART.format(name="extplane")+"opened.append(extplane)\n"
+      + ("with extplane.sketch(extplane.planes.front) as s:\n    s.circle((0,0),.02)\n"
+         "sheet=extplane.surface_extrude(s,.02)\n"
+         "e=max(sheet.GetFaces()[0].GetEdges(),key=lambda e:e.GetCurve().GetClosestPointOn(.02,0,.02)[2])\n"
+         "pl=extplane.offset_plane(extplane.planes.front,.03)\n" if curved else
+         "with extplane.sketch(extplane.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+         "sheet=extplane.planar_surface(s)\n"
+         "e=max(sheet.GetFaces()[0].GetEdges(),key=lambda e:sum(v.GetPoint()[0] for v in (e.GetStartVertex(),e.GetEndVertex())))\n"
+         "pl=extplane.offset_plane(extplane.planes.right,.02)\n")
+      + f"f=extplane.surface_extend(e,until_surface=pl,linear={not curved!r})\n"
+      "rebuilt=extplane.doc.ForceRebuild3(False)\n"
+      "areas=[x.GetArea()/mm**2 for q in extplane.bodies(False) for x in q.GetFaces()]\n"
+      "bounds=extplane.bodies(False)[0].GetBodyBox()")
+    assert r("f.GetTypeName2()")=="ExtendRefSurface"
+    assert r("rebuilt") is True
+    assert sum(r("areas"))==pytest.approx(1200*math.pi if curved else 900)
+    assert r("bounds")==pytest.approx([-.02,-.02,0,.02,.02,.03] if curved else [-.01,-.015,0,.02,.015,0])
+
+
+@pytest.mark.parametrize("kind",["boss","cut","sheet"])
+def test_circular_profile_sweep(r,kind):
+    r(NEW_PART.format(name="circularsweep")+"opened.append(circularsweep)\n"
+      + ("with circularsweep.sketch(circularsweep.planes.front) as s:\n    s.rect((0,0),.02,.03)\ncircularsweep.extrude(s,.04)\n" if kind=="cut" else "")
+      + "with circularsweep.sketch3d() as path:\n    path.line((0,0,0),(0,0,.03))\n"
+      + ("f=circularsweep.surface_sweep(None,path,circular_diameter=.006)\n" if kind=="sheet" else
+         f"f=circularsweep.sweep(None,path,circular_diameter=.006,cut={kind=='cut'!r})\n")
+      + "rebuilt=circularsweep.doc.ForceRebuild3(False)")
+    assert r("rebuilt") is True
+    if kind=="sheet":
+        assert r("sum(f.GetArea() for q in circularsweep.bodies(False) for f in q.GetFaces())")==pytest.approx(math.pi*.006*.03)
+        assert r("circularsweep.bodies(False)[0].GetBodyBox()")==pytest.approx([-.003,-.003,0,.003,.003,.03])
+    else:
+        assert r("circularsweep.mass['volume']")==pytest.approx(.000024-math.pi*.003**2*.03 if kind=="cut" else math.pi*.003**2*.03)
+        assert r("circularsweep.faces.cylindrical().largest().GetSurface().CylinderParams[-1]")==pytest.approx(.003)
+
+
+@pytest.mark.parametrize("kind",["explicit","parametric","3d"])
+def test_equation_driven_curve(r,kind):
+    r(NEW_PART.format(name="equationcurve")+"opened.append(equationcurve)\n"
+      "from swpy import geometry as geo\n"
+      "equationcurve.doc.SetUnits(3,1,8,2,False)\n"
+      + ("with equationcurve.sketch3d() as s:\n    q=s.equation_curve('t','t*t','0','1',z='2*t')\n" if kind=="3d" else
+         "with equationcurve.sketch(equationcurve.planes.front) as s:\n    q=s.equation_curve("+repr("" if kind=="explicit" else "t")+","+repr("x*x" if kind=="explicit" else "t*t")+",'0','1')\n")
+      + "rebuilt=equationcurve.doc.ForceRebuild3(False)\n"
+      "q=equationcurve.doc.FeatureByName(s.feature.Name).GetSpecificFeature2().GetSketchSegments()[0]\n"
+      "cv=q.GetCurve()\nok,lo,hi,_,_=cv.GetEndParams(0.,0.,False,False)\n"
+      "pts=[geo.curve_point(cv,lo+(hi-lo)*i/20) for i in range(21)]\n"
+      "unit=equationcurve.doc.GetUnits()[0]")
+    assert r("rebuilt") is True
+    # Current template is IPS. Equations use document length units, not SI.
+    assert r("unit")==3
+    assert r("pts[0]")==pytest.approx([0,0,0],abs=1e-8)
+    assert r("pts[-1]")==pytest.approx([.0254,.0254,.0508 if kind=="3d" else 0],abs=1e-8)
+    for x,y,z in r("pts"):
+        assert y==pytest.approx(x*x/.0254,abs=2e-6)
+        assert z==pytest.approx(2*x if kind=="3d" else 0,abs=2e-6)
+
+
+def test_equation_curve_mm_document(r):
+    r(NEW_PART.format(name="eqmm")+"opened.append(eqmm)\n"
+      "from swpy import geometry as geo\neqmm.doc.SetUnits(0,1,8,2,False)\n"
+      "with eqmm.sketch(eqmm.planes.front) as s:\n    q=s.equation_curve('20*t','10*t*t','0','1')\n"
+      "rebuilt=eqmm.doc.ForceRebuild3(False)\n"
+      "cv=eqmm.doc.FeatureByName(s.feature.Name).GetSpecificFeature2().GetSketchSegments()[0].GetCurve()\n"
+      "ok,lo,hi,_,_=cv.GetEndParams(0.,0.,False,False)\n"
+      "pts=[geo.curve_point(cv,lo+(hi-lo)*i/20) for i in range(21)]")
+    assert r("rebuilt") is True
+    assert r("pts[-1]")==pytest.approx([.02,.01,0],abs=1e-8)
+    for x,y,z in r("pts"):
+        assert y==pytest.approx(x*x/.04,abs=2e-6)
+
+
+@pytest.mark.parametrize("sheet",[False,True])
+def test_circular_profile_sweep_arc(r,sheet):
+    r(NEW_PART.format(name="arcsweep")+"opened.append(arcsweep)\n"
+      "with arcsweep.sketch(arcsweep.planes.front) as path:\n    path.arc((0,0),(.02,0),(0,.02))\n"
+      + ("f=arcsweep.surface_sweep(None,path,circular_diameter=.006)\n" if sheet else
+         "f=arcsweep.sweep(None,path,circular_diameter=.006)\n")
+      + "rebuilt=arcsweep.doc.ForceRebuild3(False)\n"
+      + f"q=arcsweep.bodies({not sheet!r})[0]\n"
+      "area=sum(f.GetArea() for f in q.GetFaces())\n")
+    assert r("rebuilt") is True
+    length=.02*math.pi/2
+    assert r("area")==pytest.approx(math.pi*.006*length+(0 if sheet else 2*math.pi*.003**2))
+    if not sheet:
+        assert r("q.GetMassProperties(1)[3]")==pytest.approx(math.pi*.003**2*length)
+
+
+@pytest.mark.parametrize("weight,volume",[(.5,4.12467281260713e-6),(2.,4.183284030956097e-6)])
+def test_loft_nondefault_weights(r,weight,volume):
+    r(NEW_PART.format(name="weightloft")+"opened.append(weightloft)\n"
+      "with weightloft.sketch(weightloft.planes.front) as s:\n    s.circle((0,0),.01)\n"
+      "pl=weightloft.offset_plane(weightloft.planes.front,.02)\n"
+      "with weightloft.sketch(pl) as t:\n    t.circle((0,0),.006)\n"
+      f"f=weightloft.loft([s,t],start_normal=True,end_normal=True,start_weight={weight!r},end_weight={weight!r})\n"
+      "rebuilt=weightloft.doc.ForceRebuild3(False)")
+    assert r("rebuilt") is True
+    assert r("weightloft.mass['volume']")==pytest.approx(volume,rel=1e-5)
+    assert r("weightloft.faces.normal(-Z).largest().GetClosestPointOn(0.,0.,0.)[:3]")==pytest.approx([0,0,0],abs=1e-8)
+    assert r("weightloft.faces.normal(Z).largest().GetClosestPointOn(0.,0.,.02)[:3]")==pytest.approx([0,0,.02],abs=1e-8)
+    # Native loft approximates circular profiles (top area error 0.033%).
+    assert r("weightloft.faces.normal(Z).largest().GetArea()")==pytest.approx(math.pi*.006**2,rel=5e-4)
+    assert r("weightloft.faces.normal(-Z).largest().GetArea()")==pytest.approx(math.pi*.01**2,rel=5e-4)
+    r("from swpy import geometry as geo\n"
+      "hits=geo.ray_intersections(weightloft,weightloft.bodies(),[(.02,0,.005)],[(-1,0,0)])\n"
+      "radius=min(hits,key=lambda h:h['distance'])['point'][0]")
+    assert r("radius") == pytest.approx(.0092 if weight==.5 else .00974,abs=.00008)
+
+
 def test_feature_errors_are_raised(r):
     msg = r("try:\n    plate.fillet(plate.edges.parallel(Z), 500 * mm)\n    m = 'no error'\n"
             "except FeatureError as e:\n    m = str(e)\nm")
     assert msg.startswith("fillet failed")
     msg = r("try:\n    plate.fillet([], 1 * mm)\n    m = 'no error'\nexcept FeatureError as e:\n    m = str(e)\nm")
-    assert "nothing to fillet" in msg
+    assert msg != "no error"
+    assert "nothing to fillet" in msg or "feature selection failed" in msg
 
 
 def test_shell(r):

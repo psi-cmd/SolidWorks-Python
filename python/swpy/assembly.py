@@ -58,24 +58,44 @@ def add_component(model, path, at=(0.0, 0.0, 0.0), config=""):
             raise FeatureError(f"cannot open {path} (error {errors})")
         model.doc.Visible = True
         sw.ActivateDoc3(model.doc.GetTitle(), False, 0, 0)
-    use_config = 1 if config else 0       # swAddComponentConfigOptions_e: 0 current, 1 specific config
-    comp = _assembly(model).AddComponent5(path, use_config, "", False, config, at[0], at[1], at[2])
-    if opened is not None and opened != model.doc:
-        sw.CloseDoc(opened.GetTitle())
+    try:
+        source = sw.GetOpenDocumentByName(path)
+        if config and (source is None or source.GetConfigurationByName(config) is None):
+            raise FeatureError(f"configuration {config!r} not found in {path}")
+        # 0 inserts an existing configuration. 1/2 CREATE configurations.
+        comp = _assembly(model).AddComponent5(path, 0, "", bool(config), config, *at)
+        if comp is not None and config and comp.ReferencedConfiguration != config:
+            comp.ReferencedConfiguration = config
+            model.doc.EditRebuild3()
+            if comp.ReferencedConfiguration != config:
+                raise FeatureError(f"cannot select configuration {config!r}")
+    finally:
+        if opened is not None and opened != model.doc:
+            sw.CloseDoc(opened.GetTitle())
     if comp is None:
         raise FeatureError(f"adding {os.path.basename(path)} failed")
     return comp
 
 
-def bom(model, top_level=True):
-    """Bill of materials: [{'path', 'name', 'config', 'quantity'}] (suppressed components excluded)."""
+def bom(model, top_level=True, *, include_excluded=False):
+    """Computed BOM, excluding suppressed and normally BOM-excluded occurrences."""
     counts = Counter()
     for comp in components(model, top_level):
-        if comp.IsSuppressed():
+        if comp.IsSuppressed() or (not include_excluded and comp.ExcludeFromBOM):
             continue
         counts[(comp.GetPathName(), comp.ReferencedConfiguration)] += 1
     return [{"path": p, "name": os.path.splitext(os.path.basename(p))[0], "config": cfg, "quantity": n}
             for (p, cfg), n in sorted(counts.items())]
+
+
+def transform_component(model, component, transform):
+    """Absolute native assembly transform; existing mates may constrain the result."""
+    _assembly(model)
+    if component.IsFixed() or component.IsSuppressed():
+        raise FeatureError("cannot transform fixed or suppressed component")
+    if not component.SetTransformAndSolve2(transform):
+        raise FeatureError("component transform failed")
+    return component.Transform2
 
 
 def component_planes(component):
@@ -102,19 +122,33 @@ def mates(model):
     return out
 
 
-def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0):
+def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
+         limits=None, positioning_only=False, lock_rotation=False):
     """Mate two entities (faces, edges, planes ...): coincident, concentric, parallel, perpendicular,
     tangent, distance (distance=...), angle (angle=...)."""
     asm = _assembly(model)
     if kind not in MATES:
         raise ValueError(f"unknown mate {kind!r}; one of {', '.join(MATES)}")
-    if _select(model.doc, [a, b]) < 2:
-        raise FeatureError("mate: could not select both entities")
-    result = asm.AddMate5(MATES[kind], ALIGN[align], flip, distance, distance, distance, 1, 1,
-                          angle, angle, angle, False, False, 0, 0)
-    mate_feature, error = result if isinstance(result, tuple) else (result, 1)
-    model.doc.ClearSelection2(True)
-    if mate_feature is None or error != _c.swAddMateError_e.swAddMateError_NoError:
+    if lock_rotation and kind != "concentric":
+        raise ValueError("lock_rotation requires concentric mate")
+    if limits is not None:
+        if kind not in ("distance","angle") or positioning_only:
+            raise ValueError("limits require a persistent distance or angle mate")
+        lo,hi=limits
+        value=distance if kind=="distance" else angle
+        if not 0 <= lo <= value <= hi or lo==hi:
+            raise ValueError("limits require 0 <= lower <= value <= upper and distinct limits")
+    dlo,dhi=limits if limits is not None and kind=="distance" else (distance,distance)
+    alo,ahi=limits if limits is not None and kind=="angle" else (angle,angle)
+    try:
+        if _select(model.doc, [a, b]) != 2:
+            raise FeatureError("mate: could not select both entities")
+        result = asm.AddMate5(MATES[kind], ALIGN[align], flip, distance, dhi, dlo, 1, 1,
+                              angle, ahi, alo, positioning_only, lock_rotation, 0, 0)
+        mate_feature, error = result if isinstance(result, tuple) else (result, 1)
+    finally:
+        model.doc.ClearSelection2(True)
+    if error != _c.swAddMateError_e.swAddMateError_NoError or (mate_feature is None and not positioning_only):
         raise FeatureError(f"{kind} mate failed: {_MATE_ERRORS.get(error, error)}")
     model.doc.EditRebuild3()
     return mate_feature

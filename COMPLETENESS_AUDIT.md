@@ -1,0 +1,485 @@
+# SwPy high-level API completeness audit
+
+Snapshot: 2026-12-04, rt20 / SOLIDWORKS 2026 SP4.1, working tree before commit.
+Scope: existing modeling, geometric, document, assembly and drawing abstractions.
+Compare the implementation and actual installed Interop signatures, not the number
+of COM methods. The raw COM proxy remains accessible independently.
+
+This is an implementation backlog, not an API reference or a new runtime layer.
+Signatures and docstrings remain the public contract. Update the relevant row
+when changing an implementation or adding a regression.
+
+## Reading the audit
+
+- **V**: specific cases verified in previous live runs; not blanket approval.
+- **T**: public option or input combination needs a regression.
+- **G**: native capability not exposed by this high-level abstraction.
+- **B**: observed unexpected native behavior or failure; investigate before exposing.
+- **R**: implementation risk identified by reading source; reproduce before calling it a bug.
+- **D**: deliberate narrow contract; no need to expose every native housekeeping flag.
+
+P0 = wrong or silently ignored semantics, native crash, common feature direction/scope;
+P1 = useful missing modes or validation; P2 = specialized or less common variants.
+Status labels are independent of priority. A row may have both T and G.
+Evidence: actual source in python/swpy/{build,geometry,model,compat,assembly,drawing,props}.py,
+local Interop reflection, prior live probes, and tests/test_{build,compat,model,props}.py.
+135 build + 4 compat test instances collected; collection is not execution.
+The full suite has not been rerun on rt20. Test names below omit the test_ prefix.
+
+## 1. Correctness and protocol debt (P0)
+
+### Batch 1 — rt21, 2026-12-04
+
+The following deltas supersede the corresponding baseline entries below. The
+remaining options in each row are still open; a checked mode is not a claim of
+complete API coverage.
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| C01, D10 | Closed profile base_flange(reverse=True) uses ReverseDirection; actual opposite bounds and rebuild pass. ReverseThickness changes the flag but not geometry, even after ModifyDefinition. K-factor .4, thickness 2 mm, bend radius 3 mm read back in native probe. | Open profile and other bend/relief settings; raw ReverseThickness behavior remains unresolved. |
+| C04, G12 | edge_length uses curve.GetEndParams consistently with Edges._size; nonuniform interpolating spline length matches Simpson integration (51.375672406 vs 51.375672219 mm). | Probe did not reproduce a length error from the previous parameter domain; reversed/split/periodic edge cases still need regression. |
+| C05 | _marked now required by extrude, cut, revolve, fillet, chamfer, sketch derived operations; shell checks count while allowing empty face list. Fillet([edge,None],...) rejected without adding feature. | Other failed selection combinations and selection cleanup. |
+| C06 | merge=False rejected on cut-style revolve/sweep/loft/thin_extrude; thin cut invalid combination tested. translate without offset rejected. | Audit remaining mode-specific arguments, especially feature scopes and selected contours. |
+| C07 | _check and _last_feature check native feature errors (warnings allowed). Native tapered/perpendicular ruled attempts returned feature with error 1 and no faces; not exposed. | Wrappers using other direct return paths, rebuild errors, exact warning semantics. |
+| F01/F02 | New depth2, end="vertex", direction, start, start_offset, bodies. Verified independent boss depths, positive offset and plane start, vertex termination, inclined axis, explicit cut body scope. | Cut-specific direction/start/depth2/vertex combinations, boss scope, negative start offset, remaining end types and assembly options. |
+| F03 | Explicit external axis verified by half-revolution volume. | Thin and advanced end conditions, external-axis cut variants. |
+| F07 | Per-edge constant radii and propagate toggle; R1/R2 cylinder radii verified. | Along-edge variable radius, conic, face/full-round. |
+| F10 | wall="two_side", thickness2, actual asymmetric bounds and volume. | Other termination, cap, bend, draft and scope modes; thin cut two-side regression. |
+| F15/F16 | Two-direction grid, second-direction seed-only, incremental circular angle verified. | reverse2, geometry pattern variants, skip, second circular direction, offsets and vary. |
+| U01 | Independent surface depths plus positive offset start verified. | Direction, start reference, negative offset and advanced end/draft/cap modes. |
+| U05 | Explicit contact/tangent/curvature via InsertFillSurface2; planar circular hole, area/rebuild verified for each. Per-edge continuity/faces/constraints/optimize/merge/solid options exposed but not yet regression-tested. | Nonplanar G1/G2 continuity, per-edge controls and other explicit options. |
+| U13 | All three thickening directions verified; direction 2 gives the supplied thickness on each side. | Scope, fill volume, cut thickening, curved faces. |
+| C16 | rt21: 21/21 new targeted test cases passed; first 28 historical tests of the 207-item combined suite passed before intentional stop to prioritize new tests. | Full combined suite not completed. |
+
+Batch 1 used rt21. Test results are specific to SOLIDWORKS 2026 SP4.1.
+No known crashing Boundary selection combination was repeated in this batch.
+
+### Batch 2 — rt22/rt23, 2026-12-04
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| C10/G14 | Finite untrimmed B-spline accepted using its native parameter bounds; intersected quadratic spline at t=.5. Full circle with coincident endpoints returns two distinct plane hits. | Periodic spline and additional tangent/multiple-hit cases. |
+| C11/G14 | Parallel and coincident planes return native success with empty curves. False now raises instead of masquerading as a successful empty query. | Native failure reproduction and curved/coincident area cases. |
+| C12/D12 | Callback abort after modifying depth restores selection access, original volume and subsequent edit work. | Failed commit, other FeatureData types, assembly context. |
+| C07/U01 | Surface extrusion now checks feature error status. | Remaining direct return paths and warning semantics. |
+| F02 | end="through_next" verified on a through hole. | Multilayer next-boundary and remaining end conditions. |
+| F03 | Centered thin revolve verified on open line around centerline; R9..11 mm and volume 800*pi mm3. | Two-side, one-side, thin cut and more end conditions. |
+| F04 | Thin sweep of circular profile on straight path, centered thickness verified. | Other wall modes, thin cut, path/end alignment and guide/twist combinations. |
+| F05/U04 | Normal-to-profile end tangency for solid and surface loft; default tangent weights on boss produce positive solid volume. Native direction flags False/False yielded zero solid volume, True/True succeeded. | Nondefault weights, one-end/cut combinations, curvature/vector/guide constraints. |
+| F15/F16 | Native SkippedItemArray update tested for linear pattern; circular opposite direction with independent angle/increment tested, five holes. | Circular skip, reverse2, equal spacing in second direction, index range/invalid inputs, variation. |
+| U02 | External axis, two independent angles; area verified. | Further direction/end modes. |
+| U08 | Linear extension to a selected point, sheet area verified. | Up-to-surface, nonlinear and curved geometry. |
+| U13 | Cut thicken, removed volume verified. Body scope option exposed using mark 8 but not separately tested. | Scoped cut/boss, fill volume and curved cases. |
+| U14 | Scoped surface cut on two disjoint bodies, retained volumes 2000/4000 mm3. | keep_piece and curved/multiple-region cases. |
+| F07 | Tried variable-radius native creation with edge mark 1 and endpoint controls mark 256, and edge alone; returned None. | Still blocked: no along-edge variable-radius wrapper. |
+| C16 | rt22: 11/11 new cases. rt23: 3/3 additional cases, original curve intersection and four affected older cases passed; sweep/loft group 5/5 including normal-end loft. | Full historical suite pending; no claim that all previous cases reran on rt23. |
+
+Final installed runtime rt23 differs from rt22 only in geometry.py. No Boundary
+crash repro or vendor binary modification attempted in this batch.
+
+### Batch 3 — rt24, 2026-12-04
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F07 | face_fillet uses ISimpleFilletFeatureData2 Initialize(2/3) and explicit face sets. R2 face fillet and full-round with middle face verified by analytical volume and rebuild. | Curvature/conic/asymmetric/partial fillets; along-edge variable radius still returns None even with coordinate EDGE/VERTEX picks (marks 1/256) succeeding. |
+| S13 | All four slot creation types exposed; center, center-arc, three-point arc and clockwise 270-degree arc verified by extruded volume. | FullLength native flag did not change the centre-to-centre geometry in probe; not exposed. Dimension=True and other planes need tests. |
+| D09 | Delete, patch and fill modes exposed. Cylindrical hole patched to original block; planar top deleted and filled back to a six-face solid. | Complex curved/multiple face cases. |
+| D10 | Open L-profile with depth=40 mm produced bent sheet and expected bounds; explicit direct allowance and deduction read back on closed planar flange. | Actual flat-pattern effects of allowance/deduction, open profile direction/thickness and relief controls. One combined run gave 1800 instead of 2400 mm3 for closed flange allowance despite correct allowance readback. Five individual probes and repeated 7-case group passed; enhanced thickness, body bounds and body mass assertions. Cause not established, stability gap remains. |
+| F04/U03 | keep_normal selects native mode 1 (or 9 with twist); inclined-path solid sweep tested with rectangular profile, mode readback, volume and bounds. | Surface sweep, twist/guide and cut combinations, end matching. |
+| C16 | rt24 new cases 12/12 initially passed, combined existing/new group 6/7 then 7/7 with additional assertions. | Intermittent flange discrepancy above; complete historical suite pending. |
+
+Batch 3 used rt24. No native binary changes or new runtime management layer.
+
+### Batch 4 — rt25/rt26, 2026-12-04
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| C13 | Sketch and Sketch3D restore prior AddToDB/DisplayWhenAdded on exit; nested sketch contexts rejected before changing active sketch. Exception path tests passed for both. | Point bookkeeping and failure during initial sketch creation. |
+| S08 | driven=True sets native DrivenState=1 and retains measured dimension; incompatible value rejected. Horizontal line tested. | Driven dimensions on already fully constrained geometry, angular and configuration-specific dimensions. |
+| S11 | trim_picks exposes Corner, Outside, Inside using native coordinate selection. Actual retained line lengths checked. | TwoEntities, EntityPoint, Entities, curved/non-front-plane examples; closest-trim fallback C09. |
+| G04 | Native periodic knot generation and flags; quadratic rational/nonrational periodic curves and separate U/V periodic surfaces. Seam position and first derivative verified. | Both directions periodic, custom knots, higher-degree and curvature continuity cases. |
+| D07 | Coordinate-system scaling via InsertScale type 2; off-origin reference, bounding box and volume verified. | Rotated/nonuniform combinations, multibody and centroid cases. |
+| F12 | Constant pitch, height/revolutions, height/pitch and planar spiral definition modes. Native pitch/height/revolutions readback tested. | Variable pitch and detailed spiral geometry/taper/direction combinations. |
+| U05 | Fixed scalar curvature control silently ignored by InsertFillSurface2: scalar user input now expands to Int32 array, one per edge. Cylinder-rim tangent fill now produces B-spline, not flat cap; four sampled boundary points have distance <1e-6 m and absolute normal dot >.9999. | G2 probe produced same surface as G1; curvature equality not established. Per-edge mixed controls and constraint curves still pending. |
+| D10 | Six flange cases reran successfully on rt26 including open profile and explicit allowance/deduction. | Prior transient volume discrepancy did not recur; root cause remains unknown. |
+| C16 | rt25 14/14 new, 2 older helix/NURBS cases passed. rt26 1/1 new curved support fill and 3 existing planar fill tests, 6 flange tests passed. Total 197 build cases collected. | Complete historical regression pending. |
+
+Final runtime rt26 differs from rt25 only in build.py's fill continuity fix/docstring.
+
+### Batch 5 — rt27, 2026-12-04
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| S11 | All seven native trim modes now exposed. TwoEntities uses ordered mark-0 picks, EntityPoint passes the selected coordinate, Entities uses mark-2 picks. Verified retained line lengths for each. | Curved, non-front-plane and ambiguous/failed picks; closest-trim fallback C09. |
+| S14/C14 | fully_define items selection mark 1, separate H/V datum marks 6/8, all three dimension schemes and placement arguments. Default origin resolved by OriginProfileFeature and sketch point rather than English name. Subset leaves unrelated line unchanged; return remains whole-sketch constraint state. Independent external points and three schemes tested. | Mixed schemes, relation-only/dimension-only and non-English template regression; no claim every subset becomes fully constrained. |
+| F12 | variable_helix creates native Height-and-Revolution variable pitch using initial pitch/diameter and cumulative (height,diameter,revolutions) regions. Three records read back including derived pitch 5/5/10 mm; rebuild passes. Native indices are one-based. Direct modes 0 and 2 did not commit in probes. | Other native variable-pitch modes, region editing, direction/taper geometry and failure cleanup. |
+| D11 | Active/all/named configurations and dependent unsuppression. Named suppression verified by changing configurations and checking body presence; all-config resume and dependent cut recovery verified. | Invalid config names, additional dependent graphs. |
+| U13 | Scoped cut thicken on two bodies with sheet circles inside each: volumes 4000-48*pi and 4000 mm3. | Scoped boss, fill-volume and curved cases. |
+| F16 | Circular skipped instance via SkippedItemArray; three holes out of four, volume and index verified. | Other second-direction, variation and skip combinations. |
+| U03 | Surface sweep keep_normal: inclined path with transverse line, native mode 1, area 300 mm2 and bounds verified. | Twist, guides and advanced alignment/matching combinations. |
+| G10 | Curved projection probe: cylindrical surface radius 20 mm, quadratic input at X=30 mm, direction -X; output sampled at midpoint radius 19.682458 mm and negative-X branch. Endpoints lie on cylinder. Native output is not an exact on-surface curve in this case. | Establish approximation and branch semantics, tolerance controls or alternate native projection method before claiming curved projection coverage. |
+| U11 | Repeated tapered/perpendicular attempts with coordinate vector returned native error 1 and no faces. | Still not exposed. |
+| C16 | rt27 14/14 new tests and 5/5 affected older tests passed. Total 211 build test instances. | Full historical suite still pending. |
+
+Batch 5 used rt27. No vendor binary modifications or runtime management layer.
+
+### Batch 6 — rt28, 2026-12-04
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| C03/G10 | Parametric projected_curve uses InsertProjectedSketch2, isometric view, face mark 0 followed by sketch mark 2. Planar and cylindrical RefCurve created, parents verified, nine sampled points on target surface. Parent depth changed 20->25 mm; saved/reopened disposable document contains projected curve at Z=25 mm. | Native GetFirstSegment/GetSegments can return None after ordinary rebuild despite count=1 and error=0. Reproduced with marks (face,sketch)=(0,0),(1,2),(0,2) and swapped order. Save/reopen restores readable segments; do NOT silently save/close user documents. AccessSelections on the rebuilt projection FeatureData caused process exit; avoid this path pending native investigation. No evidence yet that every rebuild loses actual geometry. Bidirectional/multiple faces and robust in-session retrieval remain open. |
+| G10 | project_point wraps ISurface.GetProjectedPointOn with native MathPoint/MathVector. Cylinder R20, source (30,5,10) mm, -X hits (sqrt(375),5,10) mm; +X has no forward hit. | Temporary ProjectCurveOnSurface still has curved-surface approximation/branch issue. Swept-surface intersection yielded full closed unbounded-support intersection rather than finite projected segment; finite trimming/branch algorithm not established. |
+| D02 | Live probes for axis from two points, linear edge, cylindrical face with auto_size=False; native axis endpoints verified. | Regression automation and additional axis references. |
+| D03/C07 | edge_center is native circular-edge centre, not general midpoint. Detect [None] result and check each returned feature status. Face centre, circle centre, point projection, line-plane intersection and invalid straight edge all tested. | Other face/edge configurations and midpoint via along_curve on edge need independent cases. |
+| D04 | Associative coordinate system from origin sketch point and two line references, explicit dispatch arrays, transform/rebuild verified. | More reference combinations, rotated axes and reference flips. |
+| D08 | move_faces supports native triad translation/rotation. Translation of top face +5 mm and rotation about its original centre by 0.1 rad verified via volume and bounds. Rotation array is XYZ origin followed by XYZ angles (not axis vector). | Multiple/curved faces, reference-driven end conditions and alternate translation/rotation protocols. |
+| U11 | Tapered/perpendicular native zero-based types 2/3 tried with selected axis rather than coordinate input, both error 1 and no faces. | Still blocked; selection/direction protocol or alternative feature data needs investigation. Do not confuse InsertRuledSurfaceFromEdge2 zero-based Type with IRuledSurfaceFeatureData.Type enum (1..5). |
+| C16 | rt28: 11/11 new test instances passed after adjusting projection regression to verify persisted geometry. Initial immediate segment-access assertion failed, one native process exit during rebuilt projection AccessSelections investigation. SW restarted and no user docs involved. Total 222 build test instances. | Full historical regression pending. In-session projection retrieval and native crash remain explicit blockers, not passing tests. |
+
+Final runtime rt28. No vendor binary modifications. Projection save/reopen is
+only performed on disposable regression/probe documents.
+
+### Batch 7 — rt29, 2026-12-04
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| G10 | project_curve(tolerance=...,max_depth=...) uses directed native point hits, adaptive cubic Bezier spans and native B-spline assembly. R20 cylinder case: 201 independent analytic samples, max positional error 1.4206e-7 m at tolerance 1e-6 m and 7.8349e-9 m at tolerance 1e-8 m; correct near-side branch and radial errors checked, source unchanged. Missed rays and exhausted budget raise. | Sampled criterion, not certified global bound; span joins need not be C1/G2. More general surfaces, grazing rays, disconnected branches, closed/periodic curves, finite-face clipping. Default retains native approximate behavior for compatibility. |
+| C03 | Reproduced post-rebuild RefCurve segment retrieval failure. Reacquiring feature by name and selecting feature do not restore access. | Native access-state root cause unresolved; did not repeat crashing AccessSelections path. |
+| G05/G07 | trimmed_sheet wraps CreateTrimmedSheet5 for a single ordered closed boundary loop; planar 20x30 mm rectangle and cylindrical quarter patch R20/H30 verified areas 600 and 300*pi mm2. | Multiple loops/hole separator protocol returned None in probe; not exposed. Curved trim and tolerance degeneracies. |
+| G06 | knit_sheets wraps CreateBodiesFromSheets2 option 1 on copies; two adjacent sheets knit into one two-face sheet, six box face sheets into one closed six-face SHEET (not solid), areas and original sheets checked. All temporary thickening directions 0/1/2 verified by volume and bounds; 2 gives thickness on each side. | Solid conversion, disconnected sheets, multi-curve wire (native curve array probes returned None or DivideByZeroException; no wrapper), sweep/loft. |
+| G01 | Box/cylinder/expanding frustum along X axis at nonzero base centre: analytical volumes and bounds verified. | Arbitrary axes, zero-height cylinder and invalid input cases. |
+| C16 | rt29 13/13 new instances, 2/2 older projection instances passed; 235 build cases collected. | Full historical regression pending. |
+
+Final runtime rt29; no native process exit in this batch.
+
+### Batch 8 — rt30, 2026-12-04
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| G06 | knit_sheets mode sheet/solid/either maps to native 1/0/2. Closed six-face box shell produces solid with options 0 and 2, volume 24000 mm3; open planar sheet rejects solid mode and succeeds in either mode. Inputs unchanged. Finite untrimmed B-spline wire creation accepts native finite bounds, analytical arc length verified. | Disconnected/curved shell cases, multiple-curve wire and temporary sweep/loft. |
+| G08/G09 | Disjoint, face-touching and identical boxes: all three Boolean operations return expected counts and volumes, including successful empty results, originals unchanged. Interference with coincident=False/True returns false for disjoint/face-touching and true for identical boxes. | Containment, near-tangency, curved bodies, interference face ownership; coincident flag alone does not report touching as volumetric interference. |
+| M04 | Model.batch restores previous tree/graphics flags instead of forcing True. Nested exception path tested with both original flags disabled. | Rebuild failure handling, dimension/equation configuration scope. |
+| A02 | Correct existing configuration insertion protocol: AddComponent5 ConfigOption=0, UseConfigForPartReferences=bool(config); 1/2 are new-config modes. Validate named config before insertion, close only opened source doc in finally. Tested source already open and initially closed; original config has solid, Alt has suppressed solid, no extra configurations created, unknown config rejected without component insertion. | Original active-document restoration, rotation/transform, assembly references and new-config modes (not exposed). |
+| C12 | Probe modifying a previously obtained extrusion FeatureData after configuration switch returned AccessSelections=False; no crash. Used suppression to distinguish configuration geometry for A02 tests. | Reacquisition/context of feature data across configuration changes still requires investigation. |
+| C16 | rt30 10/10 distinct new targeted instances passed (9 initial, plus both open/closed source configurations retested). 245 build cases collected. | Complete combined historical regression pending. |
+
+Final runtime rt30. No vendor binary changes or process crashes in this batch.
+
+### Batch 9 — rt31/rt32, 2026-12-04
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| M03 | mass_properties uses IMassProperty2, explicit SI units, Recalculate, selected native body array, hidden inclusion, coordinate-system transform and accuracy. Two-body volume 16000 mm3, scoped 12000 mm3, visible 4000 mm3; area, centre and mass/density consistency verified. Legacy mass retained. | Old IMassProperty.AddBodies gave inconsistent zero volume/area and infinite density. New API selection interaction: one process exit in selected-body probe before/while obtaining or clearing SelectedItems, another after successful calculations during later body enumeration on rt31. Exact native fault unresolved. rt32 requires empty selection, avoids suspended-list protocol and uses fresh body references. Assembly all-body volume tested; scoped components, surfaces, material and override options pending. |
+| M02 | Part bodies(include_hidden=True) enumerates hidden as well as visible bodies, counts 2 vs 1 verified. | Assembly hidden semantics unchanged; wire/all body types and nested assembly traversal pending. |
+| A01 | Computed BOM now excludes ExcludeFromBOM occurrences by default, include_excluded=True restores them. Two occurrences tested; assembly mass unaffected by BOM exclusion. | Nested and lightweight/virtual component behavior; not native drawing BOM. |
+| A02 | transform_component uses SetTransformAndSolve2, rejects fixed/suppressed components, returns actual absolute assembly transform. Free occurrence rotated 90 degrees about Z and translated; transform retained after rebuild. AddComponent5 at parameter is placement, not guaranteed component origin. | Constrained transforms, first fixed occurrence handling and active-document restoration. |
+| A04/A05 | add_sheet custom size, scale and first-angle setting via NewSheet3; activate_sheet; add_view scale/config options. Two sheets, 300x200 mm second sheet, named front views, 2x view outline and active-sheet traversal verified. | View configuration change and sheet-format template exposed but not regression-tested; first-angle standard views and derived views pending. |
+| A06 | PDF export explicit sheet names, all/current/specified selection. Native SetSheets modes 1/2 with None return False despite exporting correctly; mode 3 with explicit names returns True. Verified actual page counts 2/1/1. | Selected-page identity beyond page count, other export formats/options and warnings. |
+| C16 | rt32 3/3 new comprehensive tests passed in two groups. rt31 initial mass test numerical assertions passed but later native process exit interrupted suite; independent rerun assembly passed, PDF rejected false SetSheets status until corrected. 248 build cases collected. | Full combined regression pending; do not equate guarded mass property tests with native crash resolution. |
+
+Final runtime rt32. Two native process exits during disposable mass property
+experiments/regression, application recovered. No user document affected.
+
+### Batch 10 — rt33/rt34/rt35
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| M04 | Configuration create/query/activate/delete-inactive; explicit Dims.set active/all/named scope and Dims.get_values. Named write gives depths 10/20 mm and volumes 6000/12000 mm3. All-config write gives 30 mm in both. Same-config ShowConfiguration2 returns false, so activation is idempotent. Native GetSystemValue3 returned false zero for inactive configurations after all-config write; switching and reading SystemValue gives correct values. Multi-config read now explicitly activates each and restores original. | Switches invalidate prior geometry proxies; inactive read without activation remains unresolved. Suppressed dimensions, failed rebuild and invalid values need further coverage. |
+| M04 | Globals literal unit fix: native EquationMgr.get_Value reports document units (20mm -> 0.78740157 in inch template); parse explicit numeric literal and convert its own unit. Existing global set with named/all scope verified 20/30 mm then 40/40 mm. Ordinary assignment remains compatible. | Complex expression values retain native evaluated units; scoped creation via Add3 returned -1 for current/named modes in probes, not exposed. Equation failure/rollback and all expression/unit variants pending. |
+| C12/D12 | Saved feature name before configuration switch: old proxy can return RPC_E_DISCONNECTED even on Name. Reacquiring by name allowed edit/rebuild; modify_feature now accepts a name. Actual volume verified after edit. | Name identifies current feature only; topology references must still be reacquired. Does not change native FeatureData configuration scope (probe depth edit affected both configs); projection AccessSelections crash not retried. |
+| A04 | Drawing named configuration tested: same part with 10 mm/40 mm depth gives right-view outline width difference 30 mm at scale 1. | Other drawing view variants and format templates pending. |
+| C16 | rt35: three new comprehensive cases passed; five existing model dimension/global/equation/batch cases passed. 251 build instances collected. rt33/34 identified and corrected same-config activation and inactive dimension read issues. | Full historical suite remains pending. |
+
+Final runtime rt35. No native process exits observed in Batch 10.
+
+### Batch 11 — rt36
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| D05 | Corrected native InsertMoveCopyBody2 rotation mapping: RotAngleX/Z arguments are reversed relative to actual model axes on SW 2026 SP4.1, confirmed by FeatureData TransformX/Y/Z and geometric bounds. Wrapper passes reversed angles; actual order is Z,Y,X. Three axis rotations and composite rotation/copy about offset origin verified against all vertices, volume and rebuild. Native combined nonzero translation/rotation silently ignored translation, so wrapper rejects combination; use separate features. | Reference-driven translation/rotation and other native versions. |
+| D06/D07 | Keep-body mode on two solids retains only selected 12000 mm3 body; subsequent nonuniform centroid scale (2,3,4) yields 288000 mm3 and correct bounds. | Other multibody and rotated coordinate-system scaling combinations. |
+| A03 | Four existing mate types (distance, angle, parallel, perpendicular) validated by relative occurrence transforms and rebuild. Added positioning_only, limits=(lower,upper) for distance/angle, lock_rotation for concentric. Positioning-only distance moves component 30 mm with no persistent mate; native success returns None. Limit-distance and limit-planar-angle feature types, initial placement and min/max values verified. | Limit movement over range not proven: SetTransformAndSolve2 held the nominal distance. LockRotation flag and coaxial geometry verified but both SetTransformAndSolve2 and DragOperator permitted 90-degree axial rotation despite flag True and no feature error. Do not claim mechanical locking. Tangent, gear, width and other advanced mates still pending. |
+| C16 | rt36: 13 distinct new cases passed after correcting native limit-angle type name and retaining lock enforcement as an explicit unresolved issue. Three affected older direct-edit/coordinate-scale/component-transform tests passed. 264 build instances collected. | Full historical suite remains pending. |
+
+No native process exit in Batch 11; no vendor binaries modified.
+
+### Batch 12 — rt37
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| G11 | Quadratic spline derivatives through order 3, arbitrary parameter .3, analytical curvature and zero-speed tangent/curvature rejection verified. | Other high-order rational/periodic and degenerate parameters. |
+| G13 | surface_derivatives uses native V-major/U-minor rectangular partial derivative array; surface_curvatures computes signed principal curvatures from fundamental forms. Plane (0,0), R20 cylinder (-50,0), sphere (-50,-50) 1/m verified; mixed sphere partial checked. Sphere pole normal valid, singular curvature parameterization rejected. face_normal uses closest finite face UV and reverses when FaceInSurfaceSense=True; annular inner/outer normals verified. | Other freeform and singular parameterizations, additional transformed faces, tolerance cases. |
+| G14/C10 | Bounded line-cylinder two-hit/tangent/miss cases verified, including curve parameter and UV reconstruction; periodic quadratic spline-plane four hits including seam without duplicated endpoint. | Curved surface-surface multiple branches, native failures and coincident curve overlap. |
+| G15 / independent ray backlog | ray_intersections uses IModelDocExtension.RayIntersections with explicit dispatch bodies, double arrays and options NORMALS/ENTRY_EXIT plus optional TOPOLS. Parses nine doubles per hit; actual finite intersection coordinates, normals, distances, indices, topology ownership verified on single and multiple temporary solids. Rays from inside/outside and miss tested. Boundary probes returned multiple coincident edge/vertex hits with zero normals; retain native records. | Native topology references remain transient; grazing/touching/complex assemblies, sheet and wire cases not exhaustively tested. |
+| Independent solid containment | classify_point first checks finite face boundary distance, then three non-axis-aligned native rays and consistent first unambiguous face entry/exit. Box inside/outside, edge/vertex/near-boundary and annular hole/solid interior verified. Contradictory or wholly ambiguous results raise. | Sampled directions are not a general certified classifier; degeneracy, disconnected/nonmanifold and complex curved cases need tests. |
+| C16 | rt37 12/12 new cases and 4/4 older intersection/finite topology cases passed. 276 build instances collected. | Full combined historical regression still pending. |
+
+Final runtime rt37. No native process exit during Batch 12.
+
+### Batch 13 — rt38
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| Independent hole backlog | simple_hole wraps SimpleHole2 for planar face, exact XYZ selection with ISelectData and Face.Select4. Coordinate SelectByID2 produced screen-pick error (~28 um); direct select data gives exact cylinder axis within 1e-10 m test tolerance. Blind 10 mm and through 20 mm holes D6 at (3,4) mm verified volume, axis, radius and rebuild. Off-face location rejected. | Hole Wizard, countersink/counterbore, thread, multiple positions, scope and additional face orientations. |
+| F09/C07 | Shell checks native error status and positive thickness. Outward open, inward closed, outward closed shell on 20x30x20 mm block verified volumes 5952/5344/7584 mm3 and bounds/rebuild. | Multi-thickness shell: CreateDefinition(8) returns None; editing existing shell with MultipleThicknessFaces and SetMultipleThicknessAtIndex(0,.003) gave thickness 0 and unexpected geometry. Not exposed. Need native index/selection contract. |
+| F10 | Thin cut center wall on top face default direction and front-plane reverse verified 200 mm3 removed, rebuild passes. Thin boss forward/reverse bounds confirmed by probes. | Remaining wall modes and scoped/other end conditions. |
+| F06/C07 | Rib now validates positive thickness and native feature error; existing rib regression passed. | Other rib modes. |
+| F07 | CreateDefinition(swFmVarFillet=23) returned None despite selected edge; no new variable-radius wrapper. | Continue investigation of documented selection/FeatureFillet3 protocol; prior attempts returned None. |
+| C16 | rt38 seven distinct new cases passed. Seven older distinct cases passed (rib, two thin extrude cases, and stateful plate creation/cut/fillet/shell). A broad test invocation exceeded Host deadline; later process check showed no pytest process. Isolated old test_shell failed because it depends on plate created by preceding tests; full prerequisite subset passed 4/4. 283 build cases collected. | Full historical suite still pending; preserve prerequisite order. |
+
+Final runtime rt38. No native process exit during Batch 13.
+
+### Batch 14 — rt39
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F09 | Multi-thickness shell creation solved using removed faces mark 1, alternate faces mark 2, ordered InsertFeatureShellAddThickness calls, then InsertFeatureShell. One and two alternate faces verified on 20x30x20 mm block: 4980/5520 mm3, native thicknesses 3/4 mm in probes and rebuild volume. Previous direct FeatureData editing and index-1 attempt yielded zero thickness; creation protocol is now verified. | Editing existing multi-thickness assignments, alternate thickness on closed/outward or curved shell, native failure recovery. |
+| Independent split body | split_body wraps PreSplitBody2/PostSplitBody2 with equal-length dispatch arrays of preview bodies and MathPoint origins, empty String save paths, ConsumeCut=False. None origins failed; explicit zero MathPoints succeeded. Offset plane at Z7 mm splits block into volumes 4200/7800 mm3, plane edit to Z9 gives 5400/6600 mm3 after rebuild. No external files. | Multiple cutters, nonplanar cutter, multibody and missed cutter cases, save/consume variants and split line. |
+| F10 | one_side/opposite/two_side blind thin bosses and cuts verified: boss bounds show Y[-2,0], [0,2], [-2,4] mm respectively, volumes 200/200/600 mm3; cuts remove same volumes, rebuild succeeds. | Scope, other end conditions and more complex sketches. |
+| C16 | rt39 nine distinct new cases and four older stateful plate creation/cut/fillet/shell cases passed. 292 build instances collected. | Complete historical suite on a final common installation remains pending. |
+
+Final runtime rt39. No native process exit during Batch 14.
+
+### Batch 15 — rt40
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F07 | Variable radius creation solved for a single straight edge: mark 1 edge, mark 256 native POINTREF selected at midpoint, two endpoint radii in Radii, one midpoint radius in PointRadiusArray; options 7. Legacy FeatureFillet and FeatureFillet3 both produced VarFillet. Direct edge object selection and POINTREF coordinate verified, including selection count/type/position. R1/R3 endpoints and R2/R4 midpoint cases verified by cap face areas and diagonal ray intersection before/after rebuild. | Curved edges, multiple edges/control points, other transitions, asymmetric/conic/partial fillets, post-creation control editing. FeatureData GetFilletEdgeAtIndex(0) returned None in probe without selection access; not used for geometry verification. Coordinate POINTREF depends on view. |
+| U08 | surface_extend(until_surface=...) uses native end condition 2, target mark 1. Planar extension to X20 mm yields area 900 mm2; cylindrical R20 extension to Z30 mm yields 1200*pi mm2, both bounds and rebuild verified. Positive finite distance and exclusive end modes checked. | Nonplanar target surface, multiple edges and other curved extensions. |
+| Independent split line | split_line wraps InsertSplitLineProject with sketch mark 4, faces mark 1. Single negative/positive direction and bidirectional projection of R5 circle onto block faces: two faces of areas 25*pi and 600-25*pi mm2, no volume change, rebuild verified. | Silhouette/intersection variants, curved targets, failed/multiple-profile projections. |
+| C16 | rt40 seven new cases and two older extension cases passed; 299 build instances collected. | Complete historical suite pending. |
+
+Final runtime rt40. No native process exit observed in Batch 15.
+
+### Batch 16 — rt41
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F04/U03 | Circular profile sweep via InsertProtrusionSwept4, InsertCutSwept5, InsertSweepSurface3; only path mark 4 required, profile=None and circular_diameter in metres. Straight path L30/D6 boss, cut and sheet match analytical volumes/area. R20 quarter-circle path boss and sheet match toroidal sector volume/area, rebuild verified. | Circular profile reverse/bidirectional, more complex paths, scope and other sweep alignment/guide/twist controls. Incompatible circular profile options rejected. |
+| S02 / independent equation-curve backlog | Sketch/Sketch3D.equation_curve wraps CreateEquationSpline2. Explicit 2D, parametric 2D/3D expressions, native parameter bounds. In IPS documents t,t*t over 0..1 ends at 25.4,25.4 mm; in MM document 20*t,10*t*t ends at 20,10 mm. Sampled equation geometry (21 points) after rebuild checked within 2 um. Native expression coordinates use document units, not SI; explicit unit suffix probe returned None. | Other equation expressions, equation editing, error recovery, reference/global expressions and changed document units. |
+| F05 | Nondefault normal-end tangent weights 0.5 and 2 tested on R10/R6 separated 20 mm loft; measured volumes 4124.6728/4183.2840 mm3, cap planes and midsection radius distinguished. Native cap area differs from exact circle by about 0.033%; cap checks use 0.05% relative tolerance. Approximate body box extends ~24.5 um beyond end plane; use actual face coordinates instead. | Independent analytical reconstruction of native weight semantics, exact profile fidelity, asymmetric/one-end weights and higher continuity. |
+| C16 | rt41 eleven new cases passed (3 straight circular sweeps, 2 arc sweeps, 4 equation curves, 2 nondefault weights). Two old normal-end loft cases passed. Initial loft assertions exposed approximate body box and cap profile approximation; replaced box check with actual face positions, documented area discrepancy and checked ray sections. 310 build cases collected. | Full historical suite pending. |
+
+Final runtime rt41. No native process exit observed in Batch 16.
+
+### Batch 17 — rt41 combined regression (in progress)
+
+C16 intermediate checkpoint, 2026-12-04 18:24 local start. Installed
+runtime verified at rt41, document count zero before launch. A single
+ordered pytest invocation covers tests/test_build.py, tests/test_compat.py,
+tests/test_model.py, tests/test_props.py and tests/test_com.py (361 cases).
+PID 62392; logs under %TEMP%/swpy-rt41-full/stdout.txt and stderr.txt;
+JUnit output %TEMP%/swpy-rt41-full/result.xml expected after completion.
+First observed checkpoint: 31 passed, 0 failed, 0 errors; process alive,
+no JUnit file yet. This is partial evidence, not a completed regression.
+
+Before further modeling probes or deployment, inspect the process and
+logs, do not duplicate the run while alive, and record actual terminal
+summary/failed cases. No source changes in this checkpoint. The module
+fixture retains documents until teardown; document count during execution
+must not be interpreted as abandoned documents or trigger automatic cleanup.
+Other suites (UI, editor, event, client, host, package/library, docs/static)
+are outside this modeling/COM run and are not claimed tested.
+
+#### Batch 17 continuation — resource exhaustion and fixture correction
+
+Original rt41 run terminated: 83 passed, 231 failed, 47 errors in
+272.94 s. The first document-related failures were cut_until_face.
+During cascading failures, SLDWORKS PID 58752 had 9943 GDI and 9907
+USER objects, private memory 15.38 GB. NewDocument returned proxies
+without IModelDoc2, causing FeatureManager/GetActiveSketch2/etc. attribute
+errors. Temporary modeler-only operations still passed. This is strong
+evidence of document/GUI resource exhaustion, not proof of independent
+feature failures. Original result.xml and stdout/stderr retained.
+Module teardown aborted on an invalid document proxy; 37 actual open
+documents exactly matched the valid references in the test's opened list.
+Closed only these test-owned documents, reset test sessions, verified
+document count zero, then restarted the same registered rt41 installation.
+
+Changed tests/test_build.py fixture: keep only the original plate/pin/
+assembly/drawing workflow in a separate module-scoped chain; all other
+cases close their owned documents and reset their session after each case.
+NewDocument is checked for IModelDoc2 before use. The empty fillet test
+accepts the explicit selection failure diagnostic introduced by C05 as
+well as the original diagnostic, still requiring rejection. No runtime
+implementation changed. The first failed cut_until_face cases and the
+plate creation/cut/fillet/error/shell chain passed 8/8 in a targeted rerun.
+
+Second full ordered run on rt41 started with the corrected fixture,
+PID 54824, logs %TEMP%/swpy-rt41-isolated/{stdout.txt,stderr.txt,result.xml}.
+361 collected; first six passed at initial checkpoint. Await actual
+terminal summary before classifying remaining failures. No parallel
+modeling operations, source/runtime changes or document cleanup while
+this test process is alive. C16 remains open.
+
+| ID | API / observed condition | Required work / acceptance |
+| --- | --- | --- |
+| C01 | B: base_flange: ReverseThickness can be assigned but produces the same -2..0 mm bounds as False. SymmetricThickness=True gives -1..1 mm. | Compare getter after assignment, after creation and after ModifyDefinition; determine setting order, orientation convention or native limitation. Only expose reverse after verifying opposite bounds and rebuild. |
+| C02 | B: Boundary Surface, InsertNetBlend2 with four external sketch segments, marks 1/2, can enter native recursive selection group lookup. | Reproduce with genuine Selection Group protocol or documented native example, capture successful feature and nonplanar geometry; never blindly retry the known crashing combination. Recursion: hasGhostSelObjects -> getAllSelectedObj -> findGroupOwner -> hasSpecialHighLightData. Suspended selection list did not solve it. |
+| C03 | B: parameterized projected curve, CreateDefinition(swFmRefCurve) returns IProjectionCurveFeatureData but CreateFeature returns None for tested sketch/face setups. | Establish correct selection and feature-data creation protocol; verify projected location, parent dependence, rebuild. Temporary project_curve already works for planar projection. |
+| C04 | R: edge_length uses GetCurveParams3 UMin/UMax on GetCurve; their orientation/domain mismatch was observed in prior edge-face investigation. Edges._size already uses the curve's own GetEndParams, so the two length implementations are inconsistent. | Compare curved reversed edges, nonuniform splines, split edges against native physical length; use correct curve domain in all length/size consumers. |
+| C05 | R: extrude/cut/revolve ignore initial _select count; fillet/chamfer accept any nonzero count; shell ignores count. _derived accepts partial selection. | Intentionally fail one of several selections and confirm no unintended partial feature is created. Check zero-selection behavior; empty shell face list is intentionally allowed. Do not add global selection machinery. |
+| C06 | R: thin_extrude(cut=True, merge=...) cannot forward merge; sweep/loft/revolve also expose merge on cut branches where native behavior may ignore it. | Distinguish boss-only arguments, reject or explicitly document incompatible combinations; test no silent semantic loss. |
+| C07 | R: _check only rejects None, and _last_feature only checks a different last feature. Many wrappers do not verify GetErrorCode2 or expected type. | Investigate feature returned with rebuild error and stale feature tree result. Check native status where meaningful; do not add redundant global rebuilds. |
+| C08 | B/R: surface_trim coordinate picks return False despite effect; mixed Body.Select/Select2 preview paths can dereference NULL. Current code trusts PostTrimSurface and error code. | Retain working path; test off-region point, ambiguous visibility, failed preview/commit and repeated operations. Verify keep/remove region identity and no accidental other-body selection. |
+| C09 | B/R: Sketch.trim can return False despite changed geometry. Current fallback compares sorted lengths only. | Test same-length topology change, no-op, failed pick and repeated trim. Use appropriate postcondition without adding whole-model snapshots. |
+| C10 | R: curve_surface_intersections requires IsTrimmedCurve, while finite native B-spline may report False; closed curves have coincident endpoints. | Test nonperiodic spline with finite domain, closed curve, tangency/multiple hits; clarify parameter provenance and explicit bounds. Do not weaken native trim requirement indiscriminately. |
+| C11 | R: surface_intersections maps native False to ([],[]); indistinguishable from no intersection. | Determine native failure vs no-hit semantics; preserve truthful status/raise only for actual failure. |
+| C12 | R: modify_feature uses hasattr(AccessSelections), releases access only on failure; native access semantics differ by FeatureData. | Test edit callback exception, failed commit, dimension-only data, assembly component context; no lingering rollback state. |
+| C13 | R: Sketch.segments mixes sketch points and segments; corner/split/slot refresh from GetSketchSegments and drop stored points. Sketch/Sketch3D context sets AddToDB/DisplayWhenAdded to fixed values. | Specify segments contract, test point bookkeeping and context restoration (including exception); reject unintended nested edit states. |
+| C14 | R: dimension, fully_define, slot temporarily alter application preference; dimension uses current config only; fully_define assumes English Point1@Origin. | Test custom datum, non-English origin/template, failure restoration and angular/driven dimensions. Prefer object-based origin resolution. |
+| C15 | R: numeric arrays and COM return values: direct native methods may require SAFEARRAY(Double) or SAFEARRAY(Dispatch), not inferred Variant. | Keep explicit types at known boundaries. Regression with int/float mixtures, multi-entity selection and by-ref outputs. Existing AddRelation crash regression retained. |
+| C16 | R: current runtime loading is confirmed, but test evidence spans rt4..rt20 and candidate probes. | Run entire relevant regression suite on one installed version, then document failures separately from coverage gaps. |
+
+## 2. Sketch completeness
+
+| ID / priority | Existing API / native contract | V / T / G |
+| --- | --- | --- |
+| S01 P1 | line, centerline, circle, arc, rect, corner_rect, polyline, point; CreateLine/CenterLine/CircleByRadius/Arc/Rectangle/Point | V: common profiles, signed arc orientation. T: clockwise major/minor arcs, degenerate endpoints, open polyline, off-origin/other planes. D: local 2D coordinates, no gratuitous global coordinate options. |
+| S02 P1 | spline, ellipse, polygon; CreateSpline2, CreateEllipse, CreatePolygon | V: basic spline/ellipse/inscribed hexagon. T: natural=False, circumscribed polygon, rotated ellipse. G: tangent/curvature control, periodic interpolation, partial ellipse. |
+| S03 P1 | Sketch3D line/centerline/point/spline/polyline; planar methods deliberately rejected | V: spatial line/point. T: spatial spline, constraints, construction, transforms. G: spatial arc/circle where supported by native API; investigate 3D dimensions separately. |
+| S04 P1 | to_sketch/to_model; ModelToSketchTransform | V: front/top round trip. T: arbitrary offset/rotated planar face, 3D identity, inverse consistency. |
+| S05 P1 | project; SketchUseEdge3(chain, inner_loops) | V: circle edge conversion. T: chain=True, face with holes, multiple selections, transformed sketches. |
+| S06 P1 | offset; SketchOffset2(Offset,BothDirections,Chain,CapEnds,MakeConstruction,AddDimensions) | V: basic offset and construction flags. T: both/chain/dimensions, negative distance. G: CapEnds fixed 0, other construction policies; test dialog behavior. |
+| S07 P1 | constrain; RelationManager.AddRelation | V: horizontal relation, explicit dispatch arrays. T: tangent/parallel/perpendicular/coincident/concentric/equal/pierce/fixed, invalid combinations and 3D. G: relation removal/suppression is separate edit operation. |
+| S08 P0 | dimension; AddDimension2 / AddHorizontalDimension2 / AddVerticalDimension2 / AddRadialDimension2 / AddDiameterDimension2 + SetSystemValue3 | V: horizontal/vertical/radius/diameter values. T: auto distance/angle, multiple selections, driven vs driving, existing fully-constrained geometry. G: reference/driven, configuration-specific values, dimension naming as appropriate. See C14. |
+| S09 P1 | fillet; CreateFillet(Radius,ConstrainedCorners) | V: keep on two lines. T: delete/stop, selected vertex, existing constraints, curved edges. All native arguments exposed. |
+| S10 P1 | chamfer; CreateChamfer(Type,Distance,AngleORdist) | V: equal distances. T: unequal distances and angle modes, selecting corners/vertices. All 3 native modes exposed. |
+| S11 P0 | trim; SketchTrim(Option,X,Y,Z) | V: closest trim. G: Corner, TwoEntities, EntityPoint, Entities, Outside, Inside (options 1..6), each requires its own selection protocol. T: arc/spline trim; see C09. |
+| S12 P1 | extend/split; SketchExtend / SplitOpenSegment / SplitClosedSegment | V: line extension, open line and closed circle split. T: curved and non-front-plane input, invalid endpoints, parametric relations after split. Native positional arguments covered. |
+| S13 P1 | slot; CreateSketchSlot(SlotCreationType,SlotLengthType,Width,XYZ1,XYZ2,XYZ3,CenterArcDirection,AddDimension) | V: straight centre-centre slot. T: dimension=True, rotated/non-front sketch. G: centre-point straight slot, centre-arc/three-point-arc slot, full-length mode, arc direction. |
+| S14 P1 | fully_define; FullyDefineSketch(EntitiesToFullyDefine,UseRelations,RelationsToApply,UseDimensions,HorizontalDimScheme,HorizontalDatumDisp,VerticalDimScheme,VerticalDatumDisp,HorizontalDimPlacement,VerticalDimPlacement) | V: whole rectangle from origin. T: explicit datum, relation-only, dimensions-only, mixed/overdefined sketch. G: selected subset, independent H/V datums and scheme/placement. |
+
+## 3. Solid features and patterns
+
+| ID / priority | Existing API / native contract | V / T / G |
+| --- | --- | --- |
+| F01 P0 | extrude / FeatureExtrusion3 | V: blind, reverse, symmetric, signed draft, distinct draft2, until plane and offsets. T: translate on curved target, separate-body merge=False and scope. G: T1/T2 other termination modes, independent D1/D2, Dir2 surface/offset/translate, start T0/StartOffset/FlipStartOffset, custom direction/selected contours, UseFeatScope/UseAutoSelect. |
+| F02 P0 | cut / FeatureCut4 | V: blind, through-all, both directions, draft, flip, until face. T: negative offset with internal reference (not clipped by stock), translate on curved target. G: F01 end/start/scope modes plus NormalCut, OptimizeGeometry and assembly scope/component propagation. |
+| F03 P0 | revolve / FeatureRevolve2 | V: basic angle/reverse/midplane/angle2. T: cut direction, merge=False, partial arcs. G: IsThin/ThinType/ThinThickness1/2, external axis, Dir1Type/Dir2Type other end conditions, BothDirectionUpToSameEntity, offsets and feature scope. |
+| F04 P1 | sweep / InsertProtrusionSwept4, InsertCutSwept5 | V: simple boss/cut; prior guided and twisted boss probes. T: guide/twist regression, curved path, cut and merge variants. G: Propagate, Alignment, TwistCtrlOption modes, KeepTangency, smoothing, start/end matching, thin thickness/type, PathAlign, CircularProfile/diameter/direction, scope and assembly options, MergeSmoothFaces. |
+| F05 P1 | loft / InsertProtrusionBlend2, InsertCutBlend | V: basic boss/cut, prior guided boss probe. T: guides regression, closed, cut and merge variants. G: tangency/nonrational/tolerance, start/end matching; boss tangent length/direction, thin type/thickness, guide influence, scope; centreline via appropriate native protocol. |
+| F06 P1 | rib / InsertRib | V: default two-sided rib. T: both=False, reverse, reverse_material, normal. G: ReferenceEdgeIndex, IsDrafted/DraftOutward/DraftAngle/IsDraftedFromWall. |
+| F07 P0 | fillet / FeatureFillet3 | V: uniform edge radius. T: face selection and partial selection failure. G: propagation option, Ftyp, R2/Rho, overflow/conic rho, Radii/Dist2Arr/RhoArr/SetBackDistances/PointRadiusArray/PointDist2Array/PointRhoArray; face, full-round and variable radius selection protocols. |
+| F08 P1 | chamfer / InsertFeatureChamfer | V: angle-distance and two distances. T: non-45 angle, unequal orientation, multiple edges. G: Options, tangent propagation toggle, vertex chamfer distances and native direction/flip controls. |
+| F09 P1 | shell / InsertFeatureShell | V: simple shell inward/outward probes. T: closed shell and multiple removed faces, invalid thickness. G: per-face thickness, advanced shell data via appropriate newer API. |
+| F10 P0 | thin_extrude / FeatureExtrusionThin2, FeatureCutThin2 | V: centred blind boss and reverse cut. T: one_side/opposite, reverse boss, merge=False. G: Thk2/RevThinDir two-direction, EndThk/CapEnds, AddBends/BendRad, full end/start/draft/scope semantics analogous to F01/F02. See C06. |
+| F11 P1 | draft_faces / InsertMultiFaceDraft | V: neutral plane default direction. T: reverse, curved faces. G: EdgeDraft, PropType, IsStepDraft, IsBodyDraft, appropriate parting-line selection. |
+| F12 P1 | helix / InsertHelix | V: pitch + revolution. T: reverse, clockwise=False, starting angle, taper/outward, geometry vs properties. G: Helixdef height+pitch/height+revolution/spiral, variable pitch regions through IHelixFeatureData. |
+| F13 P1 | combine / InsertCombineFeature | V: add/intersect/subtract. T: disconnected results, multiple tools, invalid body selection; native operation arguments already exposed. |
+| F14 P1 | mirror / InsertMirrorFeature2(BMirrorBody,BGeometryPattern,BMerge,BKnit,ScopeOptions) | V: basic feature mirror. T: geometry, merge=False. G: body mirror, knit, scope. |
+| F15 P0 | linear_pattern / FeatureLinearPattern5 | V: one-direction count and spacing. T: reverse, geometry, partial selections. G: Num2/Spacing2/FlipDir2, direction names, VaryInstance, offsets/centroid/reversal, CtrlByNum1/2, D2PatternSeedOnly, SyncSubAssemblies, skipped instances via data. |
+| F16 P0 | circular_pattern / FeatureCircularPattern5 | V: full-circle equal spacing. T: partial angle, reverse, geometry. G: EqualSpacing=False, DName, VaryInstance, SyncSubAssemblies, BDir2/BSymmetric/Number2/Spacing2/DName2/EqualSpacing2, skipped instances. |
+
+## 4. Surface features
+
+| ID / priority | Existing API / native contract | V / T / G |
+| --- | --- | --- |
+| U01 P0 | surface_extrude / FeatureExtruRefSurface3 | V: blind, symmetric. T: reverse, closed profile. G: Sd dual directions, StartCond/OffsetVal, T1/T2/D1/D2, both drafts, offset/translate, CapEnd1/2, DeleteOriginalFace, KnitResult and custom direction selection. |
+| U02 P1 | surface_revolve / FeatureRevolve2(IsSolid=False) | V: full turn. T: partial/reverse/both. G: independent angle2, external axis, termination/offset modes. |
+| U03 P1 | surface_sweep / InsertSweepSurface2 | V: straight path. T: guides, twist, curved path. G: Propagate, TwistCtrlOption, KeepTangency, BAdvancedSmoothing, Start/EndMatchingType, PathAlign, scope and BMergeSmoothFaces. |
+| U04 P1 | surface_loft / InsertLoftRefSurface2 | V: two open profiles. T: guides, closed, curved/nonparallel profiles. G: KeepTangency, ForceNonRational, TessToleranceFactor, Start/EndMatchingType; more advanced continuity if available in feature data. |
+| U05 P0 | fill_surface / InsertFillSurface(Resolution) | V: planar closed boundary. T: nonplanar, multiple boundaries and resolution. G: InsertFillSurface2 Options, VPatchBoundaries, VCurvatureControlType, VFaces, VConstraintCurves (G0/G1/G2); require geometric continuity checks. |
+| U06 P1 | planar_surface / InsertPlanarRefSurface | V: planar closed sketch, hole. T: independent edges, disconnected contours, noncoplanar rejection. D: no native extra scalar parameters. |
+| U07 P1 | surface_offset / InsertOffsetSurface(Thickness,Reverse) | V: flat face +/- offset. T: surface feature selection, curved/multiple faces, offset failures, zero offset. Native scalar args covered. |
+| U08 P1 | surface_extend / InsertExtendSurface(ExtendLinear,EndCondition,Distance) | V: distance mode. T: linear=True, curved edges. G: end conditions other than distance, point/surface target selection. |
+| U09 P0 | surface_trim / PreTrimSurface + PostTrimSurface | V: inside/outside, multiple regions, surface-tool and mutual trim, sew, rebuild. T: custom view, difficult occlusion, invalid picks; see C08. G: BSplitSystemIn, BSplitLinearIn, BRemovePickedIn currently fixed. |
+| U10 P1 | surface_untrim / InsertUntrimSurface2 | V: internal hole. T: face_edges all/external, edge_mode connect/extend, distance, merge=False and trim_opposite. All five native options exposed; no need to add unrelated parameters. |
+| U11 P0 | ruled_surface / InsertRuledSurfaceFromEdge2(Type,Length,FlipPullDir,FlipDir,TrimAndSew,Angle,CoordInput,X,Y,Z,BConnectSurface) | V: tangent/normal/sweep and normal/sweep reverse, native FlipDir correction. T: alternate_face, sew. G: tapered/perpendicular-to-vector types, angle, independent pull flip, reference direction instead of coordinate input, connect surface. |
+| U12 P1 | knit / InsertSewRefSurface | V: two adjacent sheets. T: solid=True, merge=False, tolerance sensitivity, gaps. G: UseGapFilters and independent MaxValueForGapRange. |
+| U13 P0 | thicken / FeatureBossThicken | V: default direction. T: 1/2, merge=False, curved sheet, multibody. G: FaceIndex, FillVolume, feature scope, FeatureCutThicken. |
+| U14 P0 | surface_cut / InsertCutSurface | V: both sides of plane. T: keep_piece on multiple regions, real curved tool. G: UseFeatScope/UseAutoSelect/Bodies. |
+
+## 5. Reference and direct editing, sheet metal
+
+| ID / priority | Existing API / native contract | V / T / G |
+| --- | --- | --- |
+| D01 P1 | offset_plane/reference_plane / InsertRefPlane | V: signed offset and midplane. T: 1/2/3 refs, angle/coincident/tangent/parallel/perpendicular/flip and value conventions. D: reference_plane already exposes native constraint bitmask and SI value; no one-wrapper-per-constraint needed. |
+| D02 P1 | reference_axis / InsertAxis2 | V: two planes. T: two points, cylindrical face, straight edge, auto_size=False. Native bool exposed. |
+| D03 P1 | reference_points / InsertReferencePoint | V: sketch point, distance/percent/even count along curve. T: edge_center, face_center, intersection, projection, endpoint/direction semantics and multiple curve cases. G: remaining native ref-point types only if meaningful. |
+| D04 P1 | coordinate_system / CreateCoordinateSystemUsingNumericalValues | V: origin plus single Z rotation. T: combined XYZ rotations/order, negative angles. G: associative origin and axes from selected references; numeric UseLocation/UseRotation intentionally fixed true. |
+| D05 P1 | move_copy_body / InsertMoveCopyBody2 | V: translation and one copy. T: copies=0, >1, rotations/origin, mixed transforms and multiple bodies. G: TransDist reference-direction move, mate-based positioning where needed. |
+| D06 P1 | delete_bodies / InsertDeleteBody2 | V: delete one body. T: keep=True, multiple bodies, sheets. Native bool exposed. |
+| D07 P1 | scale / InsertScale | V: origin uniform and XYZ scale. T: centroid, multibody. G: coordinate-system type and selection. |
+| D08 P1 | offset_faces / InsertMoveFace3 | V: signed offset. T: multiple/curved faces, non-default end conditions. G: translate/rotate, TranslationParams/RotationParams, EndConditionType/OffsetDistance. |
+| D09 P1 | delete_faces / InsertDeleteFace2(Refill) | V: open deletion (0). G: delete and patch, delete and fill via correct native modes/FeatureData. T: adjacent/multiple/curved faces. |
+| D10 P0 | base_flange / IBaseFlangeFeatureData.Initialize + CreateFeature | V: closed planar and symmetric thickness. B: reverse thickness (C01). T: K-factor and bend radius readback, rebuild/flatten with actual bends. G: open sketch, D1/D2 end/offset/ReverseDirection, bend allowance types/table/gauge/override, material defaults, relief type/ratio/width/depth. Separate edge flange, bends, flatten wrappers remain new capabilities. |
+| D11 P1 | suppress / SetSuppression2(SuppressionState,Config_opt,Config_names) | V: active config suppress/resume. G: all/named config, unSuppressDependent; test dependent features and state readback. |
+| D12 P0 | modify_feature / AccessSelections + ModifyDefinition | V: extrusion SetDepth. T/R: C12. G: component context for assembly edits; do not duplicate every FeatureData property as custom Python keywords. |
+
+## 6. Temporary geometry and topology
+
+| ID / priority | Existing API | V / T / G |
+| --- | --- | --- |
+| G01 P1 | box, cylinder, cone / CreateBodyFromBox3/Cyl/Cone | V: Z-oriented box/cylinder/cone/frustum, expected volume. T: arbitrary base and axis, zero-height cylinder sheet, invalid inputs, top radius greater than base, orientation about axis. D: box axial roll can use rotated/transform rather than another argument if documented. |
+| G02 P1 | line, arc, ellipse / CreateLine/Arc/Ellipse | V: analytic types and quarter arc length. T: arbitrary axes, major/minor arc direction, ellipse orientation, full-circle/closed bounds. D: line is unbounded; ellipse is full underlying curve; arc explicitly trims native circle. |
+| G03 P1 | plane, cylindrical_surface, conical_surface, spherical_surface, toroidal_surface | V: type identity and simple evaluations. T: nondefault origin, axis/ref axes, radius and semi-angle geometry; nonperpendicular/degenerate input; correct normal orientation. Native construction arguments exposed. |
+| G04 P1 | bspline_curve / bspline_surface | V: nonperiodic rational/nonrational, default knots, exact quarter-circle evaluations, asymmetric grid. T: supplied nonuniform knots, higher degrees, multiple spans, parameter bounds, validation; G: periodic flags fixed to 0, closed/periodic semantics, periodic U/V independently. |
+| G05 P1 | sheet_from_surface, offset_surface | V: rectangular UV planar/rational sheet and positive planar offset. T: reversed/oriented UV, periodic seam, curved negative offset, invalid bounds. G: arbitrary trim loop (CreateTrimmedSheet5) is separate from UV rectangle. |
+| G06 P1 | extruded_body, thickened_body, wire_body | V: planar sheet extrusion/thickening direction 0, trimmed arc wire. T: arbitrary vector, thickening other directions, curved sheet, closed finite curves including B-splines (IsTrimmedCurve distinction). G: multi-curve wire creation / sheet knitting via modeler. |
+| G07 P1 | planar_body/polyhedron/insert_body | V: closed tetrahedron and contest polyhedron; insert sheet/solid. T: concave faces, winding, holes, invalid shell and simplify=False. G: arbitrary curved B-Rep construction (separate capability). |
+| G08 P1 | boolean / Operations2; transformed, translated, rotated | V: overlapping box Boolean, multi-result subtract and tracking, translation, Z90 rotation. T: disjoint/tangent/coincident bodies, arbitrary origin/axis and scale, copy lifetime, array types; distinguish empty intersection from error. |
+| G09 P1 | interference / CheckInterferenceBetweenTwoBodies | V: overlapping box, overlap volume. T: disjoint/coincident=True/touching/containment, face array ownership and independent overlap result. |
+| G10 P0 | project_curve / ProjectCurveOnSurface + MakeBsplineCurve2 | V: finite line, arc and B-spline onto plane, both signs for spline in probes. T: curved surface, tangent direction, multiple branches, periodic/closed curves, output domain and original unaffected. G: finite-face clipping / multiple projected components if native capability supports them; parametric projection is C03. |
+| G11 P1 | curve_point, curve_tangent, curve_derivatives, curve_curvature | V: simple line/circle and spline point. T: arbitrary parameters, higher derivative orders, zero-speed/cusp, periodic boundaries. D: parameter is native, not normalized; curvature unsigned. |
+| G12 P0 | edge_length / closest_point | V: simple straight edge and face. T: reversed nonuniform spline, bounded edge, periodic seam, curved trimmed face, absent/invalid point. See C04. G: native parameter return optionally if needed; do not conflate surface and face. |
+| G13 P1 | surface_point, surface_normal | V: simple plane and NURBS points. T: curved normal incl. poles, UV seam, outward face sense. G: surface derivatives and curvatures as distinct useful query. |
+| G14 P0 | surface_intersections/curve_surface_intersections | V: simple plane-plane and bounded line-plane, miss; persistent/safe/copy lifetime. T: curved/multiple/tangent/closed/bounded B-spline, miss vs native failure; see C10/C11. D: underlying geometry, not trimmed topology. |
+| G15 P1 | contains_point/edge_face_intersections/face_face_intersections | V: planar face with hole, finite edge hits, finite curve segments survive closing doc. T: curved holes, tangency, tolerance, orientation, near boundaries. G: coincident area/curve overlaps and isolated point contacts currently not represented; solid point containment is separate. |
+| G16 P1 | Tracker set/ids/find/remove | V: body/face/edge/vertex labels, replacement/removal and native copy/Boolean propagation. T: named definition lifecycle, no-arg app, repeated definitions, find all topology kinds. D: rebuild not guaranteed, no global tagging. |
+| G17 P1 | PersistentReference / safe_entity / selection_scope | V: persistent ID roundtrip, save/reopen, rebuild, safe entity vs copy; basic selection scope test exists. T: deleted/ambiguous IDs, topology changes, nested scopes, selection restoration after exception, version differences. D: does not promise restoration of deleted topology or crash recovery. |
+
+## 7. Existing document, assembly and drawing abstractions
+
+Lower priority than geometry semantics, but included so older wrappers are not
+mistaken for fully audited complete features.
+
+| ID / priority | API | V / T / G |
+| --- | --- | --- |
+| M01 P1 | Model.faces/edges, Query.select/largest/smallest/filters, Vec, Planes | Existing tests for basic filters and vectors. T: multibody, assembly transformed entities, reversed curves (C04), empty/invalid query and partial selection. D: convenience filters, not exhaustive geometry classifier. |
+| M02 P1 | Model.bodies/features/feature/planes/title/path/is_part/is_assembly/is_drawing | Existing basic tests; T: sheet vs solid vs wire semantics, suppressed/hidden bodies and subfeatures, renamed/reordered planes, assembly occurrence context. G: broader topology traversal as needed. |
+| M03 P1 | Model.mass | Existing volume use throughout tests. T: density/material, surface/assembly mass, units and coordinate system. G: explicit mass-property selection/scope, accuracy/override options if useful. |
+| M04 P1 | Dims/Globals, Model.rebuild/batch | Existing tests for dimension write, equation-driven dimensions and one rebuild. T: other configurations, suppressed dimensions, equation errors, nested batches and restoration of previous graphics/tree flags. G: per-configuration equation/dimension control and explicit rebuild failure reporting. |
+| M05 P2 | Props (file/config scope, set/link/raw/kind/names/items/delete) | Existing test_props suite; T: locale, date/decimal formatting, linked/missing/suppressed properties and save/reopen. G: cut-list property scope, explicit cache/resolution metadata only if needed. |
+| A01 P1 | components/component/component_planes/mates/bom | Existing basic assembly tests. T: nested subassembly, lightweight/suppressed/virtual components, occurrence transform, BOM grouping by path/config, excluded-from-BOM semantics. D: BOM here is computed list, not native drawing BOM table. |
+| A02 P1 | add_component / OpenDoc6 + AddComponent5 | G: ConfigOption/NewConfigName/UseConfigForPartReferences and exact existing-config semantics, rotation/transform and multiple insertions. T: explicit config, assembly component, original active doc and exception cleanup. |
+| A03 P1 | mate / AddMate5 | G: distance and angle min/max, gear ratio, positioning only, LockRotation, WidthMateOption and other mate types; marks/multi-entity protocol as applicable. T: all seven exposed kinds, align/flip, units and assembly occurrence refs; return object type contract. |
+| A04 P2 | create_drawing/add_view / Create1stAngleViews2/Create3rdAngleViews2/CreateDrawViewFromModelView3 | Existing drawing view/PDF tests. T: first-angle, named views, multiple sheets, unsaved model. G: sheet size/template config, view scale/config/orientation and derived views (section/detail/projection as separate operations). |
+| A05 P2 | sheets/views | T: multiple sheets, active sheet, empty/hidden views and traversal order. G: explicit sheet creation/activation separate. |
+| A06 P1 | save/export / Save3, Extension.SaveAs, PDF SetSheets | Existing saved model/export/PDF tests. T: selected/current sheet, non-PDF formats advertised in docstring, warnings, errors and paths. G: selected PDF sheets, export data/options, referenced-document and format-specific options; do not advertise unverified export formats as regression-tested. |
+
+## 8. Separate capability backlog (not missing arguments of existing functions)
+
+These remain distinct from longitudinal completion: Boundary Surface (C02),
+parametric projected curve (C03), equation-driven sketch curves, conics, freeform
+surface, arbitrary trim loops/curved B-Rep, modeler sweep/loft/knit, ray intersections,
+solid containment, face replacement, split body/line, Hole Wizard/advanced hole,
+thread, curve/sketch/fill/table patterns, weldments, mold tools, other sheet-metal
+features, assembly interference/advanced mates/patterns, drawing annotation/BOM,
+configuration creation/management. Native availability and valid call protocols
+must be established individually. Do not expand horizontally before P0 is addressed.
+
+## 9. Execution order and acceptance
+
+1. Reproduce C01/C04/C05/C06 and audit direction/selection semantics first.
+   Isolate C02/C03 and do not block all other completion on them.
+2. F01/F02/F03/F10/U01/U13/U14/F15/F16: termination, directions, scope,
+   thin-wall and pattern variants.
+3. F07/U05/U11: radius and continuity modes; F04/F05/U03/U04: guide/end controls.
+4. D10 sheet metal, S08/S11/S13/S14 sketch options, D01-D12 existing edit/datum
+   options; G04/G10/G12-G15 geometry correctness.
+5. Remaining T rows, older assembly/document/drawing abstractions, then new
+   independent features.
+
+For each meaningful new mode, use a minimal model, assert native type and
+geometry (bounds/area/volume/curve evaluation or topology), check parameters and
+rebuild when applicable. For non-geometric options assert the actual resulting
+state. Cover at least default, alternate direction/mode, and one representative
+invalid or incompatible combination. Do not infer correctness from a non-null
+feature alone. Avoid combinatorial testing of irrelevant options: select
+semantically distinct combinations. Test native failure paths on disposable
+documents; no patching vendor binaries or adding runtime scaffolding for the audit.
+
+When a mode is intentionally not exposed, document its native alternative and
+reason rather than counting it as an unfinished proxy. Update CAPABILITIES.md
+only as a concise capability index; this file holds the parameter-level backlog.

@@ -47,12 +47,39 @@ def create_drawing(model, template=None, views="standard"):
     return drawing
 
 
-def add_view(model, model_path, view="*Front", at=(0.1, 0.1)):
+def add_view(model, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, config=None):
     """Insert a named model view ('*Front', '*Top', '*Isometric' ...) at a sheet position (m)."""
+    if scale is not None and scale<=0:
+        raise ValueError("view scale must be positive")
     v = _drawing(model).CreateDrawViewFromModelView3(model_path, view, at[0], at[1], 0)
     if v is None:
         raise FeatureError(f"inserting view {view!r} failed")
+    if config is not None:
+        v.ReferencedConfiguration = config
+        if v.ReferencedConfiguration != config:
+            raise FeatureError(f"view configuration {config!r} unavailable")
+    if scale is not None:
+        v.UseSheetScale = False
+        v.ScaleDecimal = scale
     return v
+
+
+def add_sheet(model, name, size, *, scale=(1,1), first_angle=False, template=None):
+    """Create a custom-size sheet with optional sheet-format template."""
+    drw = _drawing(model)
+    if not name or name in sheets(model) or any(v<=0 for v in (*size,*scale)):
+        raise ValueError("unique sheet name, positive dimensions and scale required")
+    if not drw.NewSheet3(name,12,12 if template else 13,*scale,first_angle,
+                         template or "",*size,""):
+        raise FeatureError(f"creating sheet {name!r} failed")
+    return activate_sheet(model,name)
+
+
+def activate_sheet(model,name):
+    drw = _drawing(model)
+    if not drw.ActivateSheet(name):
+        raise FeatureError(f"activating sheet {name!r} failed")
+    return drw.GetCurrentSheet()
 
 
 def sheets(model):
@@ -71,17 +98,28 @@ def views(model):
     return out
 
 
-def export(model, path, all_sheets=True):
+def export(model, path, all_sheets=True, *, sheets=None):
     """Save a copy in the format given by the extension (.step .x_t .igs .stl .pdf .dxf .dwg .png .jpg
     .3mf .sldprt ...). Drawings export all sheets to PDF by default. Returns the path."""
     from swpy import _host
     path = os.path.abspath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = None
+    if sheets is not None and (not path.lower().endswith(".pdf") or not model.is_drawing):
+        raise ValueError("specified sheets require a drawing PDF export")
     if path.lower().endswith(".pdf") and "IDrawingDoc" in model.doc.interfaces:
         data = _host._sw.GetExportFileData(_c.swExportDataFileType_e.swExportPdfData)
         which = _c.swExportDataSheetsToExport_e
-        data.SetSheets(which.swExportData_ExportAllSheets if all_sheets else which.swExportData_ExportCurrentSheet, None)
+        if sheets is not None:
+            names = [sheets] if isinstance(sheets,str) else list(sheets)
+        else:
+            names = model.sheets() if all_sheets else [_drawing(model).GetCurrentSheet().GetName()]
+        if not names or any(name not in model.sheets() for name in names):
+            raise ValueError("unknown or empty PDF sheet selection")
+        # Native all/current modes return False with None despite exporting.
+        # Explicit names have an unambiguous success result for every mode.
+        if not data.SetSheets(which.swExportData_ExportSpecifiedSheets,names):
+            raise FeatureError("PDF sheet selection failed")
     options = _c.swSaveAsOptions_e.swSaveAsOptions_Silent | _c.swSaveAsOptions_e.swSaveAsOptions_Copy
     ok, errors, _ = model.doc.Extension.SaveAs(path, _c.swSaveAsVersion_e.swSaveAsCurrentVersion, options, data, 0, 0)
     if not ok:

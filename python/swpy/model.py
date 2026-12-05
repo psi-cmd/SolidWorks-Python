@@ -12,6 +12,7 @@ All values are SI (see swpy.units).
 import contextlib
 import math
 import re
+from typing import Literal
 
 from swpy.com import Com
 from swpy.units import EQUATION_UNITS, mm
@@ -207,6 +208,18 @@ class Planes(tuple):
 
 # ---------------------------------------------------------------- dimensions / globals
 
+def _configuration_scope(model, configurations):
+    """Native active/all/named configuration selection, validated before editing."""
+    if configurations is None:
+        return 1, None
+    if configurations == "all":
+        return 2, None
+    names = [configurations] if isinstance(configurations, str) else list(configurations)
+    if not names or any(model.doc.GetConfigurationByName(n) is None for n in names):
+        raise ValueError("unknown or empty configuration selection")
+    return 3, names
+
+
 class Dims:
     """model.dims["D1@Boss-Extrude1"] -> SI float; assignment updates and rebuilds."""
 
@@ -224,6 +237,36 @@ class Dims:
 
     def __setitem__(self, name, value):
         self._dim(name).SystemValue = float(value)
+        self._m._changed()
+
+    def get_values(self, name, configurations=None):
+        """Read SI values by configuration, in requested order (dict).
+
+        For nonactive configurations, activates each and restores the original.
+        Native inactive reads may return false zeros after a dimension edit.
+        Configuration switches invalidate previously obtained geometry proxies.
+        """
+        option, names = _configuration_scope(self._m, configurations)
+        original = self._m.active_configuration
+        if option == 1:
+            names = [original]
+        elif option == 2:
+            names = self._m.configurations()
+        values = {}
+        try:
+            for cfg in names:
+                self._m.activate_configuration(cfg)
+                values[cfg] = self._dim(name).SystemValue
+        finally:
+            self._m.activate_configuration(original)
+        return values
+
+    def set(self, name, value, *, configurations=None):
+        """Set an SI dimension in active, all ('all'), or named configurations."""
+        option, names = _configuration_scope(self._m, configurations)
+        status = self._dim(name).SetSystemValue3(float(value), option, names)
+        if status != 0:
+            raise FeatureError(f"dimension set failed: native status {status}")
         self._m._changed()
 
     def __contains__(self, name):
@@ -249,7 +292,7 @@ class Dims:
 
 
 _GLOBAL = re.compile(r'^\s*"([^"]+)"\s*=\s*(.+?)\s*$')
-_VALUE_UNIT = re.compile(r"^\s*(-?[\d.]+(?:e-?\d+)?)\s*([a-z]*)\s*$", re.I)
+_VALUE_UNIT = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([a-z]*)\s*$", re.I)
 
 
 class Globals:
@@ -279,13 +322,30 @@ class Globals:
 
     def __getitem__(self, name):
         i, expr = self._index()[name]
-        value = self._eq.get_Value(i)
         mt = _VALUE_UNIT.match(expr)
         if mt and mt.group(2).lower() in EQUATION_UNITS:
-            return value * EQUATION_UNITS[mt.group(2).lower()]
-        return value
+            # get_Value uses document units, NOT the unit suffix in Equation.
+            return float(mt.group(1)) * EQUATION_UNITS[mt.group(2).lower()]
+        return self._eq.get_Value(i)
 
     def __setitem__(self, name, value):
+        self._set(name, value)
+
+    def set(self, name, value, *, configurations=None):
+        """Change an existing global in explicit configuration scope.
+
+        For named scope the active configuration must be among the names.
+        Create the global first with ordinary assignment; scoped creation
+        is not exposed. Complex expressions read in native evaluated units.
+        """
+        if name not in self:
+            raise KeyError(name)
+        option, names = _configuration_scope(self._m, configurations)
+        if names is not None and self._m.active_configuration not in names:
+            raise ValueError("activate a target configuration before editing a global")
+        self._set(name, value, scope=(option,names))
+
+    def _set(self, name, value, scope=None):
         idx = self._index()
         if isinstance(value, str):
             expr = value
@@ -300,7 +360,10 @@ class Globals:
             expr = f"{float(value) / EQUATION_UNITS[unit.lower()]:.10g}{unit}"
         text = f'"{name}" = {expr}'
         eq = self._eq
-        if name in idx:
+        if scope is not None:
+            if eq.SetEquationAndConfigurationOption(idx[name][0],text,*scope) < 0:
+                raise FeatureError(f"SOLIDWORKS rejected scoped equation {text!r}")
+        elif name in idx:
             eq.set_Equation(idx[name][0], text)
         elif eq.Add2(-1, text, True) < 0:
             raise ValueError(f"SOLIDWORKS rejected equation {text!r}")
@@ -368,9 +431,45 @@ class Model:
         return {"mass": mp.Mass, "volume": mp.Volume, "area": mp.SurfaceArea,
                 "center": Vec(mp.CenterOfMass), "density": mp.Density}
 
-    def bodies(self, solid=True) -> list:
+    def mass_properties(self, items=None, *, include_hidden=True, coordinate_system=None,
+                        accuracy: Literal["lower","medium","higher"]="medium") -> dict:
+        """Explicit SI mass properties from IMassProperty2.
+
+        items restricts the calculation to native bodies/components. A coordinate
+        system feature or IMathTransform changes the reported centre coordinates.
+        Clear the selection first; native selection interaction has caused
+        process exits on SW 2026 SP4.1. This method does not change selection.
+        """
+        from swpy.com import dispatch_array
+        from swpy.build import _as_list
+        if items is not None:
+            items = _as_list(items)
+            if not items:
+                raise ValueError("items must not be empty")
+        if self.doc.SelectionManager.GetSelectedObjectCount2(-1):
+            raise FeatureError("clear selection before calculating explicit mass properties")
+        level = {"lower":0,"medium":1,"higher":2}[accuracy]
+        mp = self.doc.Extension.CreateMassProperty2()
+        if mp is None:
+            raise FeatureError("cannot create mass properties")
+        mp.UseSystemUnits = True
+        mp.IncludeHiddenBodiesOrComponents = include_hidden
+        mp.AccuracyLevel = level
+        if items is not None:
+            mp.SelectedItems = dispatch_array(items)
+        if coordinate_system is not None:
+            transform = coordinate_system.GetDefinition().Transform if "IFeature" in coordinate_system.interfaces else coordinate_system
+            if not mp.SetCoordinateSystem(transform):
+                raise FeatureError("mass property coordinate system failed")
+        if not mp.Recalculate():
+            raise FeatureError("mass property calculation failed")
+        return {"mass":mp.Mass,"volume":mp.Volume,"area":mp.SurfaceArea,
+                "center":Vec(mp.CenterOfMass),"density":mp.Density}
+
+    def bodies(self, solid=True, *, include_hidden=False) -> list:
         """Solid (or surface, solid=False) bodies, as IBody2 proxies. For assemblies: the bodies of all
-        components, in assembly context (their faces and edges can be selected and mated)."""
+        components, in assembly context (their faces and edges can be selected and mated).
+        include_hidden applies to part body enumeration only."""
         kind = 0 if solid else 1
         if self.is_assembly:
             out = []
@@ -382,7 +481,7 @@ class Model:
                 out.extend(bodies or [])
             return out
         part = self.doc.as_("IPartDoc")
-        return list(part.GetBodies2(kind, True) or [])
+        return list(part.GetBodies2(kind, not include_hidden) or [])
 
     @property
     def is_part(self) -> bool:
@@ -433,6 +532,41 @@ class Model:
         """Rebuild changed features (force=True: rebuild everything)."""
         return self.doc.ForceRebuild3(False) if force else self.doc.EditRebuild3()
 
+    def configurations(self):
+        """Names of document configurations."""
+        return list(self.doc.GetConfigurationNames() or [])
+
+    @property
+    def active_configuration(self):
+        return self.doc.ConfigurationManager.ActiveConfiguration.Name
+
+    def add_configuration(self, name, *, activate=True, comment="", description=""):
+        """Create a regular configuration; does not derive or delete others."""
+        if not name or self.doc.GetConfigurationByName(name) is not None:
+            raise ValueError("configuration name must be nonempty and unique")
+        cfg = self.doc.ConfigurationManager.AddConfiguration2(
+            name,comment,"",0 if activate else 128,"",description,True)
+        if cfg is None:
+            raise FeatureError(f"cannot create configuration {name!r}")
+        return cfg
+
+    def activate_configuration(self, name):
+        """Activate a configuration. Reacquire features and topology afterwards."""
+        if self.doc.GetConfigurationByName(name) is None:
+            raise KeyError(name)
+        if name != self.active_configuration and not self.doc.ShowConfiguration2(name):
+            raise FeatureError(f"cannot activate configuration {name!r}")
+        return self.doc.ConfigurationManager.ActiveConfiguration
+
+    def delete_configuration(self, name):
+        """Delete an inactive configuration; never switch or delete the active one."""
+        if name == self.active_configuration:
+            raise ValueError("cannot delete active configuration")
+        if self.doc.GetConfigurationByName(name) is None:
+            raise KeyError(name)
+        if not self.doc.DeleteConfiguration2(name):
+            raise FeatureError(f"cannot delete configuration {name!r}")
+
     def _changed(self):
         if self._batch_depth:
             self._dirty = True
@@ -447,6 +581,8 @@ class Model:
         self._batch_depth += 1
         outer = self._batch_depth == 1
         if outer:
+            old_tree = fm.EnableFeatureTree
+            old_graphics = view.EnableGraphicsUpdate if view is not None else None
             if view is not None:
                 view.EnableGraphicsUpdate = False
             fm.EnableFeatureTree = False
@@ -455,9 +591,9 @@ class Model:
         finally:
             self._batch_depth -= 1
             if outer:
-                fm.EnableFeatureTree = True
+                fm.EnableFeatureTree = old_tree
                 if view is not None:
-                    view.EnableGraphicsUpdate = True
+                    view.EnableGraphicsUpdate = old_graphics
                 if rebuild and self._dirty:
                     self.rebuild()
                 self._dirty = False
@@ -473,35 +609,379 @@ class Model:
         from swpy.build import Sketch
         return Sketch(self, on)
 
-    def extrude(self, sketch, depth, reverse=False, both=False, merge=True, draft=0.0) -> "IFeature":
-        """Boss-extrude a sketch by depth (both=True: mid-plane). Raises FeatureError on failure."""
-        from swpy import build
-        return build.extrude(self, sketch, depth, reverse, both, merge, draft)
+    def sketch3d(self) -> "Sketch3D":
+        """Spatial sketch with model-space (x,y,z) coordinates in metres."""
+        from swpy.build import Sketch3D
+        return Sketch3D(self)
 
-    def cut(self, sketch, depth=None, reverse=False, both=False) -> "IFeature":
-        """Cut-extrude a sketch through all (depth=None) or by depth."""
+    def extrude(self, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
+                *, until=None, offset=0.0, translate=False, depth2=None,
+                end: Literal["surface", "vertex"] = "surface", direction=None,
+                start=None, start_offset: float = 0., bodies=None) -> "IFeature":
+        """Boss-extrude by total depth; signed draft (radians): positive narrows, negative widens.
+        both=True splits depth equally; draft2 optionally overrides the opposite-side draft.
+        until=face_or_plane replaces depth; positive offset stops short, negative extends past.
+        end="vertex" accepts a point as until. With both=True and depth2 supplied,
+        depth/depth2 are independent depths (m), not total depth. direction is a
+        linear reference, start a face/plane, start_offset a signed offset (m).
+        bodies restricts feature scope; None uses automatic selection."""
         from swpy import build
-        return build.cut(self, sketch, depth, reverse, both)
+        return build.extrude(self, sketch, depth, reverse, both, merge, draft, draft2,
+                             until=until, offset=offset, translate=translate, depth2=depth2,
+                             end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies)
 
-    def revolve(self, sketch, angle=None, cut=False, merge=True) -> "IFeature":
-        """Revolve a sketch around its centerline (full turn by default; cut=True removes material)."""
+    def cut(self, sketch, depth=None, reverse=False, both=False, draft=0.0, draft2=None,
+            *, until=None, offset=0.0, translate=False, flip=False, depth2=None,
+            end: Literal["surface", "vertex", "through_next"] = "surface", direction=None,
+            start=None, start_offset: float = 0., bodies=None) -> "IFeature":
+        """Cut-extrude through all or by total depth; positive draft narrows the removed profile.
+        Angles are radians; both=True enables an optional opposite-side draft2.
+        until/offset select a surface end condition; flip cuts outside the profile.
+        end="through_next" stops at the next boundary.
+        depth2, end, direction, start, start_offset and bodies follow extrude semantics."""
         from swpy import build
-        return build.revolve(self, sketch, angle, cut, merge)
+        return build.cut(self, sketch, depth, reverse, both, draft, draft2,
+                         until=until, offset=offset, translate=translate, flip=flip, depth2=depth2,
+                         end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies)
 
-    def fillet(self, edges, radius) -> "IFeature":
-        """Constant-radius fillet on edges (an edge, a list or an Edges query)."""
+    def revolve(self, sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center") -> "IFeature":
+        """Revolve around the centerline (radians, full turn by default).
+        both=True is symmetric unless angle2 specifies an independent second angle.
+        axis overrides the sketch centerline. thickness enables thin-wall revolve (m);
+        wall="two_side" accepts independent thickness2."""
         from swpy import build
-        return build.fillet(self, edges, radius)
+        return build.revolve(self, sketch, angle, cut, merge, reverse, both, angle2, axis=axis, thickness=thickness, thickness2=thickness2, wall=wall)
 
-    def chamfer(self, edges, distance, angle=None) -> "IFeature":
-        """Distance-angle chamfer on edges (45 degrees by default)."""
+    def fillet(self, edges, radius, *, propagate=True) -> "IFeature":
+        """Constant radius or a sequence of constant radii (one per selected edge, m)."""
         from swpy import build
-        return build.chamfer(self, edges, distance, angle)
+        return build.fillet(self, edges, radius, propagate=propagate)
 
-    def shell(self, faces, thickness, outward=False) -> "IFeature":
+    def face_fillet(self, first, second, radius=None, *, center=None, propagate=True) -> "IFeature":
+        """Face-set fillet (radius in m); center selects a full-round middle face set."""
+        from swpy import build
+        return build.face_fillet(self, first, second, radius, center=center, propagate=propagate)
+
+    def offset_plane(self, reference, distance) -> "IFeature":
+        """Create a signed offset reference plane."""
+        from swpy import build
+        return build.offset_plane(self, reference, distance)
+
+    def reference_plane(self, references) -> "IFeature":
+        """Plane from (entity, native constraint, SI value) references."""
+        from swpy import build
+        return build.reference_plane(self, references)
+
+    def reference_axis(self, references, *, auto_size: bool = True) -> "IFeature":
+        """Create a reference axis, e.g. from two planes, points or a cylindrical face."""
+        from swpy import build
+        return build.reference_axis(self, references, auto_size=auto_size)
+
+    def reference_points(self, references, *,
+                         kind: Literal["sketch_point", "edge_center", "face_center",
+                                       "intersection", "projection", "along_curve"] = "sketch_point",
+                         distance: float | None = None, percent: float | None = None,
+                         count: int = 1) -> list:
+        """Create reference point features; along_curve accepts distance (m), percent
+        (0-100), or count evenly distributed interior points.
+        edge_center is the centre of a circular edge, not a straight-edge midpoint."""
+        from swpy import build
+        return build.reference_points(self, references, kind=kind, distance=distance,
+                                      percent=percent, count=count)
+
+    def coordinate_system(self, origin: tuple[float, float, float] = (0., 0., 0.), *,
+                          rotation: tuple[float, float, float] = (0., 0., 0.),
+                          origin_ref=None, x_axis=None, y_axis=None, z_axis=None) -> "IFeature":
+        """Numeric (m/rad) or associative coordinate system with origin and axis references."""
+        from swpy import build
+        return build.coordinate_system(self, origin, rotation=rotation, origin_ref=origin_ref,
+                                       x_axis=x_axis,y_axis=y_axis,z_axis=z_axis)
+
+    def polyhedron(self, faces, *, name=None) -> "IFeature":
+        """Create a solid from closed, outward-oriented planar polygon loops (SI)."""
+        from swpy.geometry import polyhedron
+        return polyhedron(self, faces, name=name)
+
+    def move_copy_body(self, bodies, translation: tuple[float, float, float] = (0., 0., 0.), *,
+                       rotation: tuple[float, float, float] = (0., 0., 0.),
+                       origin: tuple[float, float, float] = (0., 0., 0.),
+                       copies: int = 0) -> "IFeature":
+        """Native Move/Copy Body; translation and origin in metres, rotation radians.
+        copies=0 moves, positive copies retains originals."""
+        from swpy import build
+        return build.move_copy_body(self, bodies, translation, rotation=rotation, origin=origin, copies=copies)
+
+    def delete_bodies(self, bodies, *, keep: bool = False) -> "IFeature":
+        """Delete selected bodies, or keep only them when keep=True."""
+        from swpy import build
+        return build.delete_bodies(self, bodies, keep=keep)
+
+    def scale(self, factor: float | tuple[float, float, float], *,
+              about: Literal["origin", "centroid", "coordinate_system"] = "origin",
+              coordinate_system=None) -> "IFeature":
+        """Uniform or XYZ scale about origin, centroid or a coordinate system."""
+        from swpy import build
+        return build.scale(self, factor, about=about, coordinate_system=coordinate_system)
+
+    def offset_faces(self, faces, distance: float) -> "IFeature":
+        """Native Move Face offset, signed normal distance in metres."""
+        from swpy import build
+        return build.offset_faces(self, faces, distance)
+
+    def move_faces(self, faces, *, translation=None, rotation=None, origin=(0.,0.,0.)) -> "IFeature":
+        """Move faces by XYZ translation (m) or rotation (rad) about origin (m)."""
+        from swpy import build
+        return build.move_faces(self, faces, translation=translation,rotation=rotation,origin=origin)
+
+    def projected_curve(self, sketch, faces, *, reverse=False, view="*Isometric") -> "IFeature":
+        """Parametric sketch-on-face reference curve along the sketch normal."""
+        from swpy import build
+        return build.projected_curve(self, sketch, faces, reverse=reverse,view=view)
+
+    def split_line(self, sketch, faces, *, both=False, reverse=False) -> "IFeature":
+        """Project a sketch onto faces and split their topology."""
+        from swpy import build
+        return build.split_line(self,sketch,faces,both=both,reverse=reverse)
+
+    def delete_faces(self, faces, *, mode: Literal["delete","patch","fill"]="delete") -> "IFeature":
+        """Delete faces, optionally patch adjacent faces or fill the opening."""
+        from swpy import build
+        return build.delete_faces(self, faces, mode=mode)
+
+    def draft_faces(self, faces, neutral_plane, angle: float, *, reverse: bool = False) -> "IFeature":
+        """Neutral-plane draft (radians); reverse flips native pull direction."""
+        from swpy import build
+        return build.draft_faces(self, faces, neutral_plane, angle, reverse=reverse)
+
+    def thin_extrude(self, sketch, depth: float, thickness: float, *,
+                     cut: bool = False, reverse: bool = False, merge: bool = True,
+                     wall: Literal["center", "one_side", "opposite", "two_side"] = "center",
+                     thickness2: float | None = None) -> "IFeature":
+        """Blind thin-wall extrusion/cut; depth and total wall thickness (m).
+        center is symmetric; two_side uses separate thickness/thickness2 on each side.
+        reverse flips extrusion direction; merge=False is boss-only."""
+        from swpy import build
+        return build.thin_extrude(self, sketch, depth, thickness, cut=cut,
+                                  reverse=reverse, merge=merge, wall=wall, thickness2=thickness2)
+
+    def base_flange(self, sketch, thickness: float, bend_radius: float, *,
+                    k_factor: float = 0.5, symmetric: bool = False, reverse: bool = False,
+                    depth: float | None = None, bend_allowance: float | None = None,
+                    bend_deduction: float | None = None) -> "IFeature":
+        """Sheet-metal base flange; thickness/radius/depth in metres.
+        K-factor is dimensionless; symmetric centres thickness about the sketch.
+        Open profiles require depth; reverse controls extension direction.
+        For closed profiles reverse flips thickness. Explicit bend allowance
+        or deduction replaces K-factor calculation (m)."""
+        from swpy import build
+        return build.base_flange(self, sketch, thickness, bend_radius,
+                                 k_factor=k_factor, symmetric=symmetric, reverse=reverse,
+                                 depth=depth, bend_allowance=bend_allowance, bend_deduction=bend_deduction)
+
+    def helix(self, sketch, pitch: float | None = None, revolutions: float | None = None, *,
+              clockwise: bool = True, reverse: bool = False,
+              start_angle: float = 0.0, taper: float = 0.0, outward: bool = False,
+              height: float | None = None, spiral: bool = False) -> "IFeature":
+        """Helix or spiral; two of pitch/height (m) and revolutions; angles radians."""
+        from swpy import build
+        return build.helix(self, sketch, pitch, revolutions, clockwise=clockwise, reverse=reverse,
+                           start_angle=start_angle, taper=taper, outward=outward, height=height, spiral=spiral)
+
+    def variable_helix(self, sketch, first_pitch: float, first_diameter: float, regions, *,
+                       clockwise: bool=True, reverse: bool=False, start_angle: float=0.0) -> "IFeature":
+        """Variable-pitch helix. Regions are cumulative (height, diameter, revolutions); metres."""
+        from swpy import build
+        return build.variable_helix(self, sketch, first_pitch, first_diameter, regions,
+                                    clockwise=clockwise, reverse=reverse, start_angle=start_angle)
+
+    def suppress(self, features, *, suppressed: bool = True, configurations=None, dependents=False):
+        """Set suppression in active, all ('all'), or named configurations."""
+        from swpy import build
+        return build.suppress(self, features, suppressed=suppressed,
+                              configurations=configurations, dependents=dependents)
+
+    def modify_feature(self, feature, edit) -> "IFeature":
+        """Apply edit(native_feature_data) then commit; do not rebuild inside callback."""
+        from swpy import build
+        return build.modify_feature(self, feature, edit)
+
+    def surface_extrude(self, sketch, depth, *, reverse=False, both=False,
+                        depth2=None, direction=None, start=None, start_offset=0.) -> "IFeature":
+        """Extrude open or closed sketch curves into a sheet; depth in metres.
+        reverse flips direction; both splits total depth equally unless depth2 is supplied.
+        direction/start/start_offset follow extrude semantics."""
+        from swpy import build
+        return build.surface_extrude(self, sketch, depth, reverse=reverse, both=both,
+                                     depth2=depth2, direction=direction, start=start, start_offset=start_offset)
+
+    def surface_revolve(self, sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None) -> "IFeature":
+        """Revolve sketch curves around a centerline; radians, full turn if angle=None.
+        both=True uses a symmetric total angle unless angle2 is supplied; axis selects an external axis."""
+        from swpy import build
+        return build.surface_revolve(self, sketch, angle, reverse=reverse, both=both, angle2=angle2, axis=axis)
+
+    def thicken(self, surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None) -> "IFeature":
+        """Thicken sheet bodies/faces; thickness in metres.
+        direction: 0=side 1, 1=side 2, 2=both sides.
+        cut=True removes material; bodies selects explicit feature scope."""
+        from swpy import build
+        return build.thicken(self, surfaces, thickness, direction=direction, merge=merge, cut=cut, bodies=bodies)
+
+    def surface_sweep(self, profile, path, *, guides=None, twist=0.0, keep_normal=False,circular_diameter=None) -> "IFeature":
+        """Sweep open/closed profile curves along a sketch or edge path.
+        guides are optional curves; twist is in radians. keep_normal retains profile orientation."""
+        from swpy import build
+        return build.surface_sweep(self, profile, path, guides=guides, twist=twist, keep_normal=keep_normal,circular_diameter=circular_diameter)
+
+    def surface_loft(self, profiles, *, guides=None, closed=False, start_normal=False, end_normal=False) -> "IFeature":
+        """Loft ordered curves into a sheet."""
+        from swpy import build
+        return build.surface_loft(self, profiles, guides=guides, closed=closed, start_normal=start_normal, end_normal=end_normal)
+
+    def surface_offset(self, surfaces, distance, *, reverse=False) -> "IFeature":
+        """Offset faces/surface features by distance in metres; reverse flips the side."""
+        from swpy import build
+        return build.surface_offset(self, surfaces, distance, reverse=reverse)
+
+    def surface_extend(self, edges, distance=None, *, linear=False, until=None, until_surface=None) -> "IFeature":
+        """Extend selected surface boundaries by distance (m), point or surface."""
+        from swpy import build
+        return build.surface_extend(self, edges, distance, linear=linear, until=until,until_surface=until_surface)
+
+    def planar_surface(self, boundaries) -> "IFeature":
+        """Planar sheet bounded by closed planar contours."""
+        from swpy import build
+        return build.planar_surface(self, boundaries)
+
+    def fill_surface(self, boundaries, *, resolution: int = 2, continuity=None,
+                     faces=None, constraints=None, optimize=False, merge=False,
+                     solid=False) -> "IFeature":
+        """Fill a closed edge/sketch loop with a sheet, using native contact continuity."""
+        from swpy import build
+        return build.fill_surface(self, boundaries, resolution=resolution, continuity=continuity,
+                                  faces=faces, constraints=constraints, optimize=optimize,
+                                  merge=merge, solid=solid)
+
+    def surface_cut(self, surface, *, reverse=False, keep_piece=-1, bodies=None) -> "IFeature":
+        """Cut solids with a surface or plane; reverse flips the retained side.
+        keep_piece=-1 for an unambiguous cut, otherwise a zero-based result index. bodies restricts affected solids."""
+        from swpy import build
+        return build.surface_cut(self, surface, reverse=reverse, keep_piece=keep_piece, bodies=bodies)
+
+    def surface_trim(self, tool, keep_points: list[tuple[float, float, float]], *,
+                     mutual: bool = False, sew: bool = False,
+                     view: str | None = "*Isometric") -> "IFeature":
+        """Parametric trim; one interior model-space XYZ point (m) per retained region.
+        tool is a sketch or surface, or multiple surfaces when mutual=True.
+        sew=True requests knitting. Points must be visible in the selection view;
+        defaults to isometric and zoom-to-fit; view=None uses the current view."""
+        from swpy import build
+        return build.surface_trim(self, tool, keep_points, mutual=mutual, sew=sew, view=view)
+
+    def surface_untrim(self, entities, *,
+                       face_edges: Literal["all", "internal", "external"] = "internal",
+                       edge_mode: Literal["connect", "extend"] = "extend",
+                       distance: float = 0.0, merge: bool = True,
+                       trim_opposite: bool = False) -> "IFeature":
+        """Restore surface boundaries or fill holes; face_edges for faces, edge_mode for edges.
+        distance is the native extension setting; zero uses natural bounds.
+        trim_opposite requires merge=False. Internal-hole restoration tested."""
+        from swpy import build
+        return build.surface_untrim(self, entities, face_edges=face_edges, edge_mode=edge_mode,
+                                    distance=distance, merge=merge, trim_opposite=trim_opposite)
+
+    def ruled_surface(self, edges, length: float, *,
+                      mode: Literal["tangent", "normal", "sweep"] = "normal",
+                      direction: tuple[float, float, float] | None = None,
+                      reverse: bool = False, alternate_face: bool = False,
+                      sew: bool = False) -> "IFeature":
+        """Create a ruled sheet from edges, length in metres.
+        Sweep requires a model-space vector; reverse flips normal pull or sweep vector.
+        alternate_face selects the other adjacent face; sew requests knitting."""
+        from swpy import build
+        return build.ruled_surface(self, edges, length, mode=mode, direction=direction,
+                                   reverse=reverse, alternate_face=alternate_face, sew=sew)
+
+    def knit(self, surfaces, *, solid=False, merge=True, tolerance=1e-5) -> "IFeature":
+        """Knit surface features; solid=True attempts a solid from a closed shell.
+        tolerance is in metres; merge merges compatible entities."""
+        from swpy import build
+        return build.knit(self, surfaces, solid=solid, merge=merge, tolerance=tolerance)
+
+    def sweep(self, profile, path, *, cut=False, merge=True, guides=None, twist=0.0, thickness=None, thickness2=None, wall="center", keep_normal=False,circular_diameter=None) -> "IFeature":
+        """Sweep a closed profile along a sketch/edge path; twist in radians.
+        guides are optional guide curves; cut=True removes material. thickness enables thin-wall sweep (m).
+        keep_normal retains profile orientation rather than following the path tangent."""
+        from swpy import build
+        return build.sweep(self, profile, path, cut=cut, merge=merge, guides=guides, twist=twist, thickness=thickness, thickness2=thickness2, wall=wall, keep_normal=keep_normal,circular_diameter=circular_diameter)
+
+    def loft(self, profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None) -> "IFeature":
+        """Loft ordered profiles. Normal constraints set end tangency to profile normals;
+        weights are positive native tangent lengths for boss lofts."""
+        from swpy import build
+        return build.loft(self, profiles, cut=cut, merge=merge, guides=guides, closed=closed, start_normal=start_normal, end_normal=end_normal,
+                          start_weight=start_weight, end_weight=end_weight)
+
+    def rib(self, sketch, thickness, *, both=True, reverse=False, reverse_material=False, normal=False) -> "IFeature":
+        """Create a native rib from an open sketch."""
+        from swpy import build
+        return build.rib(self, sketch, thickness, both=both, reverse=reverse,
+                         reverse_material=reverse_material, normal=normal)
+
+    def combine(self, bodies, operation="add", main=None) -> "IFeature":
+        """Native Boolean feature (add/intersect/subtract).
+        Subtract: bodies are tools and main is the retained target.
+        Add/intersect: pass all input bodies and leave main=None."""
+        from swpy import build
+        return build.combine(self, bodies, operation, main)
+
+    def mirror(self, features, plane, merge=True, geometry=False) -> "IFeature":
+        """Mirror features about a plane."""
+        from swpy import build
+        return build.mirror(self, features, plane, merge, geometry)
+
+    def linear_pattern(self, features, direction, count, spacing, reverse=False, geometry=False,
+                       *, direction2=None, count2=1, spacing2=0., reverse2=False, seed_only2=False, skip=None) -> "IFeature":
+        """One/two direction pattern; counts include seed, spacings in metres.
+        seed_only2 patterns only the original seed along direction2.
+        skip accepts native SkippedItemArray indices."""
+        from swpy import build
+        return build.linear_pattern(self, features, direction, count, spacing, reverse, geometry,
+                                     direction2=direction2, count2=count2, spacing2=spacing2,
+                                     reverse2=reverse2, seed_only2=seed_only2, skip=skip)
+
+    def circular_pattern(self, features, axis, count, angle=None, reverse=False, geometry=False,
+                         *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, skip=None) -> "IFeature":
+        """Pattern about axis; angle is total span (rad), or increment if equal_spacing=False.
+        count2/angle2 define the opposite direction; skip uses native instance indices."""
+        from swpy import build
+        return build.circular_pattern(self, features, axis, count, angle, reverse, geometry, equal_spacing=equal_spacing,
+                                      count2=count2, angle2=angle2, equal_spacing2=equal_spacing2, skip=skip)
+
+    def chamfer(self, edges, distance, angle=None, *, distance2=None) -> "IFeature":
+        """Distance-angle chamfer (45 degrees default) or two distances in metres."""
+        from swpy import build
+        return build.chamfer(self, edges, distance, angle, distance2=distance2)
+
+    def variable_fillet(self, edge, start_radius, end_radius, *, middle_radius, view="*Isometric") -> "IFeature":
+        """Variable-radius fillet on one straight edge, with midpoint control."""
+        from swpy import build
+        return build.variable_fillet(self,edge,start_radius,end_radius,middle_radius=middle_radius,view=view)
+
+    def shell(self, faces, thickness, outward=False, *, alternate=None) -> "IFeature":
         """Hollow the part with wall thickness, removing faces (a face, a list or a Faces query)."""
         from swpy import build
-        return build.shell(self, faces, thickness, outward)
+        return build.shell(self, faces, thickness, outward, alternate=alternate)
+
+    def split_body(self, tools) -> "IFeature":
+        """Split bodies by cutting references, retaining results in this part."""
+        from swpy import build
+        return build.split_body(self,tools)
+
+    def simple_hole(self, face, point, diameter, depth=None) -> "IFeature":
+        """Native simple hole on a planar face; model-space location, SI lengths."""
+        from swpy import build
+        return build.simple_hole(self,face,point,diameter,depth)
 
     # -- assemblies (swpy.assembly) ----------------------------------------------
     def components(self, top_level=True) -> list:
@@ -524,20 +1004,27 @@ class Model:
         from swpy import assembly
         return assembly.component_planes(component)
 
-    def mate(self, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0) -> "IMate2":
+    def mate(self, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
+             limits=None, positioning_only=False, lock_rotation=False) -> "IMate2 | None":
         """Mate two entities: coincident, concentric, parallel, perpendicular, tangent, distance, angle."""
         from swpy import assembly
-        return assembly.mate(self, a, b, kind, align, flip, distance, angle)
+        return assembly.mate(self, a, b, kind, align, flip, distance, angle,
+                             limits=limits, positioning_only=positioning_only, lock_rotation=lock_rotation)
 
     def mates(self) -> list:
         """Mate features of an assembly (IFeature; GetTypeName2() is 'MateCoincident', ...)."""
         from swpy import assembly
         return assembly.mates(self)
 
-    def bom(self, top_level=True) -> list:
+    def bom(self, top_level=True, *, include_excluded=False) -> list:
         """Bill of materials: [{'path', 'name', 'config', 'quantity'}]."""
         from swpy import assembly
-        return assembly.bom(self, top_level)
+        return assembly.bom(self, top_level, include_excluded=include_excluded)
+
+    def transform_component(self, component, transform):
+        """Apply an absolute assembly-space native IMathTransform and solve mates."""
+        from swpy import assembly
+        return assembly.transform_component(self, component, transform)
 
     # -- drawings, saving, export (swpy.drawing) ------------------------------------
     def create_drawing(self, template=None, views="standard") -> "Model":
@@ -545,10 +1032,20 @@ class Model:
         from swpy import drawing
         return drawing.create_drawing(self, template, views)
 
-    def add_view(self, model_path, view="*Front", at=(0.1, 0.1)) -> "IView":
+    def add_view(self, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, config=None) -> "IView":
         """Drawing: insert a named model view at a sheet position (m)."""
         from swpy import drawing
-        return drawing.add_view(self, model_path, view, at)
+        return drawing.add_view(self, model_path, view, at, scale=scale, config=config)
+
+    def add_sheet(self, name, size, *, scale=(1,1), first_angle=False, template=None):
+        """Add and activate a custom-size drawing sheet (width, height in m)."""
+        from swpy import drawing
+        return drawing.add_sheet(self,name,size,scale=scale,first_angle=first_angle,template=template)
+
+    def activate_sheet(self, name):
+        """Activate the named drawing sheet."""
+        from swpy import drawing
+        return drawing.activate_sheet(self,name)
 
     def sheets(self) -> list:
         """Drawing: sheet names."""
@@ -560,10 +1057,10 @@ class Model:
         from swpy import drawing
         return drawing.views(self)
 
-    def export(self, path, all_sheets=True) -> str:
+    def export(self, path, all_sheets=True, *, sheets=None) -> str:
         """Save a copy as .step/.x_t/.igs/.stl/.pdf/.dxf/.dwg/.png ... (format from the extension)."""
         from swpy import drawing
-        return drawing.export(self, path, all_sheets)
+        return drawing.export(self, path, all_sheets, sheets=sheets)
 
     def save(self, path=None) -> str:
         """Save (or save as path). Raises FeatureError with the reasons on failure."""

@@ -1,0 +1,53 @@
+# SwPy capability coverage
+
+This is a coverage index, not a second API reference. Use Python signatures and docstrings first;
+the guide adds examples and shared conventions. All modeling distances use metres and angles radians.
+2D sketch coordinates are local; 3D sketch and geometry coordinates are model-space. Native COM
+is available independently of the high-level wrappers.
+
+For parameter-level gaps, incomplete validation and known native failures, see
+[COMPLETENESS_AUDIT.md](COMPLETENESS_AUDIT.md).
+
+| Area | High-level support | Verified / remaining |
+| --- | --- | --- |
+| Sketches | Sketch, Sketch3D, lines/arcs/circles/ellipse/polygon/spline, equation_curve, project, offset, constrain, dimension, fillet, chamfer, trim, trim_picks, extend, split, slot, fully_define | Basic geometry, 2D explicit/parametric and 3D parametric equation curves (document units), dimensions, all seven trim modes, driven dimension, extension, open/closed split, all four slot modes, selected/full definition with independent datums and dimension schemes tested; full-length slot option and other combinations pending |
+| Solid features | extrude, cut, revolve, sweep, loft, rib, fillet, face_fillet, variable_fillet, chamfer, shell, thin_extrude, draft_faces, simple_hole | Basic features, signed draft, independent depths, start references/offset, inclined direction, point end, scoped cut, external axis, per-edge radii, face/full-round fillet, single-straight-edge variable-radius fillet with midpoint control, constant-normal sweep, double-distance chamfer, four thin-wall modes, open/closed inward/outward and multi-thickness shell, exact planar blind/through simple holes tested; other variants per audit |
+| Reference geometry | offset_plane, reference_plane, reference_axis, reference_points, coordinate_system, projected_curve | Offset/midplane, axes from planes/points/edge/cylinder, reference points and numeric/associative coordinate systems tested; parametric projected curve creates correct persisted geometry but native segment access can fail after rebuild (see audit C03) |
+| Patterns and Boolean features | combine, mirror, linear_pattern, circular_pattern | Basic tests; 2D grid, seed-only second direction, linear/circular skipped instances, circular incremental spacing and opposite direction tested; other variants pending |
+| Surface creation | surface_extrude, surface_revolve, surface_sweep, surface_loft, planar_surface, fill_surface, ruled_surface | Basic sheet examples, constant-normal sweep, cylindrical rim tangent fill tested; independent G2 validation pending; ruled tangent/normal/sweep tested; tapered/perpendicular variants pending. Boundary Surface not exposed: four external sketch segments with marks 1/2 can trigger native selection-group recursion in InsertNetBlend2; suspended selection list did not resolve it |
+| Surface processing | surface_offset, surface_extend, surface_cut, surface_trim, surface_untrim, knit, thicken | Sketch trim, surface-tool trim, mutual trim, internal-hole untrim, point and plane extension (including cylinder), scoped surface cut, scoped cut thickening and all three planar thickening directions tested; trim picks require an unambiguous view (default isometric); other variants per audit |
+| Temporary B-Rep | planar_body, polyhedron, insert_body, boolean, translated, rotated, transformed, box, cylinder, cone, sheet_from_surface, trimmed_sheet, offset_surface, extruded_body, thickened_body, knit_sheets, wire_body | Native solids, analytic primitives, copy/transform, sheet extrusion/thickening, single-loop trimming, sheet/solid/either knitting, finite spline wire and disjoint/touching/identical box Boolean tests; holes, multi-curve wire, swept/lofted bodies pending |
+| Analytic geometry | line, arc, ellipse, plane, cylindrical_surface, conical_surface, spherical_surface, toroidal_surface, bspline_curve, bspline_surface, interference, project_curve, project_point | Basic native construction, rational/nonrational periodic and nonperiodic curves, separate U/V periodic surfaces, interference, planar projection, directed cylinder point projection and adaptive cubic curve projection with sampled tolerance tested; general curved surfaces, continuity, doubly periodic surfaces, overlap degeneracies and finite-face clipping pending (see audit) |
+| Direct editing | move_copy_body, delete_bodies, scale, offset_faces, move_faces, delete_faces, split_body, split_line | Body translation/copy, corrected XYZ rotation, delete/keep, origin/centroid/coordinate-system scale, signed face offset, triad face translation/rotation, open deletion, patch and fill, parametric plane split and projection split line tested; complex healing, other split tools and face replacement pending |
+| Feature modification | suppress, modify_feature | Active/all/named configuration suppression, dependent unsuppression and extrusion FeatureData edit tested; data-specific edits pending |
+| Helix | helix, variable_helix | Constant pitch/revolutions, height/revolutions, height/pitch, planar spiral readback and variable-pitch height/revolutions regions tested; other variable pitch modes and thread features pending |
+| Geometry queries | curve_point/tangent/derivatives/curvature, edge_length, closest_point, surface_point/normal/derivatives/curvatures, surface_intersections, curve_surface_intersections | Analytic curvature, higher spline derivatives, sphere pole normal, bounded cylinder intersections and periodic curve hits tested; arbitrary freeform and degeneracies not exhaustive |
+| Finite topology | contains_point, face_normal, edge_face_intersections, face_face_intersections, ray_intersections, classify_point | Finite faces, oriented annular normals, multi-body ray hits/topology, box/annular solid point classification tested; coincident overlap, grazing and complex classification limitations per audit |
+| Object lifetime | compat.PersistentReference (from_bytes, same_as, resolve), safe_entity; native Copy | Rebuild and save/reopen tested; reacquire derived curves/surfaces after topology changes |
+| Provenance | geometry.Tracker | Explicit body/face/edge/vertex labels; split/merge/copy tested; rebuild may lose labels |
+| Assembly/drawing | components, mates, BOM, transform_component, views, add_sheet, activate_sheet, export | Existing-configuration insertion, free occurrence transform, BOM exclusion, distance/angle/parallel/perpendicular mates, positioning-only and initial limit-mate geometry, custom sheets, view scale/configuration and PDF page counts tested; limit motion and lock-rotation enforcement not verified, other advanced mates and drawing modes pending |
+| Sheet metal | base_flange | Closed planar, symmetric/reverse thickness, open L-profile and allowance/deduction readback tested; intermittent volume discrepancy in combined regression recorded in audit; relief, flat-pattern effects and edge flanges pending |
+| Specialized operations | native COM only | Weldments, molds, threads, replace face, etc. |
+
+Do not cache transient B-Rep proxies across modeling operations. Use the existing compat helpers or
+native independent copies, depending on whether current topology or old geometry is needed.
+Tracking is opt-in: native operations propagate labels without automatic global tagging.
+A passing basic test does not imply that every native feature option or geometric degeneracy is supported.
+
+Explicit `Model.mass_properties` uses IMassProperty2 with empty selection,
+body scope, hidden inclusion, coordinate system and accuracy. Part body
+enumeration accepts include_hidden=True. Native mass-property interaction
+with selection/body lifetime has caused process exits; see audit Batch 9.
+
+Configuration management supports regular configuration creation, activation,
+listing and inactive deletion; Dims.set/get_values and existing Globals.set
+support explicit configuration scopes (see Batch 10 for restrictions).
+Multi-configuration dimension reads switch configurations and restore the
+original; reacquire geometry proxies afterwards. Explicit-unit numeric global
+literals return SI independently of document units.
+
+Circular profile sweep (sweep/surface_sweep with profile=None and
+circular_diameter) verified on straight paths and quarter-circle arcs;
+straight-path cut verified. Nondefault normal-end loft weights change
+actual geometry; native circular cap approximation and box error are
+recorded in Batch 16.

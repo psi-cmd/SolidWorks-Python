@@ -42,6 +42,13 @@ coordinates** `(x, y)` in metres; entities are placed exactly (no snapping).
 | `s.arc(center, start, end, clockwise=False)` | Arc |
 | `s.polyline(points, close=True)` | Connected lines |
 | `s.point(p)` | Sketch point |
+| `s.spline(points, natural=True)` | Interpolating spline |
+| `s.ellipse(center, major, minor)` | Ellipse by axis endpoints |
+| `s.polygon(center, vertex, sides, inscribed=True)` | Regular polygon |
+| `s.project(items, chain=False, inner_loops=False)` | Native Convert Entities projection |
+| `s.constrain(items, kind)` | Geometric sketch relation by native enum or name (e.g. horizontal, tangent, coincident) |
+| `s.offset(items, distance, both=False, chain=False, construction=False, dimensions=False)` | Native sketch offset; returns new segments |
+| `s.to_sketch(point)` / `s.to_model(point)` | Convert between model and sketch coordinates |
 
 After the block, `s.feature` is the sketch feature; pass `s` (or any sketch feature) to the feature
 methods.
@@ -50,15 +57,153 @@ methods.
 
 | Method | Creates |
 |---|---|
-| `extrude(sketch, depth, reverse=False, both=False, merge=True, draft=0)` | Boss-extrude (`both`: mid-plane) |
-| `cut(sketch, depth=None, reverse=False, both=False)` | Cut-extrude; `depth=None` cuts through all |
-| `revolve(sketch, angle=None, cut=False)` | Revolve around the sketch's centerline (full turn by default) |
-| `fillet(edges, radius)` | Constant-radius fillet |
-| `chamfer(edges, distance, angle=None)` | Distance-angle chamfer (45° by default) |
+| `extrude(sketch, depth=None, reverse=False, both=False, merge=True, draft=0, draft2=None, *, until=None, offset=0, translate=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Boss-extrude |
+| `cut(sketch, depth=None, reverse=False, both=False, draft=0, draft2=None, *, until=None, offset=0, translate=False, flip=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Cut-extrude; default through all |
+| `revolve(sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center")` | Revolve around sketch centerline or explicit axis |
+| `offset_plane(reference, distance)` | Signed normal offset reference plane |
+| `reference_plane(references)` | One to three (entity, native constraint, SI value) tuples |
+| `sweep(profile, path, *, cut=False, merge=True, guides=None, twist=0, thickness=None, thickness2=None, wall="center", keep_normal=False)` | Solid sweep or sweep cut |
+| `loft(profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None)` | Ordered profile loft or loft cut |
+| `rib(sketch, thickness, *, both=True, reverse=False, reverse_material=False, normal=False)` | Rib from an open profile |
+| `polyhedron(faces, *, name=None)` | Native planar B-Rep solid |
+| `combine(bodies, operation="add", main=None)` | Native Boolean add, intersect or subtract |
+| `mirror(features, plane, merge=True, geometry=False)` | Feature mirror |
+| `linear_pattern(features, direction, count, spacing, reverse=False, geometry=False, *, direction2=None, count2=1, spacing2=0, reverse2=False, seed_only2=False, skip=None)` | One/two-direction feature pattern |
+| `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, skip=None)` | Circular pattern by total span or increment |
+| `fillet(edges, radius, *, propagate=True)` | Uniform radius or one constant radius per edge |
+| `face_fillet(first, second, radius=None, *, center=None, propagate=True)` | Face fillet or full round with center face set |
+| `chamfer(edges, distance, angle=None, *, distance2=None)` | Distance-angle (45° default) or two distances |
 | `shell(faces, thickness, outward=False)` | Hollow the part, removing the given faces |
+| `thin_extrude(sketch, depth, thickness, *, cut=False, reverse=False, merge=True, wall="center", thickness2=None)` | Thin-wall boss/cut; wall="two_side" uses independent wall thicknesses |
+| `base_flange(sketch, thickness, bend_radius, *, k_factor=0.5, symmetric=False, reverse=False, depth=None, bend_allowance=None, bend_deduction=None)` | Sheet metal base; open profile uses depth |
 
 `edges` and `faces` can be a single entity, a list or a [query](04-model-api.md#faces-and-edges)
 (`model.edges.parallel(Z)`). Each method returns the new feature.
+
+For both extrusion and cut, draft angles are signed radians: zero disables draft, positive
+narrows the extruded (or removed) profile away from the sketch, and negative widens it.
+`reverse` changes direction 1 independently of draft. With `both=True`, finite depth is
+the total depth, split equally; omit `draft2` to use the same angle on both sides, or set it
+explicitly (including zero) for the opposite side. `draft2` requires `both=True`.
+If `depth2` is supplied with `both=True`, depth and depth2 instead specify
+independent depths for directions 1 and 2. `direction` accepts a linear reference.
+`start=face_or_plane` or `start_offset` (signed metres) sets the starting plane.
+`bodies` selects the explicit feature scope (None retains automatic scope).
+
+For surface termination, pass `until=face_or_plane` instead of a finite depth or `both=True`.
+An offset of zero ends at the surface; a positive offset stops short and a negative offset
+extends past it (a cut cannot remove material outside its body). `translate=True` translates
+the end surface rather than making a normal offset. `cut(flip=True)` removes the outside of
+the profile, independently of `reverse`.
+`end="vertex"` with `until=point_or_vertex` terminates at the point. Offset and
+translate are for surface termination only. Merge is a boss-only setting;
+passing merge=False to a cut-style sweep/loft/revolve/thin_extrude is an error.
+
+For revolve, `both=True` with no `angle2` uses a symmetric total angle; with `angle2` the
+two angles are independent. Angles are in radians. Pattern counts include the seed.
+Cut additionally accepts `end="through_next"` without depth or until. Thin-wall revolve and sweep use thickness in metres; wall="two_side" accepts thickness2. Normal-to-profile loft ends use start_normal/end_normal, and optional positive native tangent weights for boss lofts. Pattern skip accepts native SkippedItemArray indices.
+
+For subtraction, pass the tool bodies as `bodies` and the retained target as `main`.
+
+### Spatial sketches and direct geometry
+
+Use `with model.sketch3d() as path:` for model-space triples in metres.
+Spatial sketches provide line, centerline, polyline, point and spline; planar-only
+methods are not available. Sweep paths and guide curves can be spatial sketches.
+
+```python
+with model.sketch(model.planes.front) as profile:
+    profile.circle((0, 0), 3 * mm)
+with model.sketch3d() as path:
+    path.line((0, 0, 0), (0, 0, 30 * mm))
+model.sweep(profile, path)
+```
+
+For algorithmic geometry, `model.polyhedron(faces)` accepts a closed shell of ordered
+outward-facing planar polygons. It creates an exact native B-Rep feature rather than
+a mesh or a sketch-based feature tree. The lower-level `swpy.geometry.planar_body(model, faces)`
+returns a temporary solid; `swpy.geometry.insert_body(model, body)` inserts it into the document.
+
+### Temporary geometry and sheets
+
+`swpy.geometry.boolean(target, tool, operation="subtract")` returns a list of temporary
+bodies (add/intersect/subtract), without modifying the inputs or the feature tree.
+`translated(body, sw, vector)`, `rotated(body, sw, axis, angle, origin=(0,0,0))`
+and `transformed(body, native_transform)` also return temporary copies.
+Insert only the final results with `insert_body`.
+
+Geometry queries: `curve_point(curve,t)`, `curve_tangent(curve,t)`, `edge_length(edge)`,
+`closest_point(entity,point)`, `surface_point(surface,u,v)`, and
+`surface_intersections(first,second)`. Parameters use native curve/UV units, not a
+normalized 0..1 domain. Surface intersections concern underlying surfaces, not trimmed faces.
+
+| Method | Creates |
+|---|---|
+| `surface_extrude(sketch, depth, *, reverse=False, both=False, depth2=None, direction=None, start=None, start_offset=0)` | Sheet from open or closed curves |
+| `surface_revolve(sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None)` | Revolved sheet |
+| `surface_sweep(profile, path, *, guides=None, twist=0, keep_normal=False)` | Swept sheet |
+| `surface_loft(profiles, *, guides=None, closed=False, start_normal=False, end_normal=False)` | Lofted sheet |
+| `planar_surface(boundaries)` | Planar sheet |
+| `fill_surface(boundaries, *, resolution=2, continuity=None, faces=None, constraints=None, optimize=False, merge=False, solid=False)` | Filled sheet; explicit continuity uses boundary edges |
+| `surface_offset(surfaces, distance, *, reverse=False)` | Normal-offset sheet |
+| `surface_extend(edges, distance=None, *, linear=False, until=None)` | Extend sheet edges by distance or to point |
+| `surface_cut(surface, *, reverse=False, keep_piece=-1, bodies=None)` | Cut solids using a sheet or plane |
+| `surface_trim(tool, keep_points, *, mutual=False, sew=False, view="*Isometric")` | Parametric trim; model-space interior points (m) identify visible regions to retain; view=None uses the current view |
+| `surface_untrim(entities, *, face_edges="internal", edge_mode="extend", distance=0, merge=True, trim_opposite=False)` | Restore surface boundaries or fill holes |
+| `ruled_surface(edges, length, *, mode="normal", direction=None, reverse=False, alternate_face=False, sew=False)` | Tangent, normal, or vector-swept ruled sheet |
+| `knit(surfaces, *, solid=False, merge=True, tolerance=1e-5)` | Knit selected sheets |
+| `thicken(surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None)` | Solid or cut thickening of sheets |
+
+Thicken direction uses the native 0/1/2 side setting. On a planar sheet the
+two-sided mode (2) uses the supplied thickness on each side. Explicit fill
+continuity accepts "contact", "tangent", or "curvature", either globally or
+per edge. See the completeness audit for validated cases and remaining modes.
+
+Differential queries: `curve_derivatives(curve,t,order=2)` returns the point and
+parameter derivatives; `curve_curvature(curve,t)` returns unsigned curvature (1/m).
+`surface_normal(surface,u,v)` returns the underlying surface normal, which can differ
+in orientation from the topological face normal.
+
+### Reference lifetime and topology tracking
+
+Choose the mechanism that matches the intended semantics. A raw edge/face/curve
+can become invalid when the model changes.
+
+* `swpy.compat.safe_entity(edge)` retains a surviving current topological entity across rebuilds.
+* `PersistentReference(doc, edge)` resolves the current entity explicitly.
+  Store `ref.bytes` and use `PersistentReference.from_bytes(reopened_doc, data)` to rebind
+  to the same saved document. Use `ref.same_as(other)` for native ID comparison in one document.
+* `edge.GetCurve().Copy()`, `face.GetSurface().Copy()` and `body.Copy()` capture independent
+  geometry; they do not follow later changes to the source geometry.
+* `swpy.geometry.Tracker(sw, name)` marks selected topology explicitly. The kernel propagates
+  labels through copy and Boolean operations; ordinary modeling does not tag anything automatically.
+
+```python
+from swpy import geometry as geo
+tracker = geo.Tracker(sw, "my-operation")
+tracker.set(face, 201)
+results = geo.boolean(body, tool, "subtract")
+successors = tracker.find(results, 201, kind="face")
+```
+
+Tracking definitions with the same name share a cookie within a SOLIDWORKS process.
+`set(entity,id)` replaces the label for that definition; `ids(entity)` returns all
+inherited labels, `find(bodies,id,kind)` finds every successor (body/face/edge/vertex),
+and `remove(entity)` removes the labels for this definition. Split results can share
+an ID and merged results can inherit several IDs. Tracking IDs are not persistent
+document identities and can disappear during rebuild.
+
+`geo.curve_surface_intersections(surface, curve, bounds=None)` returns a list of
+`(point_xyz, curve_parameter, surface_uv)` tuples. Use a live, already trimmed curve,
+or provide two distinct model-space endpoints as `bounds=((x1,y1,z1),(x2,y2,z2))`
+to trim it first. The parameters refer to the intersected curve. Empty results mean
+successful evaluation without intersections; native failure raises `FeatureError`.
+This intersects the underlying surface, not the trimmed topological face.
+
+For finite topology, use `geo.contains_point(face, point, tolerance=1e-8)`,
+`geo.edge_face_intersections(edge, face)`, and `geo.face_face_intersections(first, second)`.
+The last returns independent copied curves from temporary sheet intersections; coincident
+areas and isolated point contacts are not represented. All tolerances are in metres.
 
 ```python live
 tpl = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplatePart)
@@ -141,3 +286,300 @@ print(drawing.export(os.path.join(out, "plate.pdf")))
 
 `model.is_part`, `model.is_assembly`, `model.is_drawing` and `model.path` tell you what you are working
 on; assembly and drawing methods raise `TypeError` on the wrong document type.
+
+### Additional sketch and feature modes
+
+`Sketch.slot(start, end, width, *, dimension=False, mode="straight", third=None, clockwise=False)`
+uses sketch-space metres. The center mode takes midpoint and cap centre;
+center_arc takes arc centre, first cap centre and third=second cap centre;
+three_point_arc takes cap centres and third=point on the centreline arc.
+Width is the total slot width. Centerline length, not overall end-to-end length,
+is the native contract used here.
+
+`Model.delete_faces(faces, mode="delete")` supports delete, patch and fill.
+`face_fillet(first, second, radius)` uses face sets; for a full round, omit radius
+and pass center=middle_face_set. Sweep keep_normal selects the native constant
+normal mode; twisted/guide combinations and surface variants still need tests.
+
+Open-profile base flange uses depth in metres and reverse controls extension
+direction; closed profiles use reverse for thickness direction on this version.
+Explicit bend_allowance or bend_deduction replaces K-factor calculation.
+The completeness audit records the verified combinations and remaining issues.
+
+### Additional dimension, trimming and geometry modes
+
+`Sketch.dimension(..., driven=True)` creates a measured reference dimension;
+do not supply value. Sketch contexts restore previous edit flags on exit and
+reject nested active-sketch editing. `Sketch.trim_picks(picks, mode="corner")`
+takes two sketch-space picks on retained portions. Inside/outside modes take
+two boundary picks followed by crossing-segment picks.
+
+`geometry.bspline_curve(..., periodic=True)` and
+`geometry.bspline_surface(..., periodic_u=True, periodic_v=False)`
+accept native periodic knot vectors (no repeated seam control point, first
+knot multiplicity 1, end multiplicity degree+1), or generate uniform ones.
+Separate U/V periodic surface cases and periodic rational/nonrational curves
+are tested; see the audit for unverified combinations.
+
+`Model.scale(factor, about="coordinate_system", coordinate_system=cs)`
+scales about a selected native coordinate system.
+`Model.helix(sketch, pitch=None, revolutions=None, *, height=None, spiral=False, ...)`
+takes exactly two of pitch, height and revolutions. Planar spiral takes pitch
+and revolutions. Fill continuity expands a scalar mode into a native integer
+array; cylindrical rim G1 sampled normals verified, G2 not independently proven.
+
+### Selected sketch definition, power trim and variable-pitch helices
+
+`Sketch.trim_picks` also accepts two_entities (target pick then limiting
+segment pick), entity_point (one point), and entities (one or more power-trim
+picks). Together with closest trim, all seven native modes have basic tests.
+
+`Sketch.fully_define(items=None, datum=None, horizontal_datum=None,
+vertical_datum=None, relations=1023, dimensions=True,
+horizontal_scheme="baseline", vertical_scheme="baseline",
+horizontal_placement="below", vertical_placement="left")` supports selected
+entities, chain/baseline/ordinate schemes and independent datum references.
+Default datum is the origin sketch point identified by feature type.
+Returns whether the entire sketch is fully constrained, even with items set.
+
+`Model.variable_helix(sketch, first_pitch, first_diameter, regions,
+clockwise=True, reverse=False, start_angle=0)` takes cumulative
+(height, diameter, revolutions) regions following the initial region at
+zero height/revolutions. Lengths are metres, angles radians. Uses native
+Height-and-Revolution variable-pitch mode.
+
+`Model.suppress(features, suppressed=True, configurations=None,
+dependents=False)` selects active configuration (None), all ("all"), or
+named configuration(s). dependents=True is for unsuppression only.
+
+Curved underlying-surface projection is not guaranteed exact: see audit
+Batch 5 for cylinder probe and branch/approximation limitations.
+
+### Parametric projection and additional reference/direct editing modes
+
+`Model.projected_curve(sketch, faces, reverse=False, view="*Isometric")`
+creates a native sketch-on-face projected reference curve. The default view
+is part of the selection protocol; reverse follows the sketch normal.
+Planar and cylindrical geometry and parent-depth changes are verified after
+saving/reopening a disposable part. **Native limitation in SW 2026 SP4.1:**
+after rebuild, IReferenceCurve.GetSegments/GetFirstSegment may return None
+despite a positive segment count and no feature error. Saving/reopening
+restores access in tested cases. Do not automatically save/reopen user
+documents; AccessSelections on rebuilt projection data caused a native
+process exit in a probe. See C03 in the audit.
+
+`geometry.project_point(app, point, surface, direction)` projects a single
+point along a directed ray and returns coordinates or None (no forward hit).
+This is an underlying-surface query, not finite-face clipping.
+`geometry.project_curve` remains a native approximate projection on curved
+surfaces, with no guaranteed branch or tolerance; do not assume exactness.
+
+`Model.reference_points(..., kind="edge_center")` means the centre of a
+circular edge, not an arbitrary edge midpoint. The reference_points API
+rejects missing native feature results.
+
+`Model.coordinate_system(origin_ref=point, x_axis=line1, y_axis=line2)`
+creates an associative coordinate system; axes accept native entities or
+entity lists. Numeric origin/rotation and reference mode are exclusive.
+
+`Model.move_faces(faces, translation=(dx,dy,dz))` translates selected faces.
+`Model.move_faces(faces, rotation=(ax,ay,az), origin=(x,y,z))` rotates them
+using the native triad. Distances are metres and angles radians.
+
+### Temporary directed projection, trimmed sheets and knitting
+
+`geometry.project_curve(app, curve, surface, direction, tolerance=1e-6)`
+uses directed native point projection and adaptive cubic B-spline fitting.
+Tolerance is in metres; each fitted span checks five additional interior
+samples. This is not a certified global error bound, and higher-order
+continuity at joins is not guaranteed. Output parameter 0..1 corresponds
+to normalized source parameter. Missed sampled rays and exhausted max_depth
+raise FeatureError. Omitting tolerance retains the native approximate mode.
+Cylinder tests compare 201 independent samples against analytic ray hits.
+
+`geometry.trimmed_sheet(surface, curves, tolerance=1e-6)` accepts a single
+ordered closed loop of curves already on the surface. Planar and cylindrical
+patches tested; holes/multiple loops are not supported.
+`geometry.knit_sheets(app, sheets, tolerance=1e-6)` knits copies and returns
+all resulting bodies. Tested native option 1 returns a sheet even for a
+closed six-face shell; do not assume a solid. Temporary thickening direction
+0/1/2 is verified on planar sheets; 2 uses the supplied thickness on both sides.
+
+### Solid knitting and configuration insertion
+
+`geometry.knit_sheets(app, sheets, mode="sheet", tolerance=1e-6)`
+also accepts mode="solid" (requires solids) and mode="either" (solid or
+sheet). Closed six-face shell and open-sheet cases tested. All modes
+operate on copies. A finite B-spline is accepted by wire_body even if the
+native trimmed flag is false.
+
+`Model.add_component(path, at=(0,0,0), config="Alt")` selects an existing
+source configuration rather than creating a new configuration. Unknown
+configuration names are rejected. Source initially open/closed cases are
+tested. Model.batch restores prior feature-tree and graphics-update flags
+on exit, including nested exceptions.
+
+### Mass properties, component transforms and multiple drawing sheets
+
+`Model.mass_properties(items=None, include_hidden=True, coordinate_system=None,
+accuracy="medium")` uses IMassProperty2 with SI units and explicit recalculation.
+Accuracy accepts lower/medium/higher. Clear the selection before calling;
+this method does not modify selection. Use current body references after
+topology changes. See audit Batch 9 for native selection/lifetime process
+exit evidence. Legacy Model.mass retains its previous implementation.
+
+`Model.bodies(include_hidden=True)` includes hidden part bodies; assembly
+enumeration semantics are unchanged. `Model.bom(include_excluded=True)`
+includes occurrences explicitly excluded from BOM (suppressed occurrences
+remain excluded). This is a computed BOM, not a native BOM table.
+`Model.transform_component(component, transform)` applies an absolute
+assembly-space IMathTransform to an unfixed, unsuppressed component and
+returns its actual solved transform; mates may constrain the result.
+
+`drawing.add_sheet(name, (width,height), scale=(1,1), first_angle=False,
+template=None)` creates and activates a custom-size sheet in metres.
+`drawing.activate_sheet(name)` switches sheets. add_view accepts scale and
+config; view scale is verified, alternate config and custom sheet format
+need further tests. `drawing.export(path, sheets=["Second"])` selects PDF
+pages explicitly; all_sheets=False exports the active sheet when sheets
+is omitted. Actual all/current/specified page counts tested.
+
+### Configuration management and scoped parameter editing
+
+Use `model.add_configuration("Alt", activate=False)`,
+`model.activate_configuration("Alt")`, `model.configurations()` and
+`model.active_configuration`. `delete_configuration(name)` explicitly deletes
+an inactive configuration; it refuses the active configuration.
+
+`model.dims.set(name, value, configurations=None)` selects the active
+configuration by default, "all" for all, or a name/list for specified ones.
+`model.dims.get_values(name, configurations="all")` reads a dictionary of
+SI values, switching configurations and restoring the original. This avoids
+native inactive GetSystemValue3 false-zero results. Switching may invalidate
+existing feature/body/face/edge references. Save feature names before
+switching; `model.modify_feature(feature_name, callback)` reacquires the
+feature in the current configuration. It does not imply a configuration-only
+FeatureData edit; use explicit Dims.set for dimension scope.
+
+`model.globals.set(name, value, configurations=["Alt"])` updates an existing
+global; activate a target configuration first. Create globals with ordinary
+assignment. Explicit numeric unit literals return SI; complex expressions
+retain native evaluated units. Scoped creation and equation error handling
+remain incomplete. Drawing add_view(config=...) was verified against two
+configurations with distinct geometric depth.
+
+### Body rotation and additional mate options
+
+Move/copy-body rotation uses model XYZ angle components in radians, applied
+in Z, Y, X order about the specified model-space origin. The native argument
+mapping is corrected for the observed SW 2026 SP4.1 X/Z reversal. Nonzero
+translation and rotation must be separate features, because combining them
+in the native call silently discards translation. Copy rotation, keep-body
+mode and nonuniform centroid scaling have geometric regressions.
+
+`assembly.mate(a, b, kind="distance", distance=.03, limits=(.02,.04))`
+creates a native limit mate. Angle limits use radians. Initial geometry and
+native limits are verified; the full permitted motion range is not.
+`positioning_only=True` positions components without adding a persistent
+mate and can return None on success. `lock_rotation=True` sets the native
+concentric mate option; do not rely on it to prevent direct API transforms.
+Both SetTransformAndSolve2 and DragOperator permitted axial rotation despite
+the native flag in probes. See Batch 11 of the completeness audit.
+
+### Differential geometry and finite-body ray queries
+
+`geometry.surface_derivatives(surface, u, v, order_u=2, order_v=2)`
+returns a dictionary keyed by derivative orders (du,dv); (0,0) is the
+point. Parameters are native, not normalized. `surface_curvatures`
+returns two signed principal curvatures in ascending order (1/m),
+relative to the underlying surface normal. Under this convention the
+outward sphere has negative curvature. Singular parameterizations raise.
+`face_normal(face, point, tolerance=1e-8)` returns the oriented finite
+face normal at the supplied model-space point (metres), including reversal
+on the inner cylindrical surface of a hole.
+
+`geometry.ray_intersections(model, bodies, origins, directions,
+tolerance=1e-9, topology=False)` uses native finite-body ray intersections.
+Supply one XYZ origin/direction triple per ray; direction is normalized.
+Each result contains body_index, ray_index, flags, point, normal, distance
+and optionally entity. Flags are native swRayPtsResults_e bits (face 1,
+enter 16, exit 32, etc.). Native edge/vertex events may be duplicated with
+zero normals. Returned topology is transient; reacquire after model edits.
+
+`geometry.classify_point(model, body, point, tolerance=1e-8)` returns
+inside, outside or boundary for a solid. It checks closest finite face
+distance, then three native ray directions. Conflicting or ambiguous
+results raise. Box and annular solid examples are verified; this is not
+a certified classifier for all grazing or degenerate geometries.
+
+### Native simple holes and additional shell verification
+
+`model.simple_hole(face, point, diameter, depth=None)` creates a native
+SketchHole on a planar face. Point is a model-space XYZ coordinate on the
+finite face; diameter and depth are metres. None means through all.
+Direct entity selection with ISelectData avoids screen-coordinate picking
+error. Blind and through volumes, axis positions and rebuild are tested.
+This is not a standard Hole Wizard feature.
+
+Shell supports an empty face list for a closed shell, and outward=True
+for external thickening. Both directions for closed shells and outward
+open shell have geometric regressions. Multiple thicknesses remain
+unverified. Thin cuts use the ordinary cut direction convention.
+
+### Multi-thickness shell and parametric body splitting
+
+`model.shell(faces, thickness, outward=False, alternate=[(face, thickness)])`
+creates a native shell with ordered alternate thickness assignments. The
+removed and alternate faces must be distinct. One and two alternate faces
+on an inward open shell have volume/rebuild regressions; other combinations
+and editing existing assignments remain pending.
+
+`model.split_body(cutting_plane)` creates a native Split feature and retains
+all resulting bodies in the current part. The offset plane can be edited
+and the split recomputes. No external part files are saved or consumed.
+Other cutting references have not yet received equivalent regressions.
+
+All four blind thin-wall modes have basic boss and cut volume tests;
+one_side and opposite select opposite sides of the open sketch, and
+two_side accepts separate thickness and thickness2.
+
+### Variable-radius fillet, projection split line and up-to-plane extension
+
+`model.variable_fillet(edge, start_radius, end_radius, middle_radius=...)`
+creates a native variable-radius fillet on one straight edge. The radii
+(metres) refer to GetStartVertex, GetEndVertex and the midpoint respectively.
+The native POINTREF pick requires an unambiguous view; the default isometric
+view and selection checks are used. Two mid-radius cases were verified by
+end cap area and midsection ray hits before and after rebuild. Arbitrary
+control points and multiple/curved edges are not yet exposed.
+
+`model.split_line(sketch, faces, both=False, reverse=False)` projects a
+sketch to divide selected face topology without removing material. The
+default direction is opposite the sketch normal; reverse=True projects
+along it, and both=True projects both ways. Planar circular splits in
+all three modes have area, volume and rebuild regressions.
+
+`model.surface_extend(edges, until_surface=plane, linear=True)` extends
+to a reference surface; distance, until and until_surface are exclusive.
+Plane targets have been tested on planar and cylindrical sheets. General
+nonplanar target faces need additional regression.
+
+### Circular profile sweeps and equation curves
+
+`model.sweep(None, path, circular_diameter=.006)` creates a circular
+profile sweep without a profile sketch. Use cut=True for a cut, or
+`model.surface_sweep(None, path, circular_diameter=.006)` for a sheet.
+Diameter is metres. Circular mode excludes a separately supplied profile,
+guides, twist, keep_normal and thin-wall options. Straight and quarter
+circle paths have geometric regressions, including straight-path cut.
+
+`s.equation_curve("t", "t*t", "0", "1")` creates a native parametric 2D
+equation-driven curve. Use x="" and y expressed in x for explicit 2D
+curves; in a 3D sketch supply z="..." as the third expression. Expressions
+and bounds are native strings; unlike ordinary sketch coordinates,
+equation coordinates use the document length unit. IPS and MM document
+examples tested. Explicit-unit suffixes are not guaranteed.
+
+Nondefault loft tangent weights 0.5 and 2 have geometric regressions.
+Native freeform lofts can approximate the profile and body box; use
+actual face coordinates when exact end position is needed.
