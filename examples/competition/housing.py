@@ -36,11 +36,12 @@ def in_plane(s, *variants):
     raise ValueError("no point set lies in the sketch plane")
 
 
-# 1. Shell: body 80/76 (ledge 72 x 3 for the internal gear), flange 123 x 2 at a=4, drum 65 with
-#    2 mm walls, hub 24 (22 for the last 10), bore 17 H7 from a tube 21 reaching back to a=46.
+# 1. Shell: body 80, bore 76 x 37 from the flange face (to a=41, where the internal gear sits),
+#    then 65 x 3 to the floor at a=44; flange 123 x 2 at a=4, drum 65 with 2 mm walls,
+#    hub 24 (22 for the last 10), bore 17 H7 from a tube 21 reaching back to a=46.
 profile = [(38, 0), (40, 0), (40, 4), (61.5, 4), (61.5, 6), (40, 6), (40, 46), (32.5, 46), (32.5, 51),
            (12, 51), (12, 70), (11, 70), (11, 80), (8.5, 80), (8.5, 46), (10.5, 46), (10.5, 49),
-           (30.5, 49), (30.5, 44), (36, 44), (36, 41), (38, 41)]
+           (30.5, 49), (30.5, 44), (32.5, 44), (32.5, 41), (38, 41)]
 with housing.sketch(housing.planes.front) as s:
     s.polyline([(r * M, a * M) for r, a in profile])
     s.centerline((0, 0), (0, 0.1))
@@ -84,10 +85,11 @@ with housing.sketch(face_at(Y, 14)[0]) as s:
         s.circle(s.to_sketch(polar(54, 14, 45 + 90 * k))[:2], 1.25 * M)
 housing.cut(s, 10 * M)
 
-# 5. 8 keys 3 wide (8X3 a11) on the inner floor (a = 44), r = 32..36, 3 high into the cavity.
-with housing.sketch(face_at(-Y, 44).largest()) as s:
+# 5. 8 keys 3 wide (8X3 a11) standing 3 high on the a=41 step, r = 33..36 (dia 69 circle);
+#    they go into the internal gear's slots.
+with housing.sketch(face_at(-Y, 41).largest()) as s:
     for k in range(8):
-        corners_ = [polar(r, 44, 45 * k, t) for r, t in [(32, -1.5), (36, -1.5), (36, 1.5), (32, 1.5)]]
+        corners_ = [polar(r, 41, 45 * k, t) for r, t in [(33, -1.5), (36, -1.5), (36, 1.5), (33, 1.5)]]
         s.polyline([s.to_sketch(p)[:2] for p in corners_])
 housing.extrude(s, 3 * M)
 
@@ -121,6 +123,7 @@ with housing.sketch(housing.planes.front) as s:
 rib_hub = housing.rib(s, 1 * M)
 housing.circular_pattern([rib_hub], axis, 4)
 
+housing.save(r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition\housing.SLDPRT")
 mass = housing.mass
 log.update(volume_cm3=mass["volume"] / (10 * M) ** 3,
            abs_mass_g=round(mass["volume"] * 1.05e6, 1),          # ABS ~1.05 g/cm3; table 1 says 64 g

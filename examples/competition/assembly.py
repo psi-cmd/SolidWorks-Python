@@ -2,8 +2,8 @@
 # Every part is built about its own Y axis (a = axial position, r = radius, mm), so mate faces are picked
 # by drawing dimensions in part coordinates. Housing axial position h is the reference:
 #   cover a = h + 51 (cover bosses carry the housing flange, spigots in its counterbores),
-#   internal gear lip on the housing floor h=44 (slots on the 8 keys), carrier plate against the cover
-#   tabs (h=17), carrier support on the pin shoulders, planet shafts bottomed in the carrier's blind holes,
+#   internal gear slotted end on the housing's dia 76 -> 65 step h=41 (8 keys in its slots),
+#   carrier plate against the cover tabs (h=17), carrier support on the pin shoulders, planet shafts bottomed in the carrier's blind holes,
 #   bushings with their flanges on the hub ends, shafts located by circlips on the bushing flanges,
 #   pulley on the input shaft square with washer and nut, oil seal flush in the cover bore,
 #   seal ring on the cover hub shoulder, 4 self-tapping screws through the cover into the housing.
@@ -92,10 +92,10 @@ log = {}
 H = asm.add_component(os.path.join(HERE, "housing.SLDPRT"))            # first component: fixed
 AXIS = cyl(H, 8.5)                                                      # hub bore, the common axis
 
-# --- 11 internal gear: lip face on the floor, slots on the keys
+# --- 11 internal gear: slotted end on the bore step (h=41), the 8 keys in its slots
 G = add("11_internal_gear_z64", 30)
 asm.mate(cyl(G, 37), AXIS, "concentric")
-asm.mate(plane(G, 0, -1), plane(H, 44, -1), "coincident", align="anti_aligned")
+asm.mate(plane(G, 0, -1), plane(H, 41, -1), "coincident", align="anti_aligned")
 asm.mate(right(G), right(H), "parallel")
 
 # --- 2 upper cover: boss tops (a=55) on the housing flange face (h=4)
