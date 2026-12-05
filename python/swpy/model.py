@@ -630,14 +630,15 @@ class Model:
                              until=until, offset=offset, translate=translate, depth2=depth2,
                              end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies)
 
-    def cut(self, sketch, depth=None, reverse=False, both=False, draft=0.0, draft2=None,
+    def cut(self, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=None,
             *, until=None, offset=0.0, translate=False, flip=False, depth2=None,
             end: Literal["surface", "vertex", "through_next"] = "surface", direction=None,
             start=None, start_offset: float = 0., bodies=None) -> "IFeature":
         """Cut-extrude through all or by total depth; positive draft narrows the removed profile.
         Angles are radians; both=True enables an optional opposite-side draft2.
         until/offset select a surface end condition; flip cuts outside the profile.
-        end="through_next" stops at the next boundary.
+        end="through_next" stops at the next boundary. reverse=None (single direction, no until)
+        retries the opposite direction when the sketch normal removes nothing; True/False force it.
         depth2, end, direction, start, start_offset and bodies follow extrude semantics."""
         from swpy import build
         return build.cut(self, sketch, depth, reverse, both, draft, draft2,

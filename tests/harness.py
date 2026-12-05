@@ -3,7 +3,7 @@
 Dev loop:
   * C# changes  -> restart_sw() (the CLR never unloads the add-in DLL), rebuild, start again.
   * Python changes -> SOLIDWORKS started by this harness reads swpy from the repo
-    (SWPY_PACKAGE_DIR), so a new session picks them up after `reload_swpy()`.
+    (SWPY_PACKAGE_DIR), so a running SOLIDWORKS picks them up after `swpy._host.reload_package()`.
 """
 import json
 import os

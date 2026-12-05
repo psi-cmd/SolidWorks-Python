@@ -325,6 +325,19 @@ def test_sketch_shapes(r, kind, expected):
     assert r("shape.mass['volume']/mm**3") == pytest.approx(expected,abs=1)
 
 
+@pytest.mark.parametrize("inscribed,area,box", [
+    (True, 1.5 * math.sqrt(3) * 36, [6, 6 * math.sqrt(3) / 2]),     # corners on r=6: across corners 12
+    (False, 2 * math.sqrt(3) * 36, [6, 12 / math.sqrt(3)]),        # flats on r=6: across flats 12 (nut)
+])
+def test_polygon_inscribed_and_circumscribed(r, inscribed, area, box):
+    # Point (6, 0) on the front plane: a corner when inscribed, the middle of a flat otherwise.
+    r(NEW_PART.format(name="hexpart") + "opened.append(hexpart)\n"
+      f"with hexpart.sketch(hexpart.planes.front) as s:\n    s.polygon((0,0),(6*mm,0),6,inscribed={inscribed})\n"
+      "hexpart.extrude(s,1*mm)")
+    assert r("hexpart.mass['volume']/mm**3") == pytest.approx(area, rel=1e-9)
+    assert r("[v/mm for v in hexpart.bodies()[0].GetBodyBox()][3:5]") == pytest.approx(box, rel=1e-9)
+
+
 def test_rib(r):
     r(NEW_PART.format(name="ribpart") + "opened.append(ribpart)\n"
       "with ribpart.sketch(ribpart.planes.top) as s:\n    s.rect((0,0),100*mm,50*mm)\n"
@@ -336,6 +349,33 @@ def test_rib(r):
       "f=ribpart.rib(s,8*mm)")
     assert r("(f.GetTypeName2(),len(ribpart.bodies()))") == ["Rib",1]
     assert r("(ribpart.mass['volume']-before)/mm**3") == pytest.approx(2828.8887286,abs=.05)
+
+
+def test_cut_direction_found_from_a_plane_beside_the_part(r):
+    # Sketch on a plane 5 mm above a 10 mm block, blind cut 8 mm: only one direction reaches the
+    # block (3 mm of it). Explicit directions are honoured; the default finds the working one.
+    r(NEW_PART.format(name="cutside") + "opened.append(cutside)\n"
+      "from swpy.build import FeatureError\n"
+      "with cutside.sketch(cutside.planes.top) as s:\n    s.rect((0,0),20*mm,20*mm)\n"
+      "cutside.extrude(s,10*mm)\n"
+      "above=cutside.offset_plane(cutside.planes.top,15*mm)\n"
+      "results={}\n"
+      "for rev in (False, True):\n"
+      "    with cutside.sketch(above) as s:\n        s.circle((0,0),3*mm)\n"
+      "    n=len(cutside.features()); v=cutside.mass['volume']\n"
+      "    try:\n        cutside.cut(s,8*mm,reverse=rev); results[rev]=round((v-cutside.mass['volume'])/mm**3,3)\n"
+      "        cutside.doc.EditUndo2(1)\n"
+      "    except FeatureError as e:\n"
+      "        results[rev]=[str(e), len(cutside.features())-n, cutside.doc.SelectionManager.GetSelectedObjectCount2(-1)]\n"
+      "with cutside.sketch(above) as s:\n    s.circle((0,0),3*mm)\n"
+      "v=cutside.mass['volume']; n=len(cutside.features())\n"
+      "f=cutside.cut(s,8*mm)\n"
+      "auto=[round((v-cutside.mass['volume'])/mm**3,3), len(cutside.features())-n, f.GetTypeName2()]")
+    results = r("[results[False], results[True]]")
+    failed = [x for x in results if isinstance(x, list)]
+    assert len(failed) == 1 and "other direction" in failed[0][0] and failed[0][1:] == [0, 0]
+    assert [x for x in results if not isinstance(x, list)] == [pytest.approx(84.823, abs=1e-3)]
+    assert r("auto") == [pytest.approx(84.823, abs=1e-3), 1, "ICE"]
 
 
 GEAR_AREA = (

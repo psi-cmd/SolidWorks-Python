@@ -44,7 +44,7 @@ coordinates** `(x, y)` in metres; entities are placed exactly (no snapping).
 | `s.point(p)` | Sketch point |
 | `s.spline(points, natural=True)` | Interpolating spline |
 | `s.ellipse(center, major, minor)` | Ellipse by axis endpoints |
-| `s.polygon(center, vertex, sides, inscribed=True)` | Regular polygon |
+| `s.polygon(center, vertex, sides, inscribed=True)` | Regular polygon; `vertex` lies on the defining circle: a corner when `inscribed=True` (across corners = 2r), the middle of a flat when `False` (across flats = 2r, e.g. a hex nut) |
 | `s.gear(center, module, teeth, *, pressure_angle=20°, addendum=1.0, dedendum=1.25, rotation=0, points=8)` | Closed involute spur gear outline (flank splines, tip and root arcs; no undercut). Internal gear: cut `addendum=1.25, dedendum=1.0` from a ring. The pure outline is `swpy.build.gear_outline` |
 | `s.project(items, chain=False, inner_loops=False)` | Native Convert Entities projection |
 | `s.constrain(items, kind)` | Geometric sketch relation by native enum or name (e.g. horizontal, tangent, coincident) |
@@ -59,7 +59,7 @@ methods.
 | Method | Creates |
 |---|---|
 | `extrude(sketch, depth=None, reverse=False, both=False, merge=True, draft=0, draft2=None, *, until=None, offset=0, translate=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Boss-extrude |
-| `cut(sketch, depth=None, reverse=False, both=False, draft=0, draft2=None, *, until=None, offset=0, translate=False, flip=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Cut-extrude; default through all |
+| `cut(sketch, depth=None, reverse=None, both=False, draft=0, draft2=None, *, until=None, offset=0, translate=False, flip=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Cut-extrude; default through all. `reverse=None` (single direction, no `until`) tries the sketch normal, then the opposite direction if the first removes nothing; `True`/`False` force it |
 | `revolve(sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center")` | Revolve around sketch centerline or explicit axis |
 | `offset_plane(reference, distance)` | Signed normal offset reference plane |
 | `reference_plane(references)` | One to three (entity, native constraint, SI value) tuples |

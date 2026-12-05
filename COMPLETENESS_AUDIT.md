@@ -76,7 +76,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | ID | API | Status | Last | Remaining |
 | --- | --- | --- | --- | --- |
 | S01 P1 | line, centerline, circle, arc, rect, corner_rect, polyline, point | untouched | — | Clockwise major/minor arcs, degenerate endpoints, open polyline, off-origin/other planes. |
-| S02 P1 | spline, ellipse, polygon, equation_curve, gear | partial | B16, B20 | Gear: undercut, profile shift, helical; other equation expressions, equation editing, error recovery, reference/global expressions, changed document units. |
+| S02 P1 | spline, ellipse, polygon, equation_curve, gear | partial | B16, B20, B22 | Gear: undercut, profile shift, helical; other equation expressions, equation editing, error recovery, reference/global expressions, changed document units. |
 | S03 P1 | Sketch3D | untouched | — | Spatial spline, constraints, construction, transforms; spatial arc/circle; 3D dimensions. |
 | S04 P1 | to_sketch / to_model | untouched | — | Offset/rotated planar face, 3D identity, inverse consistency. |
 | S05 P1 | project (SketchUseEdge3) | untouched | — | chain=True, face with holes, multiple selections, transformed sketches. |
@@ -95,7 +95,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | ID | API | Status | Last | Remaining |
 | --- | --- | --- | --- | --- |
 | F01 P0 | extrude | partial | B1 | Remaining end types, negative start offset, assembly options. |
-| F02 P0 | cut | partial | B2 | Cut-specific direction/start/depth2/vertex combinations, multilayer next-boundary, remaining end conditions, assembly options. |
+| F02 P0 | cut | partial | B2, B22 | Direction auto-found when one side removes nothing (B22); cut-specific direction/start/depth2/vertex combinations, multilayer next-boundary, remaining end conditions, assembly options. |
 | F03 P0 | revolve | partial | B2 | Two-side/one-side thin, thin cut, advanced end conditions, external-axis cut variants. |
 | F04 P1 | sweep | partial | B16 | Wall modes, thin cut, path/end alignment, guide/twist, circular profile reverse/bidirectional, complex paths, scope. |
 | F05 P1 | loft | partial | B16 | One-end/asymmetric weights, cut combinations, curvature/vector/guide constraints, analytical weight semantics, exact profile fidelity. |
@@ -636,6 +636,24 @@ surprise (draft sign) is documented correctly in 12-building-models.md.
 Harness note: tests/harness.screenshot (PrintWindow) can return the
 SOLIDWORKS logo instead of the GPU viewport when the window is not in
 front; IModelDocExtension.SaveAs3 to .jpg renders the view reliably.
+
+### Batch 22 — rt45 (gearbox batch C: small parts)
+
+examples/competition/batch_c.py: oil seal, circlip 12, screw ST3.5x12,
+washer 8, nut M8 (drawing values). One body each, no feature errors,
+rebuild True; seal, washer and nut volumes equal hand values exactly,
+screw within 0.2%. Mass vs table: circlip 0.60/0.52, screw 1.30/1.19,
+washer 1.33/1, nut 4.24/4 g; rubber parts' table "1" is a placeholder.
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F02 | Screw recess sketched on a plane beside the head: a blind cut along the sketch normal removed nothing and failed. cut(reverse=None) (new default; single direction, no until) tries the sketch normal, then the opposite direction; explicit True/False are honoured and fail cleanly ("try the other direction (reverse)", no feature, nothing selected). cut_direction_found_from_a_plane_beside_the_part: exactly one explicit direction fails, the other and the default both remove 84.823 mm3. | When both directions remove material the sketch normal wins (not chosen by intent). |
+| S02 | polygon(inscribed=False) produced the same polygon as True: native CreatePolygon always takes its point as a corner, so a nut "12 across flats" came out 12 across corners. inscribed=False now treats the point as the middle of a flat and passes the computed corner. polygon_inscribed_and_circumscribed: hexagon areas 93.531 / 124.708 mm2 x 1 mm and bounding boxes exact (rel 1e-9); sides validated. | Polygon rotation is set by the point only. |
+
+Runtime rt45: hashes verified, registered, SOLIDWORKS restarted; on rt45:
+changed live cases and the cut plate chain 13/13; offline 66/66. Dev-mode
+iterations used `swpy._host.reload_package()` after edits (harness
+docstring corrected: it named a non-existent reload_swpy()).
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

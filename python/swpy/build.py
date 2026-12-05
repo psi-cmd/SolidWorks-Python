@@ -253,7 +253,18 @@ class Sketch:
         return self._add(self._sm.CreateEllipse(*center, 0, *major, 0, *minor, 0), "ellipse")
 
     def polygon(self, center, vertex, sides, inscribed=True):
-        """Regular polygon; vertex is a point on the defining circle."""
+        """Regular polygon around center; `vertex` lies on the defining circle.
+
+        inscribed=True: the corners lie on the circle (vertex is a corner, across-corners = 2r).
+        inscribed=False: the circle touches the flats (vertex is an edge midpoint, across-flats = 2r,
+        e.g. a hex nut). Native CreatePolygon always treats its point as a corner, so the corner is
+        computed here."""
+        if not isinstance(sides, int) or sides < 3:
+            raise ValueError("sides must be an integer >= 3")
+        if not inscribed:
+            dx, dy = vertex[0] - center[0], vertex[1] - center[1]
+            k, c, s = 1 / math.cos(math.pi / sides), math.cos(math.pi / sides), math.sin(math.pi / sides)
+            vertex = (center[0] + k * (dx * c - dy * s), center[1] + k * (dx * s + dy * c))
         segments = self._sm.CreatePolygon(*center, 0, *vertex, 0, sides, inscribed)
         if not segments:
             raise FeatureError("sketch polygon failed")
@@ -709,7 +720,7 @@ def _surface_end(doc, until, depth, both, offset):
     return e.swEndCondOffsetFromSurface if offset else e.swEndCondUpToSurface
 
 
-def cut(model, sketch, depth=None, reverse=False, both=False, draft=0.0, draft2=None,
+def cut(model, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=None,
         *, until=None, offset=0.0, translate=False, flip=False, depth2=None,
         end: Literal["surface", "vertex", "through_next"] = "surface", direction=None,
         start=None, start_offset: float = 0., bodies=None):
@@ -717,6 +728,8 @@ def cut(model, sketch, depth=None, reverse=False, both=False, draft=0.0, draft2=
 
     Positive draft narrows, negative widens (radians). draft2 overrides the opposite side.
     until/offset/translate work as in extrude; flip removes material outside the profile.
+    reverse=None tries the sketch normal, then the opposite direction when the first one removes
+    nothing (a sketch on a plane beside the part); True/False force one direction.
     """
     if (draft2 is not None or depth2 is not None) and not both:
         raise ValueError("draft2/depth2 require both=True")
@@ -729,7 +742,6 @@ def cut(model, sketch, depth=None, reverse=False, both=False, draft=0.0, draft2=
     if translate and not offset:
         raise ValueError("translate requires a nonzero offset")
     doc = model.doc
-    t0, start_value, start_flip = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
     e = _c.swEndConditions_e
     dual = both and (depth is None or draft2 is not None or depth2 is not None)
     second = draft if draft2 is None else draft2
@@ -739,17 +751,25 @@ def cut(model, sketch, depth=None, reverse=False, both=False, draft=0.0, draft2=
         end_type = e.swEndCondMidPlane if both and not dual else e.swEndCondBlind
     d1 = (depth or 0.0) / 2 if dual and depth2 is None else depth or 0.0
     d2 = depth2 if depth2 is not None else d1 if dual else 0.
-    if until is not None:
-        end_type = _extrusion_end(doc, until, depth, both, offset, translate, end)
-        d1 = abs(offset)
-    elif offset or translate:
+    if until is None and (offset or translate):
         raise ValueError("offset/translate require until")
-    feature = doc.FeatureManager.FeatureCut4(
-        not dual, flip, reverse, end_type, end_type if dual else 0,
-        d1, d2, draft != 0, dual and second != 0,
-        draft < 0, dual and second < 0, abs(draft), abs(second) if dual else 0,
-        offset < 0, False, translate, False, False, True, bodies is None, True, True, False, t0, start_value, start_flip, False)
-    return _check(feature, "cut", "is the sketch closed and does it overlap the part? try reverse=True")
+    directions = [bool(reverse)] if reverse is not None or both or until is not None else [False, True]
+    for rev in directions:
+        t0, start_value, start_flip = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
+        if until is not None:
+            end_type = _extrusion_end(doc, until, depth, both, offset, translate, end)
+            d1 = abs(offset)
+        feature = doc.FeatureManager.FeatureCut4(
+            not dual, flip, rev, end_type, end_type if dual else 0,
+            d1, d2, draft != 0, dual and second != 0,
+            draft < 0, dual and second < 0, abs(draft), abs(second) if dual else 0,
+            offset < 0, False, translate, False, False, True, bodies is None, True, True, False, t0, start_value, start_flip, False)
+        if feature is not None:
+            break
+    if feature is None:
+        doc.ClearSelection2(True)
+    return _check(feature, "cut", "is the sketch closed and does it overlap the part?"
+                  + ("" if len(directions) > 1 else " try the other direction (reverse)"))
 
 
 def _thin_wall(thickness, thickness2, wall):
