@@ -703,9 +703,11 @@ internal gear tooth zones (sun 6.8, internal 34.7 mm3 per planet) with the carri
 
 Gearbox neighbour analysis (examples/competition/neighbours.py, report neighbours.md): parts grouped by
 motion (stationary, input, carrier, 4 planets); all 25 contacts between groups are journals, thrust faces,
-the seal lip or gear meshes except the 4 planet tooth ends on the internal gear's dia 60 shoulder (the
-planet stage's +Y stop in the core-first reading, stationary on turning) and the output circlip in the
-outer cover bushing (0.3 mm stack). Every moving group has -Y and +Y stops, radial support and a drive.
+the seal lip or gear meshes, except the output circlip in the outer cover bushing (0.3 mm stack). The
+planet tooth ends on the internal gear's dia 60 x 1 lip were first flagged (turning on stationary), then
+re-derived and accepted as the stage's designed thrust face: the drawing shows the lip unambiguously
+inside the dia 62 tooth tips with no other use, and the other candidate stops are 2.3 mm (sun) and
+3.8 mm (support) away. Every moving group has -Y and +Y stops, radial support and a drive.
 Designed floats read as gaps: planet stage 0.4 to the output circlip, planets 0.5 under the support, cover
 tabs 0.5 above the carrier. The 0.1 mm input circlip to sun gap is inside one rigid group, not a running gap.
 

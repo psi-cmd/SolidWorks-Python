@@ -4,7 +4,8 @@
 #   2. the parts grouped by how they move in service (one rigid body each); every contact between two
 #      groups must be a designed running interface - a journal (shaft in bushing), a thrust face, a seal
 #      lip or a gear mesh - and the housing and cover may touch the turning parts only through the
-#      bushings, the seal and the internal gear's teeth;
+#      bushings and the seal; the internal gear (the reaction member of the gear train, not housing)
+#      through its teeth and, for the planets only, its dia 60 lip;
 #   3. closure: each moving group needs a stop in -Y and +Y (axial) and a radial support; each part
 #      needs the same against its neighbours plus a lock against turning (keys, splines, flats, a press
 #      fit or a thread). A missing stop is reported with the nearest gap in that direction (end float).
@@ -108,9 +109,14 @@ def interface(s, o, fs, fo):
     return None
 
 
-# housing-side parts a turning part may touch, and how (the internal gear only through its teeth)
+# Stationary parts a turning part may touch, and how; "kind:prefix" limits a kind to one partner.
+# The internal gear's dia 60 x 1 lip (a=7..8, 1 mm inside the dia 62 tooth tips) is the planet stage's
+# thrust face towards the floor: the drawing gives it no other use (the dia 58 support passes inside it
+# and it is no relief groove), it lies on the ring swept by the planet tooth ends (r=30..31), and it is
+# the only stop near that side (sun to carrier 2.3 mm, support to housing 3.8 mm). With the output
+# shaft up, as the reducer sits under a pulsator washer's tub, the stage's weight rests on it.
 ALLOWED_STATIONARY = {"04_bushing": ("journal", "thrust"), "06_oil_seal": ("seal lip",),
-                      "11_internal_gear": ("gear mesh",)}
+                      "11_internal_gear": ("gear mesh", "thrust:09_planet_gear")}
 cross, findings = [], []
 for s, items in sorted(touch.items()):
     for o, fs, fo, r in items:
@@ -120,8 +126,10 @@ for s, items in sorted(touch.items()):
         kind = interface(s, o, fs, fo)
         ok = kind is not None
         st = s if gs == "stationary" else o if go == "stationary" else None
-        allowed = [v for k, v in ALLOWED_STATIONARY.items() if st and st.startswith(k)]
-        if st and not (allowed and kind in allowed[0]):
+        mover = o if st == s else s
+        allowed = [a for k, v in ALLOWED_STATIONARY.items() if st and st.startswith(k) for a in v
+                   if a.split(":")[0] == kind and (":" not in a or mover.startswith(a.split(":")[1]))]
+        if st and not allowed:
             ok, kind = False, (kind or "contact") + " with " + short(st)
         cross.append((gs, go, s, o, desc(fs), desc(fo), kind or r["kind"], ok))
         if not ok:
