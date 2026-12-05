@@ -143,10 +143,11 @@ m.cut(s, 4 * M)
 finish(m, "11_internal_gear_z64", "nylon", 24.113)
 
 # --- 14 input shaft (45 steel, 68 g): 100 long, 8x2 spline 12/10 over 21, circlip grooves dia 11 x 1.2
-#     at 21 and 60.1, square 9 (across flats, within dia 12) 63.8..83, undercut dia 6.5 x 3, M8 to 100.
+#     21..22.2 and 60.2..61.4 (inner walls 38 apart: the housing's bushing stack), square 9 (across flats,
+#     within dia 12) 19 long, 64..83, then 17 to the end: undercut dia 6.5 x 3, M8 to 100.
 m = new_part()
-revolve(m, [(0, 0), (5, 0), (6, 1), (6, 21), (5.5, 21), (5.5, 22.2), (6, 22.2), (6, 60.1), (5.5, 60.1),
-            (5.5, 61.3), (6, 61.3), (6, 83), (3.25, 83), (3.25, 86), (4, 86), (4, 99.5), (3.5, 100), (0, 100)])
+revolve(m, [(0, 0), (5, 0), (6, 1), (6, 21), (5.5, 21), (5.5, 22.2), (6, 22.2), (6, 60.2), (5.5, 60.2),
+            (5.5, 61.4), (6, 61.4), (6, 83), (3.25, 83), (3.25, 86), (4, 86), (4, 99.5), (3.5, 100), (0, 100)])
 with m.sketch(end_face(m, 0)) as s:
     s.circle((0, 0), 7 * M)
     toothed(s, 8, 5, 6, 2)
@@ -154,14 +155,15 @@ m.cut(s, 21 * M)
 with m.sketch(end_face(m, 83)) as s:
     s.circle((0, 0), 7 * M)
     s.rect((0, 0), 9 * M, 9 * M)
-m.cut(s, 19.2 * M)
+m.cut(s, 19 * M)
 finish(m, "14_input_shaft", "steel", 68)
 
 # --- 5 output shaft (45 steel, 89 g): 116 long, square 9 over 45 with M6 (tap drill 5) x 12,
-#     grooves dia 11 x 1.2 at 61.7 and 102.5, 8x2 spline over the last 12.3.
+#     grooves dia 11 x 1.2 whose inner walls are 40 apart (the cover's bushing stack, 36 + 2 x 2 flanges)
+#     and 13.2 from the spline end: 61.6..62.8 and 102.8..104, 8x2 spline over the last 12.
 m = new_part()
-revolve(m, [(0, 0), (5, 0), (6, 1), (6, 61.7), (5.5, 61.7), (5.5, 62.9), (6, 62.9), (6, 102.5), (5.5, 102.5),
-            (5.5, 103.7), (6, 103.7), (6, 115), (5, 116), (0, 116)])
+revolve(m, [(0, 0), (5, 0), (6, 1), (6, 61.6), (5.5, 61.6), (5.5, 62.8), (6, 62.8), (6, 102.8), (5.5, 102.8),
+            (5.5, 104), (6, 104), (6, 115), (5, 116), (0, 116)])
 with m.sketch(end_face(m, 0)) as s:
     s.circle((0, 0), 7 * M)
     s.rect((0, 0), 9 * M, 9 * M)
@@ -172,7 +174,7 @@ m.cut(s, 12 * M)
 with m.sketch(end_face(m, 116)) as s:
     s.circle((0, 0), 7 * M)
     toothed(s, 8, 5, 6, 2)
-m.cut(s, 12.3 * M)
+m.cut(s, 12 * M)
 finish(m, "05_output_shaft", "steel", 89)
 
 # --- 4 bushing (ZQSn5-5-5, 14 g): dia 17 k6 x 13, flange dia 20 x 2, bore dia 12 H9.

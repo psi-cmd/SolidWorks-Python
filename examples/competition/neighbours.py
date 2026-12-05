@@ -8,7 +8,8 @@
 #      through its teeth and, for the planets only, its dia 60 lip;
 #   3. closure: each moving group needs a stop in -Y and +Y (axial) and a radial support; each part
 #      needs the same against its neighbours plus a lock against turning (keys, splines, flats, a press
-#      fit or a thread). A missing stop is reported with the nearest gap in that direction (end float).
+#      fit or a thread). An axial gap up to 0.5 mm to a facing plane counts as a stop with end float;
+#      a missing stop is reported with the nearest gap in that direction.
 # Assembly Y = h - 40 (h: axial distance from the housing's open end): +Y towards the housing floor and
 # the input pulley, -Y towards the cover and the output shaft.
 import os
@@ -145,6 +146,9 @@ def off_axis_self(s, fs):
     return s.startswith("09_planet_gear")
 
 
+FLOAT = 0.5 * M  # an axial gap up to this on a facing plane is end play, not a missing stop
+
+
 def closure(parts, outside):
     """Stops of a set of parts against components for which outside(name) is True."""
     stop = {1: [], -1: []}  # +1: the parts cannot move +Y
@@ -173,7 +177,10 @@ def closure(parts, outside):
         else:
             near = [(dist, short(o)) for s in parts for o, dist, fs in gaps.get(s, [])
                     if outside(o) and axial(fs) == d]
-            out[d] = "free" + (" (gap %.2f to %s)" % (min(near)[0] / M, min(near)[1]) if near else "")
+            if near and min(near)[0] <= FLOAT:
+                out[d] = "float %.2f to %s" % (min(near)[0] / M, min(near)[1])
+            else:
+                out[d] = "free" + (" (gap %.2f to %s)" % (min(near)[0] / M, min(near)[1]) if near else "")
     return out, ", ".join(sorted(set(radial))) or "-", ", ".join(sorted(set(lock))) or "-"
 
 
@@ -194,9 +201,11 @@ for n in names:
     (st, rad, lk) = closure([n], lambda o, n=n: o != n)
     part_rows.append((short(n), group(n), st[-1], st[1], rad, lk))
 
+# tight running gaps across the axis or on curved faces (an axial gap between facing planes is end play)
 near_gaps = sorted((d, short(a), short(b)) for r in rows if r["kind"] == "gap"
                    for a, b, d in [(*r["components"], r["distance"])]
-                   if group(a) != group(b) and d < 0.3 * M)
+                   if group(a) != group(b) and d < 0.3 * M
+                   and not (axial(r["faces"][0]) and axial(r["faces"][1]) == -axial(r["faces"][0])))
 for d, a, b in near_gaps:
     findings.append(f"{a} / {b}: running gap only {d / M:.2f} mm between parts that turn relative to each other")
 

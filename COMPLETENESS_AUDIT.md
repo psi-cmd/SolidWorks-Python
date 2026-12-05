@@ -702,14 +702,20 @@ internal gear tooth zones (sun 6.8, internal 34.7 mm3 per planet) with the carri
 | P0 | IClearanceVerificationMgr.SetComponentsOrFacesToCheck returns (True, 0) for a VARIANT array but registers nothing (GetComponentsOrFacesToCheck None); added to the dispatch-array argument table, now registers both components. | CalculateClearances returned None in every combination tried (CheckClearanceBetween 0/1, threshold 1-50 mm, Faces None or empty; reading CheckClearanceBetween back gave the other value), and afterwards interference detection on the same document returned [] until it was reopened. Not wrapped; neighbours() uses ClosestDistance instead. |
 
 Gearbox neighbour analysis (examples/competition/neighbours.py, report neighbours.md): parts grouped by
-motion (stationary, input, carrier, 4 planets); all 25 contacts between groups are journals, thrust faces,
-the seal lip or gear meshes, except the output circlip in the outer cover bushing (0.3 mm stack). The
-planet tooth ends on the internal gear's dia 60 x 1 lip were first flagged (turning on stationary), then
-re-derived and accepted as the stage's designed thrust face: the drawing shows the lip unambiguously
-inside the dia 62 tooth tips with no other use, and the other candidate stops are 2.3 mm (sun) and
-3.8 mm (support) away. Every moving group has -Y and +Y stops, radial support and a drive.
-Designed floats read as gaps: planet stage 0.4 to the output circlip, planets 0.5 under the support, cover
-tabs 0.5 above the carrier. The 0.1 mm input circlip to sun gap is inside one rigid group, not a running gap.
+motion (stationary, input, carrier, 4 planets); every contact between groups is a journal, thrust face,
+seal lip or gear mesh, and every moving group has stops both ways (axial gaps up to 0.5 mm count as end
+float), radial support and a drive. Two readings were corrected on its evidence:
+- The planet tooth ends on the internal gear's dia 60 x 1 lip, first flagged (turning on stationary),
+  were re-derived and accepted as the stage's thrust face: the lip is drawn unambiguously inside the
+  dia 62 tooth tips with no other use, and the other candidate stops are 2.3 mm (sun) and 3.8 mm
+  (support) away.
+- The 0.3 mm output circlip overlap was a modelling error: the shafts' circlip groove inner walls are
+  dimensioned exactly as far apart as their bushing stacks (output 40, input 38) but were modelled 39.6
+  and 37.9 apart, and two circlips sat on the groove wall that takes no load. Corrected, both shafts
+  have 0.2 mm end play (1.1 circlips in 1.2 grooves); the input shaft square is 19 long, not 19.2.
+Observed while rebuilding (not fixed): a positioning-only angle mate leaves the part free to turn, so a
+later parallel mate may turn it back; and the solved sense of an angle mate (+30 vs -30 degrees) changed
+with the other mates on the part, with the same arguments.
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

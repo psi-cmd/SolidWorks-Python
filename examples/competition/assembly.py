@@ -147,42 +147,50 @@ for x, z in RING:
 # one planet's teeth end (a=16.5) on the internal gear's dia 60 shoulder (a=8) carries the stage
 asm.mate(plane(planets[0][1], 16.5, 1), plane(G, 8, 1), "coincident", align="anti_aligned")
 
-# --- 14 input shaft: inner groove wall (a=22.2) level with the inner bushing flange (h=44),
-#     turned half a sun pitch; 13 sun gear on its spline, flush with the shaft end
+# --- 14 input shaft: axially located by its circlips (below), turned half a sun pitch;
+#     13 sun gear on its spline, flush with the shaft end
 I = add("14_input_shaft", 70)
 asm.mate(cyl(I, 6, a=40), AXIS, "concentric")
-asm.mate(plane(I, 22.2, -1), plane(bush[0], 13, 1), "coincident", align="aligned")
-asm.mate(right(I), right(H), "angle", angle=math.radians(7.5), positioning_only=True)
 N = add("13_sun_gear_z24", 30)
 asm.mate(cyl(N, 10.5), AXIS, "concentric")
 asm.mate(plane(N, 0, -1), plane(I, 0, -1), "coincident", align="aligned")
 asm.mate(right(N), right(I), "parallel")
+# half a sun pitch, set once shaft and sun turn together (before, the solver may satisfy the parallel
+# mate by turning the shaft back); +-7.5 degrees are the same phase, so the solved sense does not matter
+asm.mate(right(I), right(H), "angle", angle=math.radians(7.5), positioning_only=True)
 for p, g in planets:                                     # mesh: external sun-planet, internal planet-ring
     asm.mate(cyl(N, 10.5), cyl(g, 2.5), "gear", ratio=(24, 20))
     asm.mate(cyl(g, 2.5), cyl(G, 37), "gear", ratio=(20, 64))   # the ring is mounted reversed: no flip
 
-# --- 5 output shaft: groove wall (a=102.5) level with the cover's inner bushing flange,
-#     spline in the carrier hub
+# --- 5 output shaft: axially located by its circlips (below), spline in the carrier hub
 O = add("05_output_shaft", -40)
 asm.mate(cyl(O, 6, a=80), AXIS, "concentric")
-asm.mate(plane(O, 102.5, 1), plane(bush[2], 13, 1), "coincident", align="aligned")
 asm.mate(right(O), right(K), "parallel")
 
-# --- 7 circlips (built on the front plane: axis Z, faces at z=0 and 1.1)
+# --- 7 circlips (built on the front plane: axis Z, faces at z=0 and 1.1; groove 1.2 wide): each sits
+#     on the groove wall that takes its load - the wall away from the bushing it bears on - so a shaft
+#     has 0.1 of axial play per groove. The shafts hang as the reducer is mounted (output shaft up,
+#     gravity +Y): the input shaft on circlip 1 on the inner housing bushing (circlip 1 also on the sun
+#     gear's end, a=21), the output shaft on circlip 4 on the outer cover bushing. Each shaft's groove
+#     inner walls are as far apart as its bushing stack (input 38, output 40), so the other circlip
+#     stands 0.2 clear.
 clips = []
-for shaft, (a, n) in [(I, (22.2, -1)), (I, (61.3, -1)), (O, (102.5, 1)), (O, (61.7, 1))]:
+for shaft, (a, n) in [(I, (21, 1)), (I, (61.4, -1)), (O, (104, -1)), (O, (61.6, 1))]:
     cl = asm.add_component(part("07_circlip_12"), at=(0.1, 0, 0))
     hole = [f for f in faces(cl) if f.GetSurface().IsCylinder() and abs(f.GetSurface().CylinderParams[6] / M - 5.5) < 1e-4][0]
     asm.mate(hole, cyl(shaft, 5.5, a=a + 0.6 * (1 if n > 0 else -1)), "concentric")
     flat = [f for f in faces(cl) if f.GetSurface().IsPlane() and abs(f.Normal[2] - 1) < TOL][0]
     asm.mate(flat, plane(shaft, a, n, rmax=6.01), "coincident", align="anti_aligned")
     clips.append(cl)
+for cl, b in [(clips[0], bush[0]), (clips[3], bush[3])]:   # the bearing face (z=0) on the bushing flange
+    back = [f for f in faces(cl) if f.GetSurface().IsPlane() and abs(f.Normal[2] + 1) < TOL][0]
+    asm.mate(back, plane(b, 13, 1), "coincident", align="anti_aligned")
 
-# --- 15 pulley: its square bore (20 long) stops where the shaft square (19.2 long) starts, so the
-#     inner hub end (a=20) is level with the start of the square (a=63.8); 16 washer and 17 nut on it
+# --- 15 pulley: its square bore (20 long) stops at the dia 12 shoulder where the shaft square (19 long)
+#     starts (a=64), so it stands 1 beyond the square and the washer and nut (16, 17) clamp it
 Pu = add("15_pulley", 80)
 asm.mate(cyl(Pu, 9), AXIS, "concentric")
-asm.mate(plane(Pu, 20, 1), plane(I, 63.8, 1), "coincident", align="anti_aligned")
+asm.mate(plane(Pu, 20, 1), plane(I, 64, 1), "coincident", align="anti_aligned")
 asm.mate(right(Pu), right(I), "parallel")
 W = add("16_washer_8", 110)
 asm.mate(cyl(W, 4.5), cyl(I, 4), "concentric")
