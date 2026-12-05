@@ -1,10 +1,13 @@
-# 12th "Gaojiao Cup" planetary gearbox - reducer housing (approximate reconstruction).
-# Dimensions read from the video recording where visible; values marked "est." are estimated.
-# Built as batches: one revolve for the whole axisymmetric core, one sketch per repeated feature set.
+# 12th "Gaojiao Cup" planetary gearbox, part 1: reducer housing (XYJJSQ-01, ABS, 64 g).
+# Dimensions from the competition drawing (fig. 1-2: A-A, B-B, front and left views).
+# Axis = model Y; a = axial distance from the open end, r = radius (mm).
+# Batch style: one revolve for the 2 mm shell, one sketch per repeated feature set, ribs patterned.
+# Not modelled: the "R0.5 for all unmarked fillets" requirement and the flange-root step ("3" in A-A).
 import math
 
-R = math.radians
 M = mm  # noqa: F821  (swpy session globals)
+R = math.radians
+C = swconst.swRefPlaneReferenceConstraints_e
 
 tpl = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplatePart)
 housing = Model(sw.NewDocument(tpl, 0, 0, 0))
@@ -12,68 +15,118 @@ housing.doc.Extension.SetUserPreferenceInteger(swconst.swUserPreferenceIntegerVa
                                                swconst.swUnitSystem_e.swUnitSystem_MMGS)
 log = {}
 
-# 1. Axisymmetric core: flange r54 x3, body r40 to y48, disc r32.5 x5, boss r12 / r11 (total 34 above body),
-#    bore r38 x41 (spoken: dia 76 depth 41), upper chamber r30 (est.), shaft hole r6 (est.).
-profile = [(6, 82), (11, 82), (11, 72), (12, 72), (12, 53), (32.5, 53), (32.5, 48), (40, 48), (40, 3),
-           (54, 3), (54, 0), (38, 0), (38, 41), (30, 41), (30, 46), (6, 46)]
+
+def polar(r, a, deg, t=0.0):
+    """Model point at radius r, axial a, angle deg around Y, tangential offset t (mm)."""
+    c, s = math.cos(R(deg)), math.sin(R(deg))
+    return ((r * c - t * s) * M, a * M, (r * s + t * c) * M)
+
+
+def face_at(normal, a):
+    return housing.faces.normal(normal).where(lambda f: abs(f.GetBox()[1] - a * M) < 1e-7 and
+                                              abs(f.GetBox()[4] - a * M) < 1e-7)
+
+
+def in_plane(s, *variants):
+    """Sketch coordinates of the first point set that lies in the sketch plane."""
+    for pts in variants:
+        q = [s.to_sketch(p) for p in pts]
+        if all(abs(v[2]) < 1e-7 for v in q):
+            return [v[:2] for v in q]
+    raise ValueError("no point set lies in the sketch plane")
+
+
+# 1. Shell: body 80/76 (ledge 72 x 3 for the internal gear), flange 123 x 2 at a=4, drum 65 with
+#    2 mm walls, hub 24 (22 for the last 10), bore 17 H7 from a tube 21 reaching back to a=46.
+profile = [(38, 0), (40, 0), (40, 4), (61.5, 4), (61.5, 6), (40, 6), (40, 46), (32.5, 46), (32.5, 51),
+           (12, 51), (12, 70), (11, 70), (11, 80), (8.5, 80), (8.5, 46), (10.5, 46), (10.5, 49),
+           (30.5, 49), (30.5, 44), (36, 44), (36, 41), (38, 41)]
 with housing.sketch(housing.planes.front) as s:
-    s.polyline([(x * M, y * M) for x, y in profile])
+    s.polyline([(r * M, a * M) for r, a in profile])
     s.centerline((0, 0), (0, 0.1))
-core = housing.revolve(s)
-log["core_volume_mm3"] = housing.mass["volume"] / M**3
+housing.revolve(s)
+axis = housing.reference_axis([housing.planes.front, housing.planes.right])
 
-# 2. Bosses for the four flange screws on the 45-degree diagonals (dia 13 est., r47 est., 4 high est.).
-top = housing.faces.normal(Y).where(lambda f: abs(f.GetBox()[1] - 3 * M) < 1e-6).largest()
-diag = [(47 * M * math.cos(R(45 + 90 * k)), 47 * M * math.sin(R(45 + 90 * k))) for k in range(4)]
-with housing.sketch(top) as s:
-    pts = [s.to_sketch((x, 3 * M, z)) for x, z in diag]
-    for p in pts:
-        s.circle(p, 6.5 * M)
-housing.extrude(s, 4 * M)
+# 2. R1.5 at the body/drum shoulder and the drum/end-face corner.
+corners = [e for e in housing.edges.circular()
+           if any(abs(e.GetCurve().CircleParams[6] - r * M) < 1e-7 and abs(e.GetCurve().CircleParams[1] - a * M) < 1e-7
+                  for r, a in [(40, 46), (32.5, 51)])]
+housing.fillet(corners, 1.5 * M)
 
-# 3. Counterbored screw holes in one sketch each (spoken: dia 6.8 through, dia 10.5 depth 1.5).
-boss_top = housing.faces.normal(Y).where(lambda f: abs(f.GetBox()[1] - 7 * M) < 1e-6)
-with housing.sketch(boss_top[0]) as s:
-    for x, z in diag:
-        s.circle(s.to_sketch((x, 7 * M, z)), 5.25 * M)
-housing.cut(s, 1.5 * M)
-with housing.sketch(housing.faces.normal(-Y).largest()) as s:
-    for x, z in diag:
-        s.circle(s.to_sketch((x, 0, z)), 3.4 * M)
-housing.cut(s, 7 * M)
-
-# 4. Flange notches on the axes, open through the rim (R6 at r52, est.), one sketch, through the flange.
-with housing.sketch(housing.faces.normal(-Y).largest()) as s:
+# 3. Screw bosses R10 on PCD 108 at 0/90/180/270 (a = 4..9), clipped to the flange outline,
+#    4x dia 6.8 through, counterbore dia 10.5 depth 1.5 on the flange face (datum A).
+flange_back = face_at(Y, 6).largest()
+with housing.sketch(flange_back) as s:
     for k in range(4):
-        a = R(90 * k)
-        s.circle(s.to_sketch((52 * M * math.cos(a), 0, 52 * M * math.sin(a))), 6 * M)
-housing.cut(s, 3 * M)
+        s.circle(s.to_sketch(polar(54, 6, 90 * k))[:2], 10 * M)
+housing.extrude(s, 3 * M)
+with housing.sketch(housing.planes.top) as s:
+    s.circle((0, 0), 61.5 * M)
+    s.circle((0, 0), 70 * M)
+housing.cut(s, 20 * M, both=True)
+flange_face = face_at(-Y, 4).largest()
+with housing.sketch(flange_face) as s:
+    for k in range(4):
+        s.circle(s.to_sketch(polar(54, 4, 90 * k))[:2], 5.25 * M)
+housing.cut(s, 1.5 * M)
+with housing.sketch(flange_face) as s:
+    for k in range(4):
+        s.circle(s.to_sketch(polar(54, 4, 90 * k))[:2], 3.4 * M)
+housing.cut(s, 5 * M)
 
-# 5. Ribs as in the video: offset plane, rib (1 mm), mirror, circular pattern x4.
-plane1 = housing.offset_plane(housing.planes.front, 8 * M)
-with housing.sketch(plane1) as s:
-    s.line((38.5 * M, 40 * M), (51 * M, 3 * M))
-rib1 = housing.rib(s, 1 * M)
-mirror1 = housing.mirror([rib1], housing.planes.front)
-body = max(housing.faces.cylindrical(), key=lambda f: f.GetArea())
-axis = housing.reference_axis([body])
-housing.circular_pattern([rib1, mirror1], axis, 4)
+# 4. Self-tapping screw bosses dia 8 x 8 on PCD 108 at 45 degrees (a = 6..14), 4x dia 2.5 through.
+with housing.sketch(face_at(Y, 6).largest()) as s:
+    for k in range(4):
+        s.circle(s.to_sketch(polar(54, 6, 45 + 90 * k))[:2], 4 * M)
+housing.extrude(s, 8 * M)
+with housing.sketch(face_at(Y, 14)[0]) as s:
+    for k in range(4):
+        s.circle(s.to_sketch(polar(54, 14, 45 + 90 * k))[:2], 1.25 * M)
+housing.cut(s, 10 * M)
 
-# 6. Triangular rib on the top disc (front plane), patterned x4.
+# 5. 8 keys 3 wide (8X3 a11) on the inner floor (a = 44), r = 32..36, 3 high into the cavity.
+with housing.sketch(face_at(-Y, 44).largest()) as s:
+    for k in range(8):
+        corners_ = [polar(r, 44, 45 * k, t) for r, t in [(32, -1.5), (36, -1.5), (36, 1.5), (32, 1.5)]]
+        s.polyline([s.to_sketch(p)[:2] for p in corners_])
+housing.extrude(s, 3 * M)
+
+# 6. Flange ribs 1 thick in pairs at +-11.5 beside each R10 boss (outer faces 24 apart),
+#    top edge from r=52 at the boss face down to the body; mirror, pattern x4.
+side = housing.offset_plane(housing.planes.front, 11.5 * M)
+line = [(53.5, 5.5), (39.7, 44.5)]
+
+
+def side_points(z):
+    return [((r * r - 11.5 * 11.5) ** .5 * M, a * M, z * M) for r, a in line]
+
+
+with housing.sketch(side) as s:
+    s.line(*in_plane(s, side_points(11.5), side_points(-11.5)))
+rib_side = housing.rib(s, 1 * M, reverse_material=True)
+rib_side2 = housing.mirror([rib_side], housing.planes.front)
+housing.circular_pattern([rib_side, rib_side2], axis, 4)
+
+# 7. Diagonal ribs from the dia 8 bosses to the body, in a plane through the axis at 45 degrees.
+diag = housing.reference_plane([(axis, C.swRefPlaneReferenceConstraint_Coincident, 0),
+                                (housing.planes.front, C.swRefPlaneReferenceConstraint_Angle, R(45))])
+with housing.sketch(diag) as s:
+    s.line(*in_plane(s, *[[polar(r, a, d) for r, a in [(51, 13), (39.5, 44)]] for d in (45, -45, 135, -135)]))
+rib_diag = housing.rib(s, 1 * M, reverse_material=True)
+housing.circular_pattern([rib_diag], axis, 4)
+
+# 8. Hub ribs: top at r=31 on the end face, reaching the hub 15 further out; pattern x4.
 with housing.sketch(housing.planes.front) as s:
-    s.line((11.5 * M, 66 * M), (28 * M, 52.5 * M))
-rib3 = housing.rib(s, 1 * M)
-housing.circular_pattern([rib3], axis, 4)
+    s.line((30 * M, 50.5 * M), (11.5 * M, 66.5 * M))
+rib_hub = housing.rib(s, 1 * M, reverse_material=True)
+housing.circular_pattern([rib_hub], axis, 4)
 
-# 7. Fillets from the technical requirements (1.5 at the body/disc shoulder, est. edge choice).
-shoulder = [e for e in housing.edges.circular()
-            if abs(e.GetCurve().CircleParams[6] - 32.5 * M) < 1e-6 and abs(e.GetCurve().CircleParams[1] - 53 * M) < 1e-6]
-if shoulder:
-    housing.fillet(shoulder, 1.5 * M)
-
-log.update(volume_mm3=housing.mass["volume"] / M**3,
+mass = housing.mass
+log.update(volume_cm3=mass["volume"] / (10 * M) ** 3,
+           abs_mass_g=round(mass["volume"] * 1.05e6, 1),          # ABS ~1.05 g/cm3; table 1 says 64 g
            bbox_mm=[round(v / M, 3) for v in housing.bodies()[0].GetBodyBox()],
-           features=[f.GetTypeName2() for f in housing.features()][-14:],
+           bodies=len(housing.bodies()),
+           features=[f.GetTypeName2() for f in housing.features()][-22:],
            errors=[(f.Name, f.GetErrorCode2()[0]) for f in housing.features() if f.GetErrorCode2()[0]],
            rebuild=housing.doc.ForceRebuild3(False))
 log
