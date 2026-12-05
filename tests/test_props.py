@@ -1,4 +1,6 @@
 """L3: custom properties (model.props) - types, links, configurations, errors."""
+import ctypes
+import ctypes.wintypes
 import json
 
 import pytest
@@ -10,9 +12,25 @@ from test_model import BOSS
 @pytest.fixture(scope="module")
 def s(swpy):
     name = "props-tests"
-    swpy.ok(PART + BOSS + "import datetime\nprops = model.props", name)
+    # The installed default part template may be IPS; links resolve in document units, so pin MMGS
+    swpy.ok(PART + BOSS + "import datetime\nprops = model.props\n"
+            "assert part.Extension.SetUserPreferenceInteger(swconst.swUserPreferenceIntegerValue_e.swUnitSystem, 0,"
+            " swconst.swUnitSystem_e.swUnitSystem_MMGS)", name)
     yield name
     swpy.ok("sw.CloseDoc(part.GetTitle())", name)
+
+
+class _SYSTEMTIME(ctypes.Structure):
+    _fields_ = [(f, ctypes.wintypes.WORD) for f in
+                ("wYear", "wMonth", "wDayOfWeek", "wDay", "wHour", "wMinute", "wSecond", "wMilliseconds")]
+
+
+def short_date(year, month, day):
+    """The date as Windows' user short-date format writes it; SOLIDWORKS shows Date properties that way."""
+    st = _SYSTEMTIME(year, month, 0, day, 0, 0, 0, 0)
+    buf = ctypes.create_unicode_buffer(64)
+    assert ctypes.windll.kernel32.GetDateFormatEx(None, 1, ctypes.byref(st), None, buf, 64, None)  # DATE_SHORTDATE
+    return buf.value
 
 
 def r(swpy, s, expr):
@@ -47,7 +65,8 @@ def test_numbers(swpy, s):
             s)
     assert r(swpy, s, "props['Qty'], props['Neg'], props['Whole']") == "('4', '-7', '5')"
     assert r(swpy, s, "props['Pi'], props['Tiny']") == "('3.14159', '0.001')"
-    assert r(swpy, s, "{props.kind(n) for n in ('Qty', 'Neg', 'Whole', 'Pi', 'Tiny')}") == "{'number'}"
+    # sorted(): an attached Host bridge renders non-JSON results (sets) as lists
+    assert r(swpy, s, "sorted({props.kind(n) for n in ('Qty', 'Neg', 'Whole', 'Pi', 'Tiny')})") == "['number']"
 
 
 def test_float_never_written_with_exponent(swpy, s):
@@ -71,10 +90,11 @@ def test_yes_no(swpy, s):
 def test_dates(swpy, s):
     swpy.ok("props['Released'] = datetime.date(2026, 10, 8)\nprops['Stamp'] = datetime.datetime(2026, 1, 2, 3, 4)",
             s)
+    # written as ISO; read back the way SOLIDWORKS shows it (Windows short date, e.g. 10/8/2026 for en-US)
     assert r(swpy, s, "props['Released'], props.kind('Released'), props['Stamp']") == \
-        "('2026-10-08', 'date', '2026-01-02')"
+        repr((short_date(2026, 10, 8), "date", short_date(2026, 1, 2)))
     swpy.ok("props.set('Iso', '2025-12-31', 'date')", s)
-    assert r(swpy, s, "props['Iso']") == "'2025-12-31'"
+    assert r(swpy, s, "props['Iso']") == repr(short_date(2025, 12, 31))
 
 
 def test_type_change(swpy, s):

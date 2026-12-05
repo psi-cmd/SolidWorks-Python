@@ -1,0 +1,164 @@
+"""Pure-Python logic of swpy, checked without SOLIDWORKS (`pytest -m "not sw"`).
+
+Only code that decides something before any native call belongs here. Native behaviour (geometry,
+feature semantics, COM quirks) is verified live; a fake COM object here would only prove that we call
+what we think we call.
+"""
+import datetime
+import math
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
+
+from swpy import build, geometry, props, units          # noqa: E402  (import without SOLIDWORKS)
+from swpy import swconst as c                            # noqa: E402
+
+T = c.swCustomInfoType_e
+
+
+class Untouchable:
+    """Model stand-in that fails the test if a function reaches for the document or the application:
+    validation must reject bad arguments before any native call."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"native access ({name!r}) before argument validation")
+
+
+# ------------------------------------------------------------------ units
+def test_units_round_trip():
+    assert 50 * units.mm == pytest.approx(0.05)
+    assert units.to(0.05, units.mm) == pytest.approx(50)
+    assert units.to(1, units.inch) == pytest.approx(1 / 0.0254)
+    assert units.to(math.pi, units.deg) == pytest.approx(180)
+    assert set(units.EQUATION_UNITS) == {"mm", "cm", "m", "in", "ft", "deg", "rad", "um"}
+
+
+# ------------------------------------------------------------------ props encoding
+@pytest.mark.parametrize("value,expected", [
+    (4, (T.swCustomInfoNumber, "4")),
+    (-7, (T.swCustomInfoNumber, "-7")),
+    (5.0, (T.swCustomInfoNumber, "5")),                 # whole floats stay Number
+    (3.14159, (T.swCustomInfoDouble, "3.14159")),
+    (1e-05, (T.swCustomInfoDouble, "0.00001")),         # never exponent notation
+    (1.5e20, (T.swCustomInfoDouble, "150000000000000000000")),
+])
+def test_number_encoding(value, expected):
+    assert props._number(value) == expected
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_number_rejects_non_finite(value):
+    with pytest.raises(ValueError):
+        props._number(value)
+
+
+@pytest.mark.parametrize("value,kind,expected", [
+    ("P-100", None, (T.swCustomInfoText, "P-100")),
+    (True, None, (T.swCustomInfoYesOrNo, "Yes")),
+    (False, None, (T.swCustomInfoYesOrNo, "0")),        # literal "No" is rejected for new properties
+    ("yes", "yesno", (T.swCustomInfoYesOrNo, "Yes")),
+    (datetime.date(2026, 10, 8), None, (T.swCustomInfoDate, "2026-10-08")),
+    (datetime.datetime(2026, 1, 2, 3, 4), None, (T.swCustomInfoDate, "2026-01-02")),
+    ("2025-12-31", "date", (T.swCustomInfoDate, "2025-12-31")),
+    (12, "text", (T.swCustomInfoText, "12")),
+    (" 12.50 ", "number", (T.swCustomInfoDouble, "12.5")),
+    ("3", "number", (T.swCustomInfoNumber, "3")),
+])
+def test_encode(value, kind, expected):
+    assert props._encode(value, kind) == expected
+
+
+@pytest.mark.parametrize("value,kind,error", [
+    ([1, 2], None, TypeError),
+    (None, None, TypeError),
+    ("abc", "number", ValueError),
+    ("x", "colour", ValueError),
+    ("maybe", "yesno", TypeError),
+    ("08/10/2026", "date", ValueError),
+    (True, "number", TypeError),
+])
+def test_encode_rejects(value, kind, error):
+    with pytest.raises(error):
+        props._encode(value, kind)
+
+
+# ------------------------------------------------------------------ geometry argument checks
+def test_unit_vector():
+    assert geometry._unit((0, 3, 4)) == pytest.approx((0, .6, .8))
+    for bad in [(0, 0, 0), (1, 0), (math.nan, 0, 1)]:
+        with pytest.raises(ValueError):
+            geometry._unit(bad)
+
+
+@pytest.fixture
+def plain_doubles(monkeypatch):
+    """Native SAFEARRAY packing needs pythonnet; the decisions before it are plain Python."""
+    monkeypatch.setattr(geometry, "_doubles", lambda values: tuple(float(v) for v in values))
+
+
+def test_default_knot_vectors(plain_doubles):
+    assert geometry._spline_knots(4, 3, None) == (0, 0, 0, 0, 1, 1, 1, 1)
+    assert geometry._spline_knots(5, 2, None) == pytest.approx((0, 0, 0, 1 / 3, 2 / 3, 1, 1, 1))
+
+
+@pytest.mark.parametrize("count,degree,knots", [
+    (4, 0, None), (4, 4, None), (4, 3.0, None),           # degree range and type
+    (4, 3, (0, 0, 0, 0, 1, 1, 1)),                          # wrong length
+    (4, 3, (0, 0, 0, 0, 1, .5, 1, 1)),                      # decreasing
+    (4, 3, (0, 0, 0, 0, 1, 1, 1, math.inf)),                # non-finite
+])
+def test_invalid_knot_vectors(plain_doubles, count, degree, knots):
+    with pytest.raises(ValueError):
+        geometry._spline_knots(count, degree, knots)
+
+
+def test_spline_points(plain_doubles):
+    assert geometry._spline_points([(0, 0, 0), (1, 2, 3)], None) == (3, (0, 0, 0, 1, 2, 3))
+    assert geometry._spline_points([(0, 0, 0), (1, 2, 3)], [1, 2]) == (4, (0, 0, 0, 1, 1, 2, 3, 2))
+    for points, weights in [([], None), ([(0, 0)], None), ([(0, 0, math.nan)], None),
+                            ([(0, 0, 0)], [1, 2]), ([(0, 0, 0)], [0]), ([(0, 0, 0)], [-1])]:
+        with pytest.raises(ValueError):
+            geometry._spline_points(points, weights)
+
+
+# ------------------------------------------------------------------ build argument checks
+@pytest.mark.parametrize("args,expected", [
+    ((None, None, "center"), (False, 0, 0., 0.)),
+    ((.002, None, "one_side"), (True, 0, .002, 0.)),
+    ((.002, None, "center"), (True, 2, .002, 0.)),
+    ((.002, .001, "two_side"), (True, 3, .002, .001)),
+])
+def test_thin_wall(args, expected):
+    assert build._thin_wall(*args) == expected
+
+
+@pytest.mark.parametrize("args", [
+    (None, .001, "center"), (None, None, "opposite"),   # wall options without thickness
+    (0, None, "center"), (-.001, None, "center"),
+    (.002, None, "two_side"), (.002, .001, "center"), (.002, 0, "two_side"),
+])
+def test_thin_wall_rejects(args):
+    with pytest.raises(ValueError):
+        build._thin_wall(*args)
+
+
+def test_as_list():
+    assert build._as_list(None) == []
+    assert build._as_list((1, 2)) == [1, 2]
+
+    class Proxy:
+        interfaces = ("IFace2",)
+    proxy = Proxy()
+    assert build._as_list(proxy) == [proxy]
+
+
+@pytest.mark.parametrize("call", [
+    lambda m: build.revolve(m, object(), thickness=.002, wall="two_side"),
+    lambda m: build.revolve(m, object(), thickness2=.001),
+])
+def test_rejected_before_native_call(call):
+    with pytest.raises(ValueError):
+        call(Untouchable())

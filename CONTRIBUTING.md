@@ -28,6 +28,17 @@ the library's `<Reference>` to `SwPy.AddIn.csproj` when you add one).
 .venv\Scripts\python -m pytest tests -q
 ```
 
+Tests that reach SOLIDWORKS (through the `swpy` fixture) are marked `sw` automatically. Pick the layer:
+
+```powershell
+python -m pytest tests -m "not sw" -q                       # offline logic and docs checks, seconds
+python -m pytest tests/test_build.py -k "sweep or loft" -q  # the live cases a change touches
+python -m pytest tests -m sw -q                             # full live regression, once per runtime
+```
+
+`test_offline.py` holds the pure-Python decisions (argument checks, encodings, knot vectors) and must
+not import pythonnet; native behaviour stays in the live tests.
+
 The harness starts SOLIDWORKS if needed (with `SWPY_PACKAGE_DIR` pointing at `python/`, so Python
 changes are used directly), loads the add-in and runs everything against it:
 

@@ -307,10 +307,85 @@ plate creation/cut/fillet/error/shell chain passed 8/8 in a targeted rerun.
 
 Second full ordered run on rt41 started with the corrected fixture,
 PID 54824, logs %TEMP%/swpy-rt41-isolated/{stdout.txt,stderr.txt,result.xml}.
-361 collected; first six passed at initial checkpoint. Await actual
-terminal summary before classifying remaining failures. No parallel
-modeling operations, source/runtime changes or document cleanup while
-this test process is alive. C16 remains open.
+361 collected. Terminal summary: 357 passed, 4 failed in 1185.48 s.
+All test_build/test_compat/test_model/test_com cases passed. Failures
+were test_props numbers, dates, link_system_property and
+link_dimension_follows_changes; committed as 5a87c82 with the fixture
+change above.
+
+#### Batch 17 continuation — test_props environment assumptions
+
+Live probes on rt41 (SLDWORKS PID 21276) classified all four as test
+assumptions about the machine, not swpy defects; props.py unchanged:
+
+- The default part template (C:/ProgramData/SolidWorks/SOLIDWORKS
+  2026/templates/Part.prtdot, modified 2026-12-04 05:56 local, before
+  this audit session) is IPS: GetUnits() = [3,1,8,2,0], swUnitSystem 3.
+  SW-Mass and dimension links resolve in document units, so D1 = 20 mm
+  read 0.79. Fixture now sets its own document to swUnitSystem_MMGS.
+  The template was not modified.
+- Date properties: written ISO, SOLIDWORKS returns Get6 raw and
+  resolved as '10/8/2026', matching the Windows user short-date format
+  (en-US, sShortDate M/d/yyyy). This matches the documented contract
+  (value as SOLIDWORKS shows it); the test now builds expected strings
+  with GetDateFormatEx(DATE_SHORTDATE). Guide example corrected. ISO
+  normalization of reads deliberately not added (locale-dependent parse).
+- Set result rendered as a list: in the live add-in, swpy._host.run is
+  replaced at runtime (co_firstlineno 1, extra _host_serialize_result
+  not in the repo) by the attached Host bridge, which renders non-JSON
+  values (sets, functions) as lists/preview dicts. Repo _host.py and C#
+  ExecResult return plain repr. Test compares sorted(...) instead. Tests
+  must not depend on repr of non-JSON results while Host is attached.
+
+test_props on rt41 after the change: 20/20 passed, document count zero.
+
+Test layering: live tests (anything using the swpy fixture) are marked
+`sw` automatically in conftest; tests/test_offline.py (50 cases, <0.1 s)
+covers pure decisions without pythonnet: props _number/_encode, units,
+geometry _unit/_spline_knots/_spline_points, build _thin_wall/_as_list
+and validation-before-native-call. `pytest -m "not sw"` exposed a docs
+gap not seen in the live runs: test_docs api-reference coverage fails for
+model, build, com, assembly, drawing (~80 public names added in batches
+1-16 are absent from docs/guide/api-reference.md, e.g. surface_*,
+reference_*, helix, sweep/loft, add_sheet, transform_component,
+dispatch_array). Open item; guide 12 documents usage, reference does not.
+Geometry tests: 31/44 already use modeler bodies without documents; ray
+and classification need a document (Extension.RayIntersections); the rest
+build a feature only to obtain an edge (~6 s total), not converted.
+Final single ordered run (same five files, rt41), logs
+%TEMP%/swpy-rt41-final/: 360 passed, 1 failed in 1505 s.
+test_simple_hole_exact_position[None] volume 7434.513 mm3 instead of
+11434.513 (= 8000 - 565.513: hole correct, base block 2/3 of 20x30x20);
+the position/radius assertions before it passed. Same case passed in the
+previous run at the same position. Not reproduced: 25 isolated loops of
+the exact scenario and 6 reruns of the preceding ray/classification block
+plus both hole cases all gave 12000/11434.513. C16 stays open; this is an
+unresolved intermittent, not a pass.
+
+Process growth, measured on SLDWORKS PID 21276 after ~1000 documents:
+private memory 27.7 GB, 51k handles, GPU dedicated usage ~37 GB (RTX 4090
+24 GB, oversubscribed). Per created+closed visible part with one extrude:
+~145-165 MB private and ~46 MB GPU never returned, independent of Python
+references (keeping refs, session reset, del+gc before CloseDoc all
+similar). Empty part: ~9 MB. Modeler-only geometry tests: 0 MB.
+Per-case time doubles as the process grows (cut/extrude direction cases
+3-4 s early in a fresh process, 8 s now), which is why full runs went
+from 20 to 25 min. The intermittent above occurred late in this state;
+the link is plausible but unproven.
+DocumentVisible(False, part) was tried as a mitigation: InsertSketch then
+fails ("could not start a sketch"), so hidden documents are not usable
+with the current Sketch entry; not pursued.
+
+SOLIDWORKS then exited cleanly (no documents open; GPU usage 22.5 GB ->
+15 MB) and restarted, rt41 loaded (PID 94804, 1.2 GB private).
+simple_hole_exact_position [None] and [0.01] passed in the fresh process.
+By user direction the full suite was not rerun; later batches' targeted
+runs will surface remaining issues. C16 bookkeeping: rt41 full ordered
+run 360/361 plus the failing case passing in isolation; the intermittent
+remains recorded above and is not counted as resolved. Proposed, not
+implemented: harness-driven SOLIDWORKS restart at safe boundaries above a
+memory threshold (requires making the plate chain in test_build
+contiguous, since its document spans the module).
 
 | ID | API / observed condition | Required work / acceptance |
 | --- | --- | --- |

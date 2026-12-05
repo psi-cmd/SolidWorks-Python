@@ -127,7 +127,9 @@ del model.props["Quantity"]
 ```
 
 Reading always gives the **resolved** value as a string, the way SOLIDWORKS shows it in the
-*Evaluated Value* column (`"Yes"`, `"2026-10-08"`, `"127.85"`); `raw(name)` gives the text expression.
+*Evaluated Value* column (`"Yes"`, `"10/8/2026"`, `"127.85"`); `raw(name)` gives the text expression.
+Dates are written as ISO but read back in the Windows short-date format (`10/8/2026` for en-US), and
+linked values such as `SW-Mass` or a dimension are in the document's units.
 Names are case-insensitive. Missing names raise `KeyError`, and the usual dictionary methods work
 (`in`, `get`, `update`, `pop`, `len`, iteration).
 

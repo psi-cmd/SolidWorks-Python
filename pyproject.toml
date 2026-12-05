@@ -38,3 +38,6 @@ version = { attr = "swpy.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "sw: needs a running SOLIDWORKS with the add-in; applied automatically to tests using the swpy fixture",
+]
