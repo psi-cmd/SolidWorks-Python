@@ -3,7 +3,10 @@
 # by drawing dimensions in part coordinates. Housing axial position h is the reference:
 #   cover a = h + 51 (cover bosses carry the housing flange, spigots in its counterbores),
 #   internal gear slotted end on the housing's dia 76 -> 65 step h=41 (8 keys in its slots),
-#   carrier plate against the cover tabs (h=17), carrier support on the pin shoulders, planet shafts bottomed in the carrier's blind holes,
+#   planet stage placed core-first: the carrier's planet-side plate face (a=15) on the internal gear's
+#   counterbore end (h=16), so the planet collars sit in the dia 71 counterbore and the teeth mesh over
+#   their full width; the cover tabs no longer locate it (the drawing's (68) makes them 5-7 mm too long).
+#   Carrier support on the pin shoulders, planet shafts bottomed in the carrier's blind holes,
 #   bushings with their flanges on the hub ends, shafts located by circlips on the bushing flanges,
 #   pulley on the input shaft square with washer and nut, oil seal flush in the cover bore,
 #   seal ring on the cover hub shoulder, 4 self-tapping screws through the cover into the housing.
@@ -114,10 +117,10 @@ for host, a, n in [(H, 46, -1), (H, 80, 1), (C, 50, 1), (C, 14, -1)]:
     asm.mate(plane(b, 11, -1), plane(host, a, n, rmax=12), "coincident", align="anti_aligned")
     bush.append(b)
 
-# --- 3 planet carrier: plate (a=11) against the cover tabs (cover a=68)
-K = add("03_planet_carrier", 15)
+# --- 3 planet carrier: planet-side plate face (a=15) on the internal gear's counterbore end (a=25)
+K = add("03_planet_carrier", 1)
 asm.mate(cyl(K, 10), AXIS, "concentric")
-asm.mate(plane(K, 11, -1), plane(C, 68, 1, rmax=31), "coincident", align="anti_aligned")
+asm.mate(plane(K, 15, 1), plane(G, 25, 1), "coincident", align="anti_aligned")
 asm.mate(right(K), right(H), "parallel", positioning_only=True)
 
 # --- 12 carrier support on the pin shoulders (carrier a=32)
