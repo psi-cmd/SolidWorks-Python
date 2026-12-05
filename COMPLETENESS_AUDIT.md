@@ -99,7 +99,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | F03 P0 | revolve | partial | B2 | Two-side/one-side thin, thin cut, advanced end conditions, external-axis cut variants. |
 | F04 P1 | sweep | partial | B16 | Wall modes, thin cut, path/end alignment, guide/twist, circular profile reverse/bidirectional, complex paths, scope. |
 | F05 P1 | loft | partial | B16 | One-end/asymmetric weights, cut combinations, curvature/vector/guide constraints, analytical weight semantics, exact profile fidelity. |
-| F06 P1 | rib | partial | B13 | Other rib modes. |
+| F06 P1 | rib | partial | B13, B19 | Material side auto-picked (B19); draft and other rib modes. |
 | F07 P0 | fillet / variable_fillet / face_fillet | partial | B15 | Variable radius verified on one straight edge. Left: curved/multiple edges and control points, transitions, asymmetric/conic/partial/curvature fillets, post-creation edits; POINTREF coordinate depends on view. |
 | F08 P1 | chamfer | untouched | — | Non-45 angle, unequal orientation, multiple edges; options, tangent propagation, vertex chamfer, flip. |
 | F09 P1 | shell | partial | B14 | Editing multi-thickness assignments (native index contract unclear), alternate thickness on closed/outward/curved shells, failure recovery. |
@@ -581,6 +581,23 @@ mates/sweep/loft/flanges/shell/simple hole/split/compat): 101 passed,
 (save_and_export, revolve) the -k filter deselected (plate.path empty).
 Full plate chain rerun in order: 18/18 passed. Full suite not rerun
 (per user: test changed code only).
+
+### Batch 19 — rt43 (driven by a real task)
+
+Task: 12th Gaojiao Cup planetary gearbox, part 1 housing, from the
+competition drawing (examples/competition/housing.py): 2 mm shell revolve,
+counterbored and self-tapping bosses, 8 keys, 3 rib sets with mirror,
+45-degree reference plane through the axis and circular patterns. Result
+61.878 cm3, 65.0 g at ABS 1.05 vs 64 g in the parts table; one body, no
+feature errors, rebuild True. Plugin issues found on the way are fixed first.
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F06 | All three rib sets of the housing failed with the default material side: the native side follows the sketch line direction, so a correctly placed rib drawn end-to-start fails. rib(reverse_material=None) (new default) tries the native side, then the flipped one; explicit True/False force one side and fail cleanly ("no material side of the sketch reaches the body", no feature left, selection cleared). rib_material_side_follows_line_direction: reversed line, forced False rejected with state [0 features, 0 selected], default builds the same 2828.889 mm3 rib as the forward line; housing script rebuilt identically without flags. | If both sides succeed the native side wins (not chosen by geometry); draft and other rib modes. |
+| D01 | Angled plane through an axis works through reference_plane([(axis, Coincident, 0), (front, Angle, 45 deg)]) in the housing; no code change. | No dedicated regression yet. |
+
+Runtime rt43: hashes verified, registered, SOLIDWORKS restarted. Live:
+test_rib + new case 2/2; housing script on rt43 identical volume.
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

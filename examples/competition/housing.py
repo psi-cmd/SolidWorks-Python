@@ -103,7 +103,7 @@ def side_points(z):
 
 with housing.sketch(side) as s:
     s.line(*in_plane(s, side_points(11.5), side_points(-11.5)))
-rib_side = housing.rib(s, 1 * M, reverse_material=True)
+rib_side = housing.rib(s, 1 * M)
 rib_side2 = housing.mirror([rib_side], housing.planes.front)
 housing.circular_pattern([rib_side, rib_side2], axis, 4)
 
@@ -112,13 +112,13 @@ diag = housing.reference_plane([(axis, C.swRefPlaneReferenceConstraint_Coinciden
                                 (housing.planes.front, C.swRefPlaneReferenceConstraint_Angle, R(45))])
 with housing.sketch(diag) as s:
     s.line(*in_plane(s, *[[polar(r, a, d) for r, a in [(51, 13), (39.5, 44)]] for d in (45, -45, 135, -135)]))
-rib_diag = housing.rib(s, 1 * M, reverse_material=True)
+rib_diag = housing.rib(s, 1 * M)
 housing.circular_pattern([rib_diag], axis, 4)
 
 # 8. Hub ribs: top at r=31 on the end face, reaching the hub 15 further out; pattern x4.
 with housing.sketch(housing.planes.front) as s:
     s.line((30 * M, 50.5 * M), (11.5 * M, 66.5 * M))
-rib_hub = housing.rib(s, 1 * M, reverse_material=True)
+rib_hub = housing.rib(s, 1 * M)
 housing.circular_pattern([rib_hub], axis, 4)
 
 mass = housing.mass

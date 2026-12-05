@@ -338,6 +338,28 @@ def test_rib(r):
     assert r("(ribpart.mass['volume']-before)/mm**3") == pytest.approx(2828.8887286,abs=.05)
 
 
+def test_rib_material_side_follows_line_direction(r):
+    # The same rib drawn end-to-start: the native side misses the body; the default (None) flips it,
+    # an explicit side is honoured and fails cleanly without leaving a feature behind.
+    r(NEW_PART.format(name="ribside") + "opened.append(ribside)\n"
+      "from swpy.build import FeatureError\n"
+      "with ribside.sketch(ribside.planes.top) as s:\n    s.rect((0,0),100*mm,50*mm)\n"
+      "ribside.extrude(s,12*mm)\n"
+      "with ribside.sketch(ribside.faces.normal(Y).largest()) as s:\n    s.circle((0,0),15*mm)\n"
+      "ribside.extrude(s,33*mm)\n"
+      "before=ribside.mass['volume']\n"
+      "with ribside.sketch(ribside.planes.front) as s:\n    s.line((-15*mm,32*mm),(-50*mm,12*mm))\n"
+      "n=len(ribside.features())\n"
+      "try:\n    ribside.rib(s,8*mm,reverse_material=False)\n    forced='built'\n"
+      "except FeatureError as e:\n    forced=str(e)\n"
+      "state=[len(ribside.features())-n, ribside.doc.SelectionManager.GetSelectedObjectCount2(-1)]\n"
+      "f=ribside.rib(s,8*mm)")
+    assert "no material side" in r("forced")
+    assert r("state") == [0, 0]
+    assert r("(f.GetTypeName2(),len(ribside.features())-n,len(ribside.bodies()))") == ["Rib", 1, 1]
+    assert r("(ribside.mass['volume']-before)/mm**3") == pytest.approx(2828.8887286, abs=.05)
+
+
 def test_temporary_geometry(r):
     r(NEW_PART.format(name="tempgeom") + "opened.append(tempgeom)\n"
       "from swpy import geometry as geo\n"

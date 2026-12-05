@@ -64,7 +64,7 @@ methods.
 | `reference_plane(references)` | One to three (entity, native constraint, SI value) tuples |
 | `sweep(profile, path, *, cut=False, merge=True, guides=None, twist=0, thickness=None, thickness2=None, wall="center", keep_normal=False)` | Solid sweep or sweep cut |
 | `loft(profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None)` | Ordered profile loft or loft cut |
-| `rib(sketch, thickness, *, both=True, reverse=False, reverse_material=False, normal=False)` | Rib from an open profile |
+| `rib(sketch, thickness, *, both=True, reverse=False, reverse_material=None, normal=False)` | Rib from an open profile; `reverse_material=None` picks the side that reaches the body (the native side depends on the line direction), `True`/`False` force it |
 | `polyhedron(faces, *, name=None)` | Native planar B-Rep solid |
 | `combine(bodies, operation="add", main=None)` | Native Boolean add, intersect or subtract |
 | `mirror(features, plane, merge=True, geometry=False)` | Feature mirror |

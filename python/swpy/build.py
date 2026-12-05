@@ -1496,20 +1496,25 @@ def loft(model, profiles, *, cut=False, merge=True, guides=None, closed=False, s
     return _check(feature, "loft")
 
 
-def rib(model, sketch, thickness, *, both=True, reverse=False, reverse_material=False,
+def rib(model, sketch, thickness, *, both=True, reverse=False, reverse_material=None,
         normal=False):
-    """Create a native rib from an open sketch; thickness in metres."""
+    """Create a native rib from an open sketch; thickness in metres.
+
+    The native material side follows the sketch line direction, so a rib drawn the "wrong" way
+    fails. reverse_material=None tries the native side, then the flipped one; True/False force it."""
     if thickness <= 0:
         raise ValueError("rib thickness must be positive")
     doc = model.doc
-    _marked(doc, sketch, 0, False)
     before = doc.FeatureByPositionReverse(0)
-    doc.FeatureManager.InsertRib(both, reverse, thickness, 0, reverse_material,
-                                 False, False, 0.0, normal, False)
-    feature = doc.FeatureByPositionReverse(0)
-    if feature is None or feature == before or feature.GetTypeName2() != "Rib":
-        raise FeatureError("rib failed")
-    return _check(feature, "rib")
+    for flip in ([False, True] if reverse_material is None else [bool(reverse_material)]):
+        _marked(doc, sketch, 0, False)
+        doc.FeatureManager.InsertRib(both, reverse, thickness, 0, flip,
+                                     False, False, 0.0, normal, False)
+        feature = doc.FeatureByPositionReverse(0)
+        if feature is not None and feature != before and feature.GetTypeName2() == "Rib":
+            return _check(feature, "rib")
+    doc.ClearSelection2(True)
+    raise FeatureError("rib failed: no material side of the sketch reaches the body")
 
 
 def combine(model, bodies, operation="add", main=None):

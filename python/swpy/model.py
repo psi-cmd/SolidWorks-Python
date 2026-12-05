@@ -924,8 +924,9 @@ class Model:
         return build.loft(self, profiles, cut=cut, merge=merge, guides=guides, closed=closed, start_normal=start_normal, end_normal=end_normal,
                           start_weight=start_weight, end_weight=end_weight)
 
-    def rib(self, sketch, thickness, *, both=True, reverse=False, reverse_material=False, normal=False) -> "IFeature":
-        """Create a native rib from an open sketch."""
+    def rib(self, sketch, thickness, *, both=True, reverse=False, reverse_material=None, normal=False) -> "IFeature":
+        """Create a native rib from an open sketch. reverse_material=None picks the material side that
+        meets the body (native side first); True/False force one side."""
         from swpy import build
         return build.rib(self, sketch, thickness, both=both, reverse=reverse,
                          reverse_material=reverse_material, normal=normal)
