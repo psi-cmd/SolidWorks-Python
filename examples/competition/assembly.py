@@ -1,11 +1,12 @@
 # 12th "Gaojiao Cup" planetary gearbox: assembly of the 18 parts (drawing page 1, fig. 1-1 and table 1).
 # Every part is built about its own Y axis (a = axial position, r = radius, mm), so mate faces are picked
 # by drawing dimensions in part coordinates. Housing axial position h is the reference:
-#   cover a = h + 51 (cover bosses carry the housing flange, spigots in its counterbores),
-#   internal gear slotted end on the housing's dia 76 -> 65 step h=41 (8 keys in its slots),
+#   cover a = h + 49 (cover boss faces a=53, datum A, on the housing flange face, datum A; spigots in its counterbores),
+#   internal gear slotted end on the housing floor h=44 (the 8 wall keys through its slots),
 #   planet stage placed core-first: the carrier's planet-side plate face (a=15) on the internal gear's
-#   counterbore end (h=16), so the planet collars sit in the dia 71 counterbore and the teeth mesh over
-#   their full width; the cover tabs no longer locate it (the drawing's (68) makes them 5-7 mm too long).
+#   counterbore end (h=19), so the planet collars sit in the dia 71 counterbore and the teeth mesh over
+#   their full width; the carrier hub then ends on the output circlip (h~4). The cover tabs do not
+#   locate it: the drawing's (68) makes them about 4 mm too long (they reach h=19).
 #   Carrier support on the pin shoulders, planet shafts bottomed in the carrier's blind holes,
 #   bushings with their flanges on the hub ends, shafts located by circlips on the bushing flanges,
 #   pulley on the input shaft square with washer and nut, oil seal flush in the cover bore,
@@ -95,30 +96,30 @@ log = {}
 H = asm.add_component(os.path.join(HERE, "housing.SLDPRT"))            # first component: fixed
 AXIS = cyl(H, 8.5)                                                      # hub bore, the common axis
 
-# --- 11 internal gear: slotted end on the bore step (h=41), the 8 keys in its slots
+# --- 11 internal gear: slotted end on the floor (h=44), the 8 keys in its slots
 G = add("11_internal_gear_z64", 30)
 asm.mate(cyl(G, 37), AXIS, "concentric")
-asm.mate(plane(G, 0, -1), plane(H, 41, -1), "coincident", align="anti_aligned")
+asm.mate(plane(G, 0, -1), plane(H, 44, -1), "coincident", align="anti_aligned")
 asm.mate(right(G), right(H), "parallel")
 
-# --- 2 upper cover: boss tops (a=55) on the housing flange face (h=4)
+# --- 2 upper cover: boss faces (a=53) on the housing flange face (h=4)
 C = add("02_upper_cover", -20)
 asm.mate(cyl(C, 15), AXIS, "concentric")
-asm.mate(plane(C, 55, 1, at=(54, 0)), plane(H, 4, -1), "coincident", align="anti_aligned")
+asm.mate(plane(C, 53, 1, at=(54, 0)), plane(H, 4, -1), "coincident", align="anti_aligned")
 asm.mate(right(C), right(H), "parallel")
 
 # --- 4 bushings: housing inside (flange on the boss h=46), housing outside (hub end h=80),
 #     cover inside (tube end a=50), cover outside (flange on the a=14 shoulder in the dia 21 bore)
 bush = []
 for host, a, n in [(H, 46, -1), (H, 80, 1), (C, 50, 1), (C, 14, -1)]:
-    hh = a if host is H else a - 51
+    hh = a if host is H else a - 49
     b = add("04_bushing", hh)
     asm.mate(cyl(b, 8.5), AXIS, "concentric")
     asm.mate(plane(b, 11, -1), plane(host, a, n, rmax=12), "coincident", align="anti_aligned")
     bush.append(b)
 
 # --- 3 planet carrier: planet-side plate face (a=15) on the internal gear's counterbore end (a=25)
-K = add("03_planet_carrier", 1)
+K = add("03_planet_carrier", 4)
 asm.mate(cyl(K, 10), AXIS, "concentric")
 asm.mate(plane(K, 15, 1), plane(G, 25, 1), "coincident", align="anti_aligned")
 asm.mate(right(K), right(H), "parallel", positioning_only=True)

@@ -78,18 +78,19 @@ with m.sketch(m.planes.front) as s:
 rib = m.extrude(s, 1 * M, both=True)
 axis = m.reference_axis([m.planes.front, m.planes.right])
 m.circular_pattern([rib], axis, 8)
-#     Screw bosses on the flange inside (a=50): dia 15.5 x 5 with dia 10.5 a11 spigot x 1.5 and dia 6.8 hole
-#     on the axes; dia 10 x 5 with dia 4 hole at 45 degrees (PCD 108).
+#     Screw bosses on the flange inside (a=50): dia 15.5 x 3 to a=53 (datum A, on the housing flange face)
+#     with dia 10.5 a11 spigot x 1 and dia 6.8 hole on the axes; dia 10 x 3 with dia 4 hole at 45 degrees
+#     (PCD 108).
 plate = end_face(m, 50)
 with m.sketch(plate) as s:
     for k in range(4):
         s.circle(polar(s, 54, 90 * k, 50), 7.75 * M)
         s.circle(polar(s, 54, 45 + 90 * k, 50), 5 * M)
-m.extrude(s, 5 * M)
-with m.sketch(end_face(m, 55)) as s:
+m.extrude(s, 3 * M)
+with m.sketch(end_face(m, 53)) as s:
     for k in range(4):
-        s.circle(polar(s, 54, 90 * k, 55), 5.25 * M)
-m.extrude(s, 1.5 * M)
+        s.circle(polar(s, 54, 90 * k, 53), 5.25 * M)
+m.extrude(s, 1 * M)
 with m.sketch(end_face(m, 48)) as s:
     for k in range(4):
         s.circle(polar(s, 54, 90 * k, 48), 3.4 * M)
