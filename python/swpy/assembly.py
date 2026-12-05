@@ -98,6 +98,28 @@ def transform_component(model, component, transform):
     return component.Transform2
 
 
+def interference(model, *, coincident=False):
+    """Native interference detection over the whole assembly: one entry per interfering region,
+    {"components": (name, name), "volume": m3}, largest first. coincident=True also reports touching
+    faces (volume 0); tangent contact (meshing gear flanks) can show as volume 0 either way.
+    Hidden bodies are ignored."""
+    mgr = _assembly(model).InterferenceDetectionManager
+    mgr.TreatCoincidenceAsInterference = bool(coincident)
+    mgr.IgnoreHiddenBodies = True
+    mgr.TreatSubAssembliesAsComponents = True
+    mgr.IncludeMultibodyPartInterferences = False
+    mgr.MakeInterferingPartsTransparent = False
+    mgr.CreateFastenersFolder = False
+    mgr.ShowIgnoredInterferences = False
+    mgr.UseTransform = True
+    try:
+        found = [{"components": tuple(c.Name2 for c in item.Components or []), "volume": item.Volume}
+                 for item in mgr.GetInterferences() or []]
+    finally:
+        mgr.Done()
+    return sorted(found, key=lambda row: -row["volume"])
+
+
 def component_planes(component):
     """Front/Top/Right planes of a component (by position, in assembly context) - for mates."""
     from swpy.model import Planes

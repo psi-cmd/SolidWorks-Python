@@ -178,9 +178,9 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | M03 P1 | mass | partial | B9 | Selected-body path had native process exits; see batch 9 before extending. |
 | M04 P1 | dims/globals/rebuild/batch | partial | B10 | Inactive-config read without activation, suppressed dimensions, failed rebuild, invalid values, equation rollback, scoped Add3 (returned -1, not exposed). |
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
-| A01 P1 | components / mates / bom | partial | B9 | Nested and lightweight/virtual components. |
+| A01 P1 | components / mates / bom / interference | partial | B9, B23 | Nested and lightweight/virtual components; interference bodies not returned. |
 | A02 P1 | add_component | partial | B9 | Constrained transforms, first fixed occurrence, active-document restoration. |
-| A03 P1 | mate | partial | B11 | Limit range and LockRotation not enforced by SetTransformAndSolve2/DragOperator; see batch 11. |
+| A03 P1 | mate | partial | B11, B23 | Limit range and LockRotation not enforced by SetTransformAndSolve2/DragOperator; see batch 11. Gear/rack/cam mates not exposed (B23). |
 | A04 P2 | create_drawing / add_view | partial | B10 | First-angle standard views, derived views, other view variants and format templates. |
 | A05 P2 | sheets / views | partial | B9 | View configuration change and sheet-format template untested. |
 | A06 P1 | save / export | partial | B9 | Page identity beyond count, other formats/options, warnings. |
@@ -195,7 +195,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | Split body | partial (B14) | Multiple/nonplanar cutters, multibody, missed cutter, save/consume variants. |
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface, parametric projected curve | blocked (C02, C03) | See C rows. |
-| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, other sheet metal, assembly interference/advanced mates/patterns, drawing annotation/BOM, configuration management | not started | Establish native availability and protocol individually. |
+| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, other sheet metal, advanced assembly mates/patterns (interference done, B23), drawing annotation/BOM, configuration management | not started | Establish native availability and protocol individually. |
 | api-reference.md | gap | ~80 public names from batches 1-16 missing (test_docs coverage fails offline). |
 
 ## 1. Batch log (evidence)
@@ -655,6 +655,27 @@ changed live cases and the cut plate chain 13/13; offline 66/66. Dev-mode
 iterations used `swpy._host.reload_package()` after edits (harness
 docstring corrected: it named a non-existent reload_swpy()).
 
+### Batch 23 — rt46 (gearbox assembly)
+
+examples/competition/assembly.py: all 18 parts, 33 components, 77 mates (concentric + coincident
+face mates picked by drawing dimensions, plane parallel/angle mates for orientation and gear phase);
+no mate errors, rebuild True, BOM quantities equal table 1. Every component transform was compared
+with the hand-derived axial stack (housing h: cover -51, carrier 6, support 38, planets 21 at r22,
+sun/input 21.8 turned 7.5 deg, output -101.5, pulley flipped at 105.6 ...): all exact.
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| A01 | New `interference(coincident=False)` (hidden bodies ignored): native InterferenceDetectionManager, one row per region {"components", "volume"}, largest first, manager released in finally. assembly_interference_overlap_and_touch: blocks 20x30x40 offset 10 mm give one 12000.000 mm3 row; offset 20 mm give none, and one volume-0 row with coincident=True. On the gearbox it found the real fit problems: pulley bore 0.8 mm onto the round shaft (fixed: pulley stops at the start of the square), a circlip on the wrong groove wall (fixed). | Hidden-body, sub-assembly and multibody options fixed; no interference bodies returned. |
+| A03 | Face geometry of components (Normal, GetBox, CylinderParams) is in part coordinates; guide said "usual queries in assembly context" without saying so. Documented: select faces by part-drawing dimensions. | Gear/rack/cam mates (AddMate5 gear ratio) not exposed: the assembly is static, planets and sun locked by plane mates, no motion study. |
+
+Remaining interferences are drawing-level, not modelling errors: threads not modelled (nut 82.5,
+screws 4 x 10.9 mm3), sun teeth vs planet collar dia 24 (0.7 mm axial overlap with the carrier on
+the cover tabs; the carrier's dia 8 seat detail in A-A is not legible enough to settle it), output
+circlips 0.3 mm short of the cover bushing stack (39.7 vs 40), slot round ends vs key corners
+(16 x 0.36 mm3). Planet/internal flanks touch (volume 0), confirming the tooth phase.
+
+Runtime rt46: see deploy note below.
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),
@@ -662,7 +683,7 @@ parametric projected curve (C03), equation-driven sketch curves, conics, freefor
 surface, arbitrary trim loops/curved B-Rep, modeler sweep/loft/knit, ray intersections,
 solid containment, face replacement, split body/line, Hole Wizard/advanced hole,
 thread, curve/sketch/fill/table patterns, weldments, mold tools, other sheet-metal
-features, assembly interference/advanced mates/patterns, drawing annotation/BOM,
+features, advanced assembly mates/patterns, drawing annotation/BOM,
 configuration creation/management. Native availability and valid call protocols
 must be established individually. Do not expand horizontally before P0 is addressed.
 

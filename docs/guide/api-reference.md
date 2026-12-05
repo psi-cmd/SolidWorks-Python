@@ -60,13 +60,14 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `rebuild(force=False)` | Rebuild changed features (`EditRebuild3`); `force=True` rebuilds all (`ForceRebuild3`) |
 | `sketch(on)` | `with model.sketch(plane_or_face) as s:` - a [`Sketch`](#class-sketch) |
 | `extrude(sketch, depth, reverse=False, both=False, merge=True, draft=0)` | Boss-extrude |
-| `cut(sketch, depth=None, reverse=False, both=False)` | Cut-extrude (`depth=None`: through all) |
+| `cut(sketch, depth=None, reverse=None, both=False)` | Cut-extrude (`depth=None`: through all; `reverse=None` tries the sketch normal, then the other direction) |
 | `revolve(sketch, angle=None, cut=False, merge=True)` | Revolve around the sketch's centerline |
 | `fillet(edges, radius)` / `chamfer(edges, distance, angle=None)` | Edge features |
 | `shell(faces, thickness, outward=False)` | Shell |
 | `components(top_level=True)`, `component(name)`, `add_component(path, at, config)` | Assembly components |
 | `mate(a, b, kind, align, flip, distance, angle)`, `mates()`, `component_planes(component)` | Mates |
 | `bom(top_level=True)` | Bill of materials |
+| `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
 | `create_drawing(template=None, views="standard")`, `add_view(...)`, `sheets()`, `views()` | Drawings |
 | `save(path=None)`, `export(path, all_sheets=True)` | Save / save a copy in another format |
 | `batch(rebuild=True)` | Context manager: freeze graphics and the feature tree, rebuild once at the end (if anything changed and `rebuild` is true). Nestable |

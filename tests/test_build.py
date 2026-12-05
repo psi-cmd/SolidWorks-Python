@@ -1879,6 +1879,25 @@ def test_component_transform_and_bom_exclusion(r):
     assert r("b.Transform2.ArrayData") == pytest.approx(r("tf.ArrayData"))
 
 
+def test_assembly_interference_overlap_and_touch(r):
+    r(NEW_PART.format(name="clashpart")+"opened.append(clashpart)\n"
+      "with clashpart.sketch(clashpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"
+      "clashpart.extrude(s,.04)\npath=clashpart.save(os.path.join(out,'clashpart.SLDPRT'))\n"
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "clashasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(clashasm)\n"
+      "a=clashasm.add_component(path)\nb=clashasm.add_component(path,at=(.1,0,0))\n"
+      "from System import Array,Double\n"
+      "def shift(dx):\n"
+      "    d=list(a.Transform2.ArrayData)\n    d[9]+=dx\n"
+      "    clashasm.transform_component(b,sw.GetMathUtility().CreateTransform(Array[Double](d)))\n"
+      "shift(.01)\noverlap=clashasm.interference()\n"
+      "shift(.02)\napart=clashasm.interference()\ntouch=clashasm.interference(coincident=True)")
+    assert r("[(sorted(x['components']),round(x['volume']/mm**3,3)) for x in overlap]") == \
+        [[["clashpart-1","clashpart-2"],12000.0]]
+    assert r("apart") == []
+    assert r("[(sorted(x['components']),x['volume']) for x in touch]") == [[["clashpart-1","clashpart-2"],0.0]]
+
+
 def test_multisheet_drawing_and_pdf(r):
     r(NEW_PART.format(name="drawpart")+"opened.append(drawpart)\n"
       "with drawpart.sketch(drawpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"

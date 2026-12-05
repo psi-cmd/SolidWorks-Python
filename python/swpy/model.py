@@ -1025,6 +1025,11 @@ class Model:
         from swpy import assembly
         return assembly.bom(self, top_level, include_excluded=include_excluded)
 
+    def interference(self, *, coincident=False) -> list:
+        """Assembly interference detection: [{'components': (name, name), 'volume': m3}], largest first."""
+        from swpy import assembly
+        return assembly.interference(self, coincident=coincident)
+
     def transform_component(self, component, transform):
         """Apply an absolute assembly-space native IMathTransform and solve mates."""
         from swpy import assembly

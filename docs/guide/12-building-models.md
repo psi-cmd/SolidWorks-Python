@@ -264,9 +264,12 @@ print([m.GetTypeName2() for m in asm.mates()])
 | `mates()` | Mate features |
 | `component_planes(component)` | The component's Front/Top/Right planes, for plane mates |
 | `bom(top_level=True)` | `[{"path", "name", "config", "quantity"}]`, suppressed components excluded |
+| `interference(coincident=False)` | Native interference detection over the assembly (hidden bodies ignored): `[{"components": (name, name), "volume": m3}]`, largest first, one row per interfering region. `coincident=True` also reports touching faces (volume 0); tangent contact such as meshing gear flanks can appear as volume 0 either way |
 
 In assemblies, `model.faces` / `model.edges` cover **all components**, in assembly context: filter them
-with the usual queries and `face.GetComponent()`, then mate or select them. A mate SOLIDWORKS rejects
+with the usual queries and `face.GetComponent()`, then mate or select them. Their geometry (normals,
+boxes, radii, surface parameters) is in **each part's own coordinates**, not the assembly's: select a
+component's faces by the dimensions of its part drawing, which stay valid however the component is placed. A mate SOLIDWORKS rejects
 raises `FeatureError` with its reason, e.g. `concentric mate failed: OverDefinedAssembly`.
 
 ## Drawings
