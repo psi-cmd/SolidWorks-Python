@@ -9,6 +9,9 @@
 #   seal ring on the cover hub shoulder, 4 self-tapping screws through the cover into the housing.
 # Gear phase: tooth 0 of every outline is on +X. Planets (teeth at 0/90/180/270) and the internal
 # gear (spaces there) mesh at angle 0; the sun turns half a pitch (7.5 degrees) with the input shaft.
+# These orientations are set once (positioning-only mates); gear mates sun-planet (24:20) and
+# planet-internal gear (20:64) then leave one degree of freedom: turning the pulley turns the carrier
+# and output shaft 3/11 as far, the same way (fixed internal gear: i = 1 + 64/24 = 11/3).
 import math
 import os
 
@@ -115,14 +118,14 @@ for host, a, n in [(H, 46, -1), (H, 80, 1), (C, 50, 1), (C, 14, -1)]:
 K = add("03_planet_carrier", 15)
 asm.mate(cyl(K, 10), AXIS, "concentric")
 asm.mate(plane(K, 11, -1), plane(C, 68, 1, rmax=31), "coincident", align="anti_aligned")
-asm.mate(right(K), right(H), "parallel")
+asm.mate(right(K), right(H), "parallel", positioning_only=True)
 
 # --- 12 carrier support on the pin shoulders (carrier a=32)
 S = add("12_carrier_support", 40)
 asm.mate(cyl(S, 15), AXIS, "concentric")
 asm.mate(plane(S, 0, -1), plane(K, 32, 1, at=(22 * math.cos(math.pi / 4), 22 * math.sin(math.pi / 4))),
          "coincident", align="anti_aligned")
-asm.mate(right(S), right(H), "parallel")
+asm.mate(right(S), right(K), "parallel")                               # riveted to the carrier
 
 # --- 10 planet shafts flush with the support bosses, 9 planet gears with the collar on the carrier plate
 RING = [(22, 0), (0, 22), (-22, 0), (0, -22)]
@@ -134,7 +137,7 @@ for x, z in RING:
     g = add("09_planet_gear_z20", 25)
     asm.mate(cyl(g, 2.5), cyl(p, 2.5), "concentric")
     asm.mate(plane(g, 0, -1), plane(K, 15, 1), "coincident", align="anti_aligned")
-    asm.mate(right(g), right(H), "parallel")
+    asm.mate(right(g), right(H), "parallel", positioning_only=True)
     planets.append((p, g))
 
 # --- 14 input shaft: inner groove wall (a=22.2) level with the inner bushing flange (h=44),
@@ -142,11 +145,14 @@ for x, z in RING:
 I = add("14_input_shaft", 70)
 asm.mate(cyl(I, 6, a=40), AXIS, "concentric")
 asm.mate(plane(I, 22.2, -1), plane(bush[0], 13, 1), "coincident", align="aligned")
-asm.mate(right(I), right(H), "angle", angle=math.radians(7.5))
+asm.mate(right(I), right(H), "angle", angle=math.radians(7.5), positioning_only=True)
 N = add("13_sun_gear_z24", 30)
 asm.mate(cyl(N, 10.5), AXIS, "concentric")
 asm.mate(plane(N, 0, -1), plane(I, 0, -1), "coincident", align="aligned")
 asm.mate(right(N), right(I), "parallel")
+for p, g in planets:                                     # mesh: external sun-planet, internal planet-ring
+    asm.mate(cyl(N, 10.5), cyl(g, 2.5), "gear", ratio=(24, 20))
+    asm.mate(cyl(g, 2.5), cyl(G, 35.5), "gear", ratio=(20, 64))   # the ring is mounted reversed: no flip
 
 # --- 5 output shaft: groove wall (a=102.5) level with the cover's inner bushing flange,
 #     spline in the carrier hub
@@ -177,7 +183,7 @@ asm.mate(plane(W, 0, -1), plane(Pu, 0, -1), "coincident", align="anti_aligned")
 Nt = add("17_nut_M8", 115)
 asm.mate(cyl(Nt, 6.647 / 2), cyl(I, 4), "concentric")
 asm.mate(plane(Nt, 0, -1), plane(W, 1.5, 1), "coincident", align="anti_aligned")
-asm.mate(right(Nt), right(H), "parallel")
+asm.mate(right(Nt), right(I), "parallel")
 
 # --- 6 oil seal flush with the cover end (a=0) in the dia 21 bore; 8 seal ring on the hub shoulder
 OS = add("06_oil_seal", -45)
@@ -197,10 +203,38 @@ for k in range(4):
     asm.mate(plane(sc, 0, 1), plane(C, 48, -1), "coincident", align="anti_aligned")
     screws.append(sc)
 
+def turn(c):
+    d = c.Transform2.ArrayData
+    return math.degrees(math.atan2(d[2], d[0]))
+
+
+# Kinematic check: drive the carrier 30 degrees with a temporary angle mate, in 5 degree steps (a set
+# position is not propagated through gear mates, and one large step can leave the solve unconverged),
+# compare every moved angle with theory, then step back and remove the driver.
+moved = [I, N, Pu, O, S, planets[0][1], G]
+driver = asm.mate(right(K), right(H), "angle", angle=math.radians(0.01))
+before = [turn(c) for c in moved + [K]]
+dim = "D1@" + driver.Name
+for a in list(range(5, 35, 5)):
+    asm.dims[dim] = math.radians(a)
+    asm.doc.EditRebuild3()
+after = [turn(c) for c in moved + [K]]
+dk = after[-1] - before[-1]
+kinematics = {c.Name2: round((a - b) / dk, 4) for c, a, b in zip(moved, after, before)}
+drive_errors = [m.Name for m in asm.mates() if m.GetErrorCode2()[0]]
+for a in list(range(25, 0, -5)) + [0.01]:
+    asm.dims[dim] = math.radians(a)
+    asm.doc.EditRebuild3()
+asm.doc.ClearSelection2(True)
+driver.Select2(False, 0)
+asm.doc.Extension.DeleteSelection2(0)
+back = round(turn(K), 4)
+
 ok = asm.doc.ForceRebuild3(False)
 asm.doc.Extension.SaveAs3(os.path.join(HERE, "gearbox.SLDASM"), 0, 1, None, None, 0, 0)
 log = dict(rebuild=ok, components=len(asm.components()), mates=len(asm.mates()),
            mate_errors=[(m.Name, m.GetErrorCode2()[0]) for m in asm.mates() if m.GetErrorCode2()[0]],
-           bom=[(r["name"], r["quantity"]) for r in asm.bom()],
+           bom=[(r["name"], r["quantity"]) for r in asm.bom()], carrier_turn=round(dk, 4), per_carrier_turn=kinematics,
+           drive_errors=drive_errors, carrier_back=back, input_back=round(turn(I), 4),
            interference=[(sorted(x["components"]), round(x["volume"] / M ** 3, 3)) for x in asm.interference()])
 log

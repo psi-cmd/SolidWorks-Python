@@ -1898,6 +1898,44 @@ def test_assembly_interference_overlap_and_touch(r):
     assert r("[(sorted(x['components']),x['volume']) for x in touch]") == [[["clashpart-1","clashpart-2"],0.0]]
 
 
+@pytest.mark.parametrize("flip", [False, True])
+def test_gear_mate_ratio_and_sense(r, flip):
+    tag = "same" if flip else "opposite"
+    r(NEW_PART.format(name="gearbase")+"opened.append(gearbase)\n"
+      "with gearbase.sketch(gearbase.planes.top) as s:\n    s.circle((0,0),.01)\n    s.circle((.03,0),.01)\n"
+      "gearbase.extrude(s,.01)\n"
+      f"basepath=gearbase.save(os.path.join(out,'gearbase-{tag}.SLDPRT'))\n"
+      +NEW_PART.format(name="gearring")+"opened.append(gearring)\n"
+      "with gearring.sketch(gearring.planes.top) as s:\n    s.circle((0,0),.02)\n    s.circle((0,0),.01)\n"
+      "gearring.extrude(s,.005)\n"
+      f"ringpath=gearring.save(os.path.join(out,'gearring-{tag}.SLDPRT'))\n"
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "gasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(gasm)\n"
+      "base=gasm.add_component(basepath)\ng1=gasm.add_component(ringpath,at=(0,.05,0))\ng2=gasm.add_component(ringpath,at=(.03,.05,0))\n"
+      "def face(c,x=None):\n"
+      "    return [f for f in gasm.faces.radius(.01) if f.GetComponent()==c and (x is None or abs(f.GetSurface().CylinderParams[0]-x)<1e-9)][0]\n"
+      "gasm.mate(face(g1),face(base,0.),'concentric')\ngasm.mate(face(g2),face(base,.03),'concentric')\n"
+      "def turn(c):\n    d=c.Transform2.ArrayData\n    return math.degrees(math.atan2(d[2],d[0]))\n"
+      "start=turn(g2)\n"
+      f"gm=gasm.mate(face(g1),face(g2),'gear',ratio=(2,3),flip={flip})\n"
+      "gasm.mate(gasm.component_planes(g1).right,gasm.component_planes(base).right,'angle',angle=math.radians(30))\n"
+      "a1,a2=turn(g1),turn(g2)-start\n"
+      "errors=[m.Name for m in gasm.mates() if m.GetErrorCode2()[0]]")
+    assert r("gm.GetTypeName2()") == "MateGearDim"
+    assert r("errors") == []
+    assert abs(r("a1")) == pytest.approx(30, abs=1e-6)
+    assert r("a2") == pytest.approx((1 if flip else -1) * r("a1") * 2 / 3, abs=1e-6)
+
+
+def test_gear_mate_rejects_bad_ratio(r):
+    r("tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "badasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(badasm)\nmessages=[]\n"
+      "for kw in [dict(kind='gear'),dict(kind='coincident',ratio=(1,2)),dict(kind='gear',ratio=(0,1)),dict(kind='gear',ratio=(1,))]:\n"
+      "    try:\n        badasm.mate(None,None,**kw)\n    except ValueError as e:\n        messages.append(str(e)[:20])\n"
+      "    else:\n        messages.append(None)")
+    assert None not in r("messages") and len(r("messages")) == 4
+
+
 def test_multisheet_drawing_and_pdf(r):
     r(NEW_PART.format(name="drawpart")+"opened.append(drawpart)\n"
       "with drawpart.sketch(drawpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"

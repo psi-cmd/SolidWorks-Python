@@ -4,6 +4,7 @@
     model.mate(model.component_planes(bolt).front, model.planes.front)       # coincident
     model.bom()     # [{'path': ..., 'config': 'Default', 'quantity': 4}, ...]
 """
+import math
 import os
 from collections import Counter
 
@@ -18,6 +19,7 @@ MATES = {
     "tangent": _c.swMateType_e.swMateTANGENT,
     "distance": _c.swMateType_e.swMateDISTANCE,
     "angle": _c.swMateType_e.swMateANGLE,
+    "gear": _c.swMateType_e.swMateGEAR,
 }
 ALIGN = {
     "closest": _c.swMateAlign_e.swMateAlignCLOSEST,
@@ -101,8 +103,10 @@ def transform_component(model, component, transform):
 def interference(model, *, coincident=False):
     """Native interference detection over the whole assembly: one entry per interfering region,
     {"components": (name, name), "volume": m3}, largest first. coincident=True also reports touching
-    faces (volume 0); tangent contact (meshing gear flanks) can show as volume 0 either way.
-    Hidden bodies are ignored."""
+    faces (volume 0); tangent contact (meshing gear flanks) can show as volume 0 either way. A volume-0
+    row is not proof of a clean fit: at an exactly symmetric pose the native volume can come back 0
+    for a real overlap (a gear collar into the mating teeth read 0, then 30 mm3 after 0.004 degrees),
+    so recheck such pairs at a slightly moved position. Hidden bodies are ignored."""
     mgr = _assembly(model).InterferenceDetectionManager
     mgr.TreatCoincidenceAsInterference = bool(coincident)
     mgr.IgnoreHiddenBodies = True
@@ -145,12 +149,22 @@ def mates(model):
 
 
 def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
-         limits=None, positioning_only=False, lock_rotation=False):
+         limits=None, positioning_only=False, lock_rotation=False, ratio=None):
     """Mate two entities (faces, edges, planes ...): coincident, concentric, parallel, perpendicular,
-    tangent, distance (distance=...), angle (angle=...)."""
+    tangent, distance (distance=...), angle (angle=...), gear (ratio=(teeth_a, teeth_b) on cylindrical
+    faces or circular edges of the two gears: b turns teeth_a/teeth_b times as far as a, in the
+    opposite sense about the selected axes, flip=True for the same sense; a component mounted the
+    other way round has its axis reversed). Gear rotations count relative to the line joining the two
+    axes, so a planet whose axis is carried round by a carrier meshes correctly."""
     asm = _assembly(model)
     if kind not in MATES:
         raise ValueError(f"unknown mate {kind!r}; one of {', '.join(MATES)}")
+    if (kind == "gear") != (ratio is not None):
+        raise ValueError("ratio=(teeth_a, teeth_b) is required for, and only for, a gear mate")
+    if ratio is not None:
+        if len(ratio) != 2 or not all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in ratio):
+            raise ValueError("ratio must be two positive numbers")
+    num, den = ratio if ratio is not None else (1, 1)
     if lock_rotation and kind != "concentric":
         raise ValueError("lock_rotation requires concentric mate")
     if limits is not None:
@@ -165,7 +179,7 @@ def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0
     try:
         if _select(model.doc, [a, b]) != 2:
             raise FeatureError("mate: could not select both entities")
-        result = asm.AddMate5(MATES[kind], ALIGN[align], flip, distance, dhi, dlo, 1, 1,
+        result = asm.AddMate5(MATES[kind], ALIGN[align], flip, distance, dhi, dlo, float(num), float(den),
                               angle, ahi, alo, positioning_only, lock_rotation, 0, 0)
         mate_feature, error = result if isinstance(result, tuple) else (result, 1)
     finally:

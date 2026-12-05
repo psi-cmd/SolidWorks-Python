@@ -1009,11 +1009,12 @@ class Model:
         return assembly.component_planes(component)
 
     def mate(self, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
-             limits=None, positioning_only=False, lock_rotation=False) -> "IMate2 | None":
-        """Mate two entities: coincident, concentric, parallel, perpendicular, tangent, distance, angle."""
+             limits=None, positioning_only=False, lock_rotation=False, ratio=None) -> "IMate2 | None":
+        """Mate two entities: coincident, concentric, parallel, perpendicular, tangent, distance, angle,
+        gear (ratio=(teeth_a, teeth_b))."""
         from swpy import assembly
-        return assembly.mate(self, a, b, kind, align, flip, distance, angle,
-                             limits=limits, positioning_only=positioning_only, lock_rotation=lock_rotation)
+        return assembly.mate(self, a, b, kind, align, flip, distance, angle, limits=limits,
+                             positioning_only=positioning_only, lock_rotation=lock_rotation, ratio=ratio)
 
     def mates(self) -> list:
         """Mate features of an assembly (IFeature; GetTypeName2() is 'MateCoincident', ...)."""

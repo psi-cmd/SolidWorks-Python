@@ -65,7 +65,7 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `fillet(edges, radius)` / `chamfer(edges, distance, angle=None)` | Edge features |
 | `shell(faces, thickness, outward=False)` | Shell |
 | `components(top_level=True)`, `component(name)`, `add_component(path, at, config)` | Assembly components |
-| `mate(a, b, kind, align, flip, distance, angle)`, `mates()`, `component_planes(component)` | Mates |
+| `mate(a, b, kind, align, flip, distance, angle, ratio=None)`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`) |
 | `bom(top_level=True)` | Bill of materials |
 | `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
 | `create_drawing(template=None, views="standard")`, `add_view(...)`, `sheets()`, `views()` | Drawings |

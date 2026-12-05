@@ -180,7 +180,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
 | A01 P1 | components / mates / bom / interference | partial | B9, B23 | Nested and lightweight/virtual components; interference bodies not returned. |
 | A02 P1 | add_component | partial | B9 | Constrained transforms, first fixed occurrence, active-document restoration. |
-| A03 P1 | mate | partial | B11, B23 | Limit range and LockRotation not enforced by SetTransformAndSolve2/DragOperator; see batch 11. Gear/rack/cam mates not exposed (B23). |
+| A03 P1 | mate | partial | B11, B24 | Limit range and LockRotation not enforced by SetTransformAndSolve2/DragOperator; see batch 11. Gear mates done (B24); rack, cam, screw mates not exposed. |
 | A04 P2 | create_drawing / add_view | partial | B10 | First-angle standard views, derived views, other view variants and format templates. |
 | A05 P2 | sheets / views | partial | B9 | View configuration change and sheet-format template untested. |
 | A06 P1 | save / export | partial | B9 | Page identity beyond count, other formats/options, warnings. |
@@ -666,7 +666,7 @@ sun/input 21.8 turned 7.5 deg, output -101.5, pulley flipped at 105.6 ...): all 
 | ID | Implemented / verified | Remaining |
 | --- | --- | --- |
 | A01 | New `interference(coincident=False)` (hidden bodies ignored): native InterferenceDetectionManager, one row per region {"components", "volume"}, largest first, manager released in finally. assembly_interference_overlap_and_touch: blocks 20x30x40 offset 10 mm give one 12000.000 mm3 row; offset 20 mm give none, and one volume-0 row with coincident=True. On the gearbox it found the real fit problems: pulley bore 0.8 mm onto the round shaft (fixed: pulley stops at the start of the square), a circlip on the wrong groove wall (fixed). | Hidden-body, sub-assembly and multibody options fixed; no interference bodies returned. |
-| A03 | Face geometry of components (Normal, GetBox, CylinderParams) is in part coordinates; guide said "usual queries in assembly context" without saying so. Documented: select faces by part-drawing dimensions. | Gear/rack/cam mates (AddMate5 gear ratio) not exposed: the assembly is static, planets and sun locked by plane mates, no motion study. |
+| A03 | Face geometry of components (Normal, GetBox, CylinderParams) is in part coordinates; guide said "usual queries in assembly context" without saying so. Documented: select faces by part-drawing dimensions. | Gear mates: done in batch 24. |
 
 Remaining interferences are drawing-level, not modelling errors: threads not modelled (nut 82.5,
 screws 4 x 10.9 mm3), sun teeth vs planet collar dia 24 (0.7 mm axial overlap with the carrier on
@@ -674,7 +674,23 @@ the cover tabs; the carrier's dia 8 seat detail in A-A is not legible enough to 
 circlips 0.3 mm short of the cover bushing stack (39.7 vs 40), slot round ends vs key corners
 (16 x 0.36 mm3). Planet/internal flanks touch (volume 0), confirming the tooth phase.
 
-Runtime rt46: see deploy note below.
+Runtime rt46: hashes of all 35 package files verified, registered; the interference case passes on
+the installed rt46 package. (Deploy note: PowerShell 7 has no Marshal.GetActiveObject, so the first
+close attempt left two SOLIDWORKS instances; the harness force-kill that followed reset the user's
+toolbar layout. Close through pywin32 CloseAllDocuments + ExitApp and wait instead.)
+
+### Batch 24 — rt47 (gearbox gear mates and rotation)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| A03 | `mate(..., "gear", ratio=(teeth_a, teeth_b))` (AddMate5 swMateGEAR, numerator/denominator), `flip` = same sense; ratio required for and only for gear, two positive numbers. gear_mate_ratio_and_sense[False/True]: rings on two bosses 30 mm apart, ratio (2, 3), first ring driven 30 deg by an angle mate: second ring -20 / +20 deg (abs 1e-6), no mate errors, type MateGearDim. gear_mate_rejects_bad_ratio: 4 bad combinations raise ValueError. | Rack-pinion, cam, screw, hinge mates; no motion study API. |
+| A03 | Gearbox: 8 gear mates (sun-planet 24:20, planet-ring 20:64), carrier/planet/sun orientation by positioning-only mates, support mated to the carrier. Native gear mates count rotation relative to the line of centres (planet-to-carrier test: planet followed the carrier rigidly), so the sun-planet-ring chain gives correct planetary motion once the planet axes are carried by the carrier; with the support mated to the housing the chain locked (OverDefined). The internal gear is mounted face-down, so its mate needs no flip (flip=True gave planet -9.6 instead of +9.6 deg relative to the carrier). Carrier driven -30 deg in 5 deg steps of a temporary angle mate: input/sun/pulley 3.669 (11/3 = 3.667), planet -2.2017 (-2.2), output and support 1.0, internal gear 0. SetTransformAndSolve2 on a geared component returns True but moves nothing; a single 30 deg dimension step left an unconverged state (fixed internal gear reported -28 deg). | 0.07% ratio deviation is solver tolerance; rest pose 0.01 deg off after removing the driver. |
+| A01 | Interference volume 0 is not proof: the planet's dia 24 collar overlaps the internal teeth (34.65 mm3 computed offline from the same outline: annulus r7..12 x 1.5 against the teeth) but read 0.0 at the exact symmetric start pose and 30.4 after a 0.004 deg move. Documented in interference() and the guide. | |
+
+examples/competition/animate.py: carrier 0..90 deg in 3 deg steps (sun 330 = 22 pitches, planets
+-198 = 11 pitches, so the GIF loops), outer parts hidden, Top view, 30 JPG frames -> gearbox_rotation.gif.
+Open drawing question (unchanged geometry): the planet collar dia 24 sits inside both the sun and the
+internal gear tooth zones (sun 6.8, internal 34.7 mm3 per planet) with the carrier on the cover tabs.
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

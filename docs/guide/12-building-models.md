@@ -260,11 +260,22 @@ print([m.GetTypeName2() for m in asm.mates()])
 |---|---|
 | `add_component(path, at=(x, y, z), config="")` | Insert a part/assembly file (opened silently if needed); returns the component |
 | `components(top_level=True)` / `component(name)` | Components (`IComponent2`) / one by name (`"pin-1"`) |
-| `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0)` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle` |
+| `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0, ratio=None)` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle`, `gear` (`ratio=(teeth_a, teeth_b)`, see below) |
 | `mates()` | Mate features |
 | `component_planes(component)` | The component's Front/Top/Right planes, for plane mates |
 | `bom(top_level=True)` | `[{"path", "name", "config", "quantity"}]`, suppressed components excluded |
-| `interference(coincident=False)` | Native interference detection over the assembly (hidden bodies ignored): `[{"components": (name, name), "volume": m3}]`, largest first, one row per interfering region. `coincident=True` also reports touching faces (volume 0); tangent contact such as meshing gear flanks can appear as volume 0 either way |
+| `interference(coincident=False)` | Native interference detection over the assembly (hidden bodies ignored): `[{"components": (name, name), "volume": m3}]`, largest first, one row per interfering region. `coincident=True` also reports touching faces (volume 0); tangent contact such as meshing gear flanks can appear as volume 0 either way. A volume-0 row does not prove a clean fit: at an exactly symmetric pose a real overlap can read 0, so recheck at a slightly moved position |
+
+**Gear mates.** `mate(face_a, face_b, "gear", ratio=(teeth_a, teeth_b))` takes cylindrical faces (or
+circular edges) of two gears: b turns teeth_a/teeth_b times as far as a, in the opposite sense about the
+selected axes; `flip=True` for the same sense. A component mounted the other way round has its axis
+reversed, so an internal gear mounted face-down needs no flip. Rotations count relative to the line
+joining the two axes, so planets carried round by a carrier mesh correctly: sun-planet and
+planet-ring gear mates plus a free carrier give the planetary ratio (examples/competition/assembly.py,
+11/3 measured). Mate the parts that carry the planet axes to the carrier, not to the housing, or the
+gear chain locks. To move a geared mechanism, drive an angle mate's dimension in small steps
+(`model.dims["D1@Angle1"] = ...`, rebuild each step): a position set with `transform_component` is not
+propagated through gear mates, and one large step can leave the solve unconverged.
 
 In assemblies, `model.faces` / `model.edges` cover **all components**, in assembly context: filter them
 with the usual queries and `face.GetComponent()`, then mate or select them. Their geometry (normals,
