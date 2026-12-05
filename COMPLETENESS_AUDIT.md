@@ -620,6 +620,23 @@ Runtime rt44: hashes verified, registered, SOLIDWORKS restarted; on rt44
 66/66. Gear iterations ran with the harness dev override
 (SWPY_PACKAGE_DIR) instead of one runtime per iteration.
 
+### Batch 21 — rt44 (gearbox batch B, no plugin change)
+
+examples/competition/batch_b.py: upper cover (2 mm shell revolve, 8
+patterned mid-plane ribs with locating tabs, boss sets with spigots),
+planet carrier (spline bore, drafted cast rivet pins), carrier support,
+pulley (hub with square-in-circle bore, four channel spokes built as a
+stiffening-layer revolve cut to strips plus a cone revolve cut to bands,
+grooved rim). Each one body, no feature errors, rebuild True. Mass vs
+table: cover 70.32/68 g, pulley 72.54/73 g; carrier 40.51 vs 111 g and
+support 10.09 vs 58 g cannot match their drawings at ZL102/PVC densities
+(table values inconsistent). Carrier volume checked feature by feature
+against hand values (all steps exact). No swpy defect found: the one
+surprise (draft sign) is documented correctly in 12-building-models.md.
+Harness note: tests/harness.screenshot (PrintWindow) can return the
+SOLIDWORKS logo instead of the GPU viewport when the window is not in
+front; IModelDocExtension.SaveAs3 to .jpg renders the view reliably.
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),
