@@ -31,7 +31,7 @@ def finish(m, name, material, table_g):
     vol = m.mass["volume"] / (10 * M) ** 3
     errors = [(f.Name, f.GetErrorCode2()[0]) for f in m.features() if f.GetErrorCode2()[0]]
     ok = m.doc.ForceRebuild3(False)
-    m.doc.Extension.SaveAs3(os.path.join(OUT, name + ".SLDPRT"), 0, 1, None, None, 0, 0)
+    m.save(os.path.join(OUT, name + ".SLDPRT"))          # raises if the file is held open elsewhere
     log[name] = dict(mm3=round(vol * 1000, 2), g=round(vol * DENSITY[material], 3), table_g=table_g,
                      bodies=len(m.bodies()), errors=errors, rebuild=ok,
                      bbox=[round(v / M, 3) for v in m.bodies()[0].GetBodyBox()])

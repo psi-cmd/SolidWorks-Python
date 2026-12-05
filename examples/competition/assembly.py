@@ -231,7 +231,7 @@ asm.doc.Extension.DeleteSelection2(0)
 back = round(turn(K), 4)
 
 ok = asm.doc.ForceRebuild3(False)
-asm.doc.Extension.SaveAs3(os.path.join(HERE, "gearbox.SLDASM"), 0, 1, None, None, 0, 0)
+asm.save(os.path.join(HERE, "gearbox.SLDASM"))
 log = dict(rebuild=ok, components=len(asm.components()), mates=len(asm.mates()),
            mate_errors=[(m.Name, m.GetErrorCode2()[0]) for m in asm.mates() if m.GetErrorCode2()[0]],
            bom=[(r["name"], r["quantity"]) for r in asm.bom()], carrier_turn=round(dk, 4), per_carrier_turn=kinematics,

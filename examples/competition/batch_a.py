@@ -54,7 +54,7 @@ def finish(m, name, material, table_g):
     vol = m.mass["volume"] / (10 * M) ** 3
     errors = [(f.Name, f.GetErrorCode2()[0]) for f in m.features() if f.GetErrorCode2()[0]]
     ok = m.doc.ForceRebuild3(False)
-    m.doc.Extension.SaveAs3(os.path.join(OUT, name + ".SLDPRT"), 0, 1, None, None, 0, 0)
+    m.save(os.path.join(OUT, name + ".SLDPRT"))          # raises if the file is held open elsewhere
     log[name] = dict(cm3=round(vol, 3), g=round(vol * DENSITY[material], 2), table_g=table_g,
                      bodies=len(m.bodies()), errors=errors, rebuild=ok,
                      bbox=[round(v / M, 2) for v in m.bodies()[0].GetBodyBox()])
@@ -90,35 +90,55 @@ with m.sketch(end_face(m, 16.5)) as s:
 m.cut(s)
 finish(m, "09_planet_gear_z20", "nylon", 5.23)
 
-# --- 11 internal gear z=64 (nylon, 24.113 g): 25 long. Outer dia 74, with a dia 72 x 4 spigot at the
-#     slotted end (a=0) that goes into the housing's dia 72 x 3 seat (the drawing leaves this diameter
-#     to the mating part). Bore: dia 60 x 7 at the slotted end (A-A; B-B labels dia 64), dia 62 to a=8,
-#     teeth a=8..22.5, dia 71 x 2.5 counterbore at the far end (it takes the planet gears' dia 24
-#     collars). 8 slots 3 wide (R1.5 end at r=33) x 4 deep in the slotted face.
+# --- 11 internal gear z=64 (nylon, 24.113 g): outer dia 74 x 25. Bore from the slotted end (a=0):
+#     dia 62 x 7, dia 60 x 1, teeth a=8..22.5, dia 71 x 2.5 counterbore (it takes the planet gears'
+#     dia 24 collars). Slotted face: annular groove r=32..36 (B-B: dia 64 inside, 1 mm walls) 6 deep;
+#     at 8 places a U wall 1 mm thick (R2.5 outside) closes the groove round a slot 3 wide (R1.5 end
+#     at r=32, open through the outer wall) 4 deep, for the housing keys 8 x 3 (A-A is cut through
+#     a slot: its "4" is the slot depth).
 m = new_part()
 with m.sketch(m.planes.top) as s:
     s.circle((0, 0), 37 * M)
     s.gear((0, 0), 1 * M, 64, addendum=1.25, dedendum=1.0)
 m.extrude(s, 25 * M)
-revolve(m, [(30, 0), (34, 0), (34, 8), (31, 8), (31, 7), (30, 7)])          # untoothed bore a=0..8
-with m.sketch(m.planes.front) as s:                                         # dia 72 spigot
-    s.polyline([(r * M, a * M) for r, a in [(36, 0), (38, 0), (38, 4), (36, 4)]])
+revolve(m, [(30, 0), (34, 0), (34, 8), (30, 8)])                            # untoothed a=0..8
+with m.sketch(m.planes.front) as s:                                         # dia 62 x 7 bore
+    s.polyline([(r * M, a * M) for r, a in [(29, 0), (31, 0), (31, 7), (29, 7)]])
     s.centerline((0, 0), (0, 0.1))
 m.revolve(s, cut=True)
 with m.sketch(end_face(m, 25)) as s:                                        # dia 71 x 2.5 counterbore
     s.circle((0, 0), 35.5 * M)
 m.cut(s, 2.5 * M)
-with m.sketch(end_face(m, 0)) as s:
-    for k in range(8):
-        c = math.radians(45 * k)
-        u, v = (math.cos(c), math.sin(c)), (-math.sin(c), math.cos(c))
+with m.sketch(end_face(m, 0)) as s:                                         # annular groove 6 deep
+    s.circle((0, 0), 36 * M)
+    s.circle((0, 0), 32 * M)
+m.cut(s, 6 * M)
 
-        def P(r, t):
-            return (r * M * u[0] + t * M * v[0], r * M * u[1] + t * M * v[1])
-        s.line(P(33, -1.5), P(38, -1.5))
+
+def radial(c):
+    u, v = (math.cos(c), math.sin(c)), (-math.sin(c), math.cos(c))
+    return lambda r, t: (r * M * u[0] + t * M * v[0], r * M * u[1] + t * M * v[1])
+
+
+qx = (32 ** 2 + 33.5 ** 2 - 2.5 ** 2) / (2 * 33.5)                           # R2.5 wall meets r=32
+qy = math.sqrt(32 ** 2 - qx ** 2)
+with m.sketch(m.planes.top) as s:                                           # U walls back into the groove
+    for k in range(8):
+        P = radial(math.radians(45 * k))
+        s.line(P(33.5, -2.5), P(36.5, -2.5))
+        s.line(P(36.5, -2.5), P(36.5, 2.5))
+        s.line(P(36.5, 2.5), P(33.5, 2.5))
+        s.arc(P(33.5, 0), P(33.5, 2.5), P(qx, qy))
+        s.arc((0, 0), P(qx, qy), P(qx, -qy), clockwise=True)
+        s.arc(P(33.5, 0), P(qx, -qy), P(33.5, -2.5))
+m.extrude(s, 6 * M)
+with m.sketch(end_face(m, 0)) as s:                                         # slots 3 wide x 4 deep
+    for k in range(8):
+        P = radial(math.radians(45 * k))
+        s.line(P(33.5, -1.5), P(38, -1.5))
         s.line(P(38, -1.5), P(38, 1.5))
-        s.line(P(38, 1.5), P(33, 1.5))
-        s.arc(P(33, 0), P(33, 1.5), P(33, -1.5))
+        s.line(P(38, 1.5), P(33.5, 1.5))
+        s.arc(P(33.5, 0), P(33.5, 1.5), P(33.5, -1.5))
 m.cut(s, 4 * M)
 finish(m, "11_internal_gear_z64", "nylon", 24.113)
 
