@@ -90,22 +90,24 @@ with m.sketch(end_face(m, 16.5)) as s:
 m.cut(s)
 finish(m, "09_planet_gear_z20", "nylon", 5.23)
 
-# --- 11 internal gear z=64 (nylon, 24.113 g): ring dia 71 x 25 with a dia 74 x 2.5 rim at a=22.5..25,
-#     teeth from a=7, lip dia 60 x 7, 8 slots 3 wide (R1.5 end at r=33) x 4 deep in the lip face.
-#     (A first reading with a dia 74 body and a dia 71 relief gave 31.2 g; the rim reading gives the table mass.)
+# --- 11 internal gear z=64 (nylon, 24.113 g): 25 long. Outer dia 74, with a dia 72 x 4 spigot at the
+#     slotted end (a=0) that goes into the housing's dia 72 x 3 seat (the drawing leaves this diameter
+#     to the mating part). Bore: dia 60 x 7 at the slotted end (A-A; B-B labels dia 64), dia 62 to a=8,
+#     teeth a=8..22.5, dia 71 x 2.5 counterbore at the far end (it takes the planet gears' dia 24
+#     collars). 8 slots 3 wide (R1.5 end at r=33) x 4 deep in the slotted face.
 m = new_part()
 with m.sketch(m.planes.top) as s:
-    s.circle((0, 0), 35.5 * M)
+    s.circle((0, 0), 37 * M)
     s.gear((0, 0), 1 * M, 64, addendum=1.25, dedendum=1.0)
 m.extrude(s, 25 * M)
-with m.sketch(m.planes.top) as s:
-    s.circle((0, 0), 30 * M)
-    s.circle((0, 0), 34 * M)
-m.extrude(s, 7 * M)
-with m.sketch(m.offset_plane(m.planes.top, 22.5 * M)) as s:
-    s.circle((0, 0), 35 * M)
-    s.circle((0, 0), 37 * M)
-m.extrude(s, 2.5 * M)
+revolve(m, [(30, 0), (34, 0), (34, 8), (31, 8), (31, 7), (30, 7)])          # untoothed bore a=0..8
+with m.sketch(m.planes.front) as s:                                         # dia 72 spigot
+    s.polyline([(r * M, a * M) for r, a in [(36, 0), (38, 0), (38, 4), (36, 4)]])
+    s.centerline((0, 0), (0, 0.1))
+m.revolve(s, cut=True)
+with m.sketch(end_face(m, 25)) as s:                                        # dia 71 x 2.5 counterbore
+    s.circle((0, 0), 35.5 * M)
+m.cut(s, 2.5 * M)
 with m.sketch(end_face(m, 0)) as s:
     for k in range(8):
         c = math.radians(45 * k)

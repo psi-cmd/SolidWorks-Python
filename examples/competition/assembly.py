@@ -3,7 +3,7 @@
 # by drawing dimensions in part coordinates. Housing axial position h is the reference:
 #   cover a = h + 51 (cover bosses carry the housing flange, spigots in its counterbores),
 #   internal gear lip on the housing floor h=44 (slots on the 8 keys), carrier plate against the cover
-#   tabs (h=17), carrier support on the pin shoulders, planet shafts flush with the support bosses,
+#   tabs (h=17), carrier support on the pin shoulders, planet shafts bottomed in the carrier's blind holes,
 #   bushings with their flanges on the hub ends, shafts located by circlips on the bushing flanges,
 #   pulley on the input shaft square with washer and nut, oil seal flush in the cover bore,
 #   seal ring on the cover hub shoulder, 4 self-tapping screws through the cover into the housing.
@@ -94,7 +94,7 @@ AXIS = cyl(H, 8.5)                                                      # hub bo
 
 # --- 11 internal gear: lip face on the floor, slots on the keys
 G = add("11_internal_gear_z64", 30)
-asm.mate(cyl(G, 35.5), AXIS, "concentric")
+asm.mate(cyl(G, 37), AXIS, "concentric")
 asm.mate(plane(G, 0, -1), plane(H, 44, -1), "coincident", align="anti_aligned")
 asm.mate(right(G), right(H), "parallel")
 
@@ -127,13 +127,13 @@ asm.mate(plane(S, 0, -1), plane(K, 32, 1, at=(22 * math.cos(math.pi / 4), 22 * m
          "coincident", align="anti_aligned")
 asm.mate(right(S), right(K), "parallel")                               # riveted to the carrier
 
-# --- 10 planet shafts flush with the support bosses, 9 planet gears with the collar on the carrier plate
+# --- 10 planet shafts bottomed in the carrier's blind dia 5 x 4 holes, 9 planet gears with the collar on the carrier plate
 RING = [(22, 0), (0, 22), (-22, 0), (0, -22)]
 planets = []
 for x, z in RING:
     p = add("10_planet_shaft", 30)
     asm.mate(cyl(p, 2.5), cyl(S, 2.5, at=(x, z)), "concentric")
-    asm.mate(plane(p, 23, 1), plane(S, 6, 1, at=(x, z)), "coincident", align="aligned")
+    asm.mate(plane(p, 0, -1), plane(K, 13, 1, at=(x, z)), "coincident", align="anti_aligned")
     g = add("09_planet_gear_z20", 25)
     asm.mate(cyl(g, 2.5), cyl(p, 2.5), "concentric")
     asm.mate(plane(g, 0, -1), plane(K, 15, 1), "coincident", align="anti_aligned")
@@ -152,7 +152,7 @@ asm.mate(plane(N, 0, -1), plane(I, 0, -1), "coincident", align="aligned")
 asm.mate(right(N), right(I), "parallel")
 for p, g in planets:                                     # mesh: external sun-planet, internal planet-ring
     asm.mate(cyl(N, 10.5), cyl(g, 2.5), "gear", ratio=(24, 20))
-    asm.mate(cyl(g, 2.5), cyl(G, 35.5), "gear", ratio=(20, 64))   # the ring is mounted reversed: no flip
+    asm.mate(cyl(g, 2.5), cyl(G, 37), "gear", ratio=(20, 64))   # the ring is mounted reversed: no flip
 
 # --- 5 output shaft: groove wall (a=102.5) level with the cover's inner bushing flange,
 #     spline in the carrier hub

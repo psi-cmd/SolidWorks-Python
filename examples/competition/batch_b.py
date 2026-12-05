@@ -71,10 +71,10 @@ m = new_part()
 revolve(m, [(10.5, 0), (15, 0), (15, 25), (26, 25), (26, 28), (37.5, 41), (42.5, 41), (42.5, 48), (63.5, 48),
             (63.5, 59), (61.5, 59), (61.5, 50), (40.5, 50), (40.5, 42.5), (36, 42.5), (24.5, 29.5), (12, 29.5),
             (12, 50), (8.5, 50), (8.5, 14), (10.5, 14)])
-#     8 radial ribs 1 thick inside the cone, with locating tabs r=24..30 out to a=68 (fit the ring gear lip).
+#     8 radial ribs 1 thick inside the cone, with tabs r=21.6..30 out to a=68 (thrust faces for the carrier plate).
 with m.sketch(m.planes.front) as s:
     s.polyline([(r * M, a * M) for r, a in [(11.5, 29), (24.5, 29), (36, 42), (36, 56.3), (30, 56.3), (30, 68),
-                                            (24, 68), (24, 56.3), (11.5, 56.3)]])
+                                            (21.6, 68), (21.6, 56.3), (11.5, 56.3)]])
 rib = m.extrude(s, 1 * M, both=True)
 axis = m.reference_axis([m.planes.front, m.planes.right])
 m.circular_pattern([rib], axis, 8)
@@ -98,7 +98,7 @@ m.cut(s, 8.5 * M)
 finish(m, "02_upper_cover", "ABS", 68)
 
 # --- 3 planet carrier (ZL102, table 111 g): hub dia 20 x 11, plate dia 60 x 4, 8x2 spline bore,
-#     planet shaft holes dia 5 H8 with dia 8 x 2 counterbore on the axes (PCD 44), and four cast rivet
+#     dia 8 x 2 bosses on the axes (PCD 44) with blind dia 5 H8 x 4 planet shaft holes, and four cast rivet
 #     pins at 45 degrees: dia 7 -> 5.8 over 17, tip dia 5 x 5 with a dia 3 x 3 rivet hole.
 m = new_part()
 revolve(m, [(0, 0), (10, 0), (10, 11), (30, 11), (30, 15), (0, 15)])
@@ -117,14 +117,14 @@ with m.sketch(end_face(m, 37)) as s:
     for k in range(4):
         s.circle(polar(s, 22, 45 + 90 * k, 37), 1.5 * M)
 m.cut(s, 3 * M)
-with m.sketch(end_face(m, 15)) as s:
+with m.sketch(end_face(m, 15)) as s:                  # dia 8 x 2 bosses round the planet shaft holes
     for k in range(4):
         s.circle(polar(s, 22, 90 * k, 15), 4 * M)
-m.cut(s, 2 * M)
-with m.sketch(end_face(m, 0)) as s:
+m.extrude(s, 2 * M)
+with m.sketch(end_face(m, 17)) as s:                  # planet shaft holes dia 5 H8, blind 4 from the boss top
     for k in range(4):
-        s.circle(polar(s, 22, 90 * k, 0), 2.5 * M)
-m.cut(s)
+        s.circle(polar(s, 22, 90 * k, 17), 2.5 * M)
+m.cut(s, 4 * M)
 finish(m, "03_planet_carrier", "ZL102", 111)
 
 # --- 12 carrier support (PVC, table 58 g): ring dia 58 / 30 x 4, dia 8 bosses (+2) with dia 5 H8 holes on
