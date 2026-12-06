@@ -50,6 +50,9 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `globals` | [`Globals`](#class-globals) - equation-manager global variables |
 | `props` | [`Props`](#class-props) - custom properties (`props.config(name)` for a configuration) |
 | `mass` | `dict` with `mass` (kg), `volume` (m³), `area` (m²), `center` (`Vec`), `density` (kg/m³) |
+| `mass_properties(items=None, *, include_hidden=True, coordinate_system=None, accuracy="medium")` | Explicit SI mass properties (`IMassProperty2`), same keys as `mass`. `items` restricts it to bodies/components; `coordinate_system` (a coordinate-system feature or `IMathTransform`) changes the reported centre; `accuracy` is `"lower"`, `"medium"` or `"higher"`. The selection must be empty (else `FeatureError`); the method does not change it |
+| `configurations()`, `active_configuration` | Names of the document's configurations; name of the active one |
+| `add_configuration(name, *, activate=True, comment="", description="")`, `activate_configuration(name)`, `delete_configuration(name)` | Create a regular configuration (name must be non-empty and unique, else `ValueError`); activate one (`KeyError` if missing; reacquire features and topology afterwards); delete an inactive one (the active one cannot be deleted) |
 | `bodies(solid=True)` | Solid bodies (or surface bodies with `solid=False`) of a part, as `IBody2` |
 | `faces` | [`Faces`](#class-faces) query over all faces of all solid bodies |
 | `edges` | [`Edges`](#class-edges) query over all edges of all solid bodies |
@@ -60,14 +63,50 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `rebuild(force=False)` | Rebuild changed features (`EditRebuild3`); `force=True` rebuilds all (`ForceRebuild3`) |
 | `problems(rebuild=True)` | Features with rebuild errors or warnings (What's Wrong), with SOLIDWORKS' messages: `[{"feature", "type", "code", "error", "warning", "messages"}]`; `[]` for a clean model. `rebuild=True` force-rebuilds first |
 | `sketch(on)` | `with model.sketch(plane_or_face) as s:` - a [`Sketch`](#class-sketch) |
+| `sketch3d()` | `with model.sketch3d() as s:` - a spatial [`Sketch3D`](#class-sketch3d) with model-space `(x, y, z)` points in m |
 | `extrude(sketch, depth, reverse=False, both=False, merge=True, draft=0)` | Boss-extrude |
 | `cut(sketch, depth=None, reverse=None, both=False)` | Cut-extrude (`depth=None`: through all; `reverse=None` tries the sketch normal, then the other direction) |
 | `revolve(sketch, angle=None, cut=False, merge=True)` | Revolve around the sketch's centerline |
 | `fillet(edges, radius)` / `chamfer(edges, distance, angle=None)` | Edge features |
 | `shell(faces, thickness, outward=False)` | Shell |
+| `sweep(profile, path, *, cut=False, merge=True, guides=None, twist=0.0, thickness=None, thickness2=None, wall="center", keep_normal=False, circular_diameter=None)` | Sweep a closed profile along a sketch or edge path; `twist` in rad, `guides` optional guide curves, `cut=True` removes material, `thickness` (m) makes a thin-wall sweep (`wall="two_side"` takes `thickness2`), `keep_normal` keeps the profile orientation instead of following the path tangent |
+| `loft(profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None)` | Loft ordered profiles. The normal flags set the end tangency to the profile normals; the weights are positive native tangent lengths for boss lofts |
+| `rib(sketch, thickness, *, both=True, reverse=False, reverse_material=None, normal=False)` | Native rib from an open sketch. `reverse_material=None` picks the material side that meets the body (native side first); `True`/`False` force one side |
+| `thin_extrude(sketch, depth, thickness, *, cut=False, reverse=False, merge=True, wall="center", thickness2=None)` | Blind thin-wall extrusion or cut; `depth` and total wall `thickness` in m. `wall`: `"center"` (symmetric), `"one_side"`, `"opposite"`, `"two_side"` (`thickness` / `thickness2` on each side); `merge=False` is boss-only |
+| `base_flange(sketch, thickness, bend_radius, *, k_factor=0.5, symmetric=False, reverse=False, depth=None, bend_allowance=None, bend_deduction=None, reverse_thickness=False)` | Sheet-metal base flange (lengths in m, dimensionless K-factor). Open profiles require `depth`; `reverse_thickness` flips the side of the sketch the material lies on; an explicit bend allowance or deduction replaces the K-factor calculation |
+| `helix(sketch, pitch=None, revolutions=None, *, clockwise=True, reverse=False, start_angle=0.0, taper=0.0, outward=False, height=None, spiral=False)` | Helix or spiral: give two of `pitch` / `height` (m) and `revolutions`; angles in rad |
+| `variable_helix(sketch, first_pitch, first_diameter, regions, *, clockwise=True, reverse=False, start_angle=0.0)` | Variable-pitch helix; `regions` are cumulative `(height, diameter, revolutions)` tuples, lengths in m |
+| `mirror(features, plane, merge=True, geometry=False)` | Mirror features about a plane |
+| `linear_pattern(features, direction, count, spacing, reverse=False, geometry=False, *, direction2=None, count2=1, spacing2=0., reverse2=False, seed_only2=False, skip=None)` | One- or two-direction pattern; counts include the seed, spacings in m. `seed_only2` patterns only the original seed along `direction2`; `skip` takes native `SkippedItemArray` indices |
+| `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, skip=None)` | Pattern about an axis; `angle` is the total span in rad, or the increment if `equal_spacing=False`. `count2` / `angle2` define the opposite direction; `skip` takes native instance indices |
+| `combine(bodies, operation="add", main=None)` | Native Boolean feature (`"add"`, `"intersect"`, `"subtract"`). Subtract: `bodies` are the tools and `main` the retained target; add / intersect: pass all input bodies and leave `main=None` |
+| `split_body(tools)` | Split bodies by cutting references, keeping the results in this part |
+| `face_fillet(first, second, radius=None, *, center=None, propagate=True)` | Face-set fillet (radius in m); `center` selects a full-round middle face set |
+| `variable_fillet(edge, start_radius, end_radius, *, middle_radius, view="*Isometric")` | Variable-radius fillet on one straight edge with midpoint control (radii in m) |
+| `draft_faces(faces, neutral_plane, angle, *, reverse=False)` | Neutral-plane draft (rad); `reverse` flips the native pull direction |
+| `delete_faces(faces, *, mode="delete")` | Delete faces; `mode` `"delete"`, `"patch"` (patch the adjacent faces) or `"fill"` (fill the opening) |
+| `offset_faces(faces, distance)`, `move_faces(faces, *, translation=None, rotation=None, origin=(0, 0, 0))` | Native Move Face: signed normal offset (m); XYZ translation (m) or rotation (rad) about `origin` (m) |
+| `move_copy_body(bodies, translation=(0, 0, 0), *, rotation=(0, 0, 0), origin=(0, 0, 0), copies=0)`, `delete_bodies(bodies, *, keep=False)` | Native Move/Copy Body (translation and origin in m, rotation in rad; `copies=0` moves, a positive count keeps the originals); delete bodies, or keep only them with `keep=True` |
+| `polyhedron(faces, *, name=None)` | Solid from closed, outward-oriented planar polygon loops (SI) |
+| `modify_feature(feature, edit)` | Call `edit(native_feature_data)` and commit it; do not rebuild inside the callback |
+| `offset_plane(reference, distance)`, `reference_plane(references)` | Signed offset reference plane (m); plane from `(entity, native constraint, SI value)` references |
+| `reference_axis(references, *, auto_size=True)` | Reference axis, e.g. from two planes, points or a cylindrical face |
+| `reference_points(references, *, kind="sketch_point", distance=None, percent=None, count=1)` | Reference point features; `kind` is `sketch_point`, `edge_center` (the centre of a circular edge, not a straight-edge midpoint), `face_center`, `intersection`, `projection` or `along_curve` (`distance` in m, `percent` 0-100, or `count` evenly spaced interior points) |
+| `coordinate_system(origin=(0, 0, 0), *, rotation=(0, 0, 0), origin_ref=None, x_axis=None, y_axis=None, z_axis=None)` | Numeric (m / rad) or associative coordinate system with origin and axis references |
+| `projected_curve(sketch, faces, *, reverse=False, view="*Isometric")`, `split_line(sketch, faces, *, both=False, reverse=False)` | Parametric sketch-on-face curve along the sketch normal; project a sketch onto faces and split their topology |
+| `surface_extrude(sketch, depth, *, reverse=False, both=False, depth2=None, direction=None, start=None, start_offset=0.)` | Extrude open or closed sketch curves into a sheet (`depth` in m; `both` splits it equally unless `depth2` is given; `direction` / `start` / `start_offset` as in `extrude`) |
+| `surface_revolve(sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None)` | Revolve sketch curves around a centerline (rad, full turn if `angle=None`; `axis` selects an external axis) |
+| `surface_sweep(profile, path, *, guides=None, twist=0.0, keep_normal=False, circular_diameter=None)`, `surface_loft(profiles, *, guides=None, closed=False, start_normal=False, end_normal=False)` | Sweep open or closed profile curves along a sketch or edge path (`twist` in rad); loft ordered curves into a sheet |
+| `surface_offset(surfaces, distance, *, reverse=False)`, `surface_extend(edges, distance=None, *, linear=False, until=None, until_surface=None)` | Offset faces or surface features by `distance` (m), `reverse` flips the side; extend surface boundaries by `distance` (m), to a point or to a surface |
+| `planar_surface(boundaries)`, `fill_surface(boundaries, *, resolution=2, continuity=None, faces=None, constraints=None, optimize=False, merge=False, solid=False)` | Planar sheet bounded by closed planar contours; fill a closed edge or sketch loop with a sheet |
+| `ruled_surface(edges, length, *, mode="normal", direction=None, reverse=False, alternate_face=False, sew=False)` | Ruled sheet from edges (`length` in m). `mode`: `"tangent"`, `"normal"`, `"sweep"` (requires a model-space `direction` vector); `alternate_face` selects the other adjacent face, `sew` requests knitting |
+| `surface_cut(surface, *, reverse=False, keep_piece=-1, bodies=None)` | Cut solids with a surface or plane; `reverse` flips the retained side, `keep_piece=-1` for an unambiguous cut, otherwise a zero-based result index, `bodies` restricts the affected solids |
+| `surface_trim(tool, keep_points, *, mutual=False, sew=False, view="*Isometric")`, `surface_untrim(entities, *, face_edges="internal", edge_mode="extend", distance=0.0, merge=True, trim_opposite=False)` | Parametric trim, one interior model-space point (m) per retained region (`tool` is a sketch or surface, or several surfaces with `mutual=True`; the points must be visible in the selection view, `view=None` uses the current one); restore surface boundaries or fill holes (`trim_opposite` requires `merge=False`) |
+| `thicken(surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None)`, `knit(surfaces, *, solid=False, merge=True, tolerance=1e-5)` | Thicken sheet bodies or faces (`direction`: 0 side 1, 1 side 2, 2 both; `cut=True` removes material); knit surfaces (`solid=True` tries a solid from a closed shell; `tolerance` in m) |
 | `simple_hole(face, point, diameter, depth=None)` | Native simple hole (not Hole Wizard) |
 | `hole(face, points, size, *, kind="tap", standard="GB", depth=None, drill_depth=None, fit="normal", fastener=None)`, `cosmetic_thread(edge, size, *, depth=None, standard="GB")` | Hole Wizard holes (`tap`, `clearance`, `cbore`, `csink`) and cosmetic threads, sized from the native tables and checked on the model ([swpy.holes](#swpyholes)) |
 | `components(top_level=True)`, `component(name)`, `add_component(path, at, config)` | Assembly components |
+| `transform_component(component, transform)` | Apply an absolute assembly-space native `IMathTransform` to a component and solve the mates (existing mates may constrain the result; a fixed or suppressed component raises `FeatureError`) |
 | `mate(a, b, kind, align, flip, distance, angle, ratio=None)`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`) |
 | `bom(top_level=True)` | Bill of materials |
 | `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
@@ -86,6 +125,39 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 Returned by `model.sketch(on)`; use it in a `with` block. Methods (sketch coordinates, m): `line`,
 `centerline`, `circle`, `arc`, `rect`, `corner_rect`, `polyline`, `point`. Attributes: `feature` (the
 sketch feature after the block), `segments`, `model`, `on`.
+
+More sketch methods (`build.Sketch`; all coordinates in sketch space, m):
+
+| Method | Description |
+|---|---|
+| `spline(points, natural=True)` | Interpolating spline through 2D points |
+| `equation_curve(x, y, lower, upper, *, z=None)` | Native equation-driven spline. Expressions and bounds are native strings in document units, not SI. `x=""` gives explicit `y=f(x)` in 2D; otherwise `x`, `y` are functions of `t`; in 3D give all of `x`, `y`, `z` |
+| `ellipse(center, major, minor)` | Ellipse from the centre and the major / minor axis endpoints |
+| `polygon(center, vertex, sides, inscribed=True)` | Regular polygon; `inscribed=True`: `vertex` is a corner, `False`: `vertex` is an edge midpoint (across-flats = 2r, e.g. a hex nut) |
+| `slot(start, end, width, *, dimension=False, mode="straight", third=None, clockwise=False)` | Slot; `mode`: `"straight"` (two cap centres), `"center"` (midpoint and one cap centre), `"center_arc"` (arc centre, first cap centre, `third` = second cap centre), `"three_point_arc"` (two cap centres, `third` = point on the centreline arc); `clockwise` only for `center_arc` |
+| `gear(center, module, teeth, **options)` | Closed involute spur gear outline; options as for `gear_outline` |
+| `to_sketch(point)`, `to_model(point)` | Transform a model-space 3D point to sketch space; a sketch-space point (2D or 3D) to model space |
+| `project(items, chain=False, inner_loops=False)` | Convert / project model edges, faces or sketch entities onto the sketch |
+| `offset(items, distance, both=False, chain=False, construction=False, dimensions=False)` | Native sketch offset; the signed distance follows SOLIDWORKS' offset orientation, `construction=True` makes the result construction geometry |
+| `constrain(items, kind)` | Add a geometric relation by native enum value or name, e.g. `"tangent"` |
+| `trim(segment, at)` | Trim the part of a segment picked at `at` to its nearest intersections; returns the current segments |
+| `trim_picks(picks, *, mode)` | Trim by sketch pick positions; `mode` `"corner"` (two picks on the portions to keep), `"outside"` / `"inside"` (two boundary picks, then crossing-segment picks), `"two_entities"`, `"entity_point"` (one pick), `"entities"` (power trim at nearest intersections) |
+| `extend(segment, at)` | Extend a segment near `at` to the next intersection |
+| `split(segment, at, *, second=None)` | Split an open segment at one point, or a closed segment at two (`second`) |
+| `fully_define(*, datum=None, relations=1023, dimensions=True, items=None, horizontal_datum=None, vertical_datum=None, horizontal_scheme="baseline", vertical_scheme="baseline", horizontal_placement="below", vertical_placement="left")` | Automatically constrain the whole sketch or `items`; `datum` defaults to the origin point, the schemes are `"chain"`, `"baseline"`, `"ordinate"`. Returns whether the *entire* sketch is fully constrained |
+
+`build.gear_outline(module, teeth, *, pressure_angle=radians(20), addendum=1.0, dedendum=1.25, rotation=0.0, points=8)`
+returns the closed outline of a standard involute spur gear around the origin as drawing steps:
+`("spline", [points])` for flanks and `("arc", start, end)` (counter-clockwise about the origin) for tips
+and roots. `addendum` / `dedendum` are multiples of the module; tooth 0 is centred on `rotation` (rad); an
+internal gear's tooth spaces use the same outline with the two swapped.
+
+### `class Sketch3D`
+Returned by `model.sketch3d()`; a [`Sketch`](#class-sketch) whose points are model-space `(x, y, z)`
+triples in m. Supports `line`, `centerline`, `point`, `spline`, `equation_curve` (all three of `x`, `y`,
+`z`) and `to_sketch` / `to_model` (identity); planar-only operations (`circle`,
+`arc`, `rect`, `ellipse`, `polygon`, `offset`, `project`, `trim`, `extend`, `split`, `slot`,
+`fully_define`, ...) raise `TypeError`.
 
 ### `class FeatureError(RuntimeError)`
 Raised by the building, assembly, drawing and export methods when SOLIDWORKS refuses an operation.
@@ -116,6 +188,7 @@ Returned by `model.dims`.
 | `name in dims` | Whether the dimension exists |
 | `names()` | Names of all displayed dimensions of all features |
 | `items()` | `{name: SI value}` |
+| `get_values(name, configurations=None)` | SI values of one dimension by configuration, `{configuration: value}` in the requested order. `configurations` is `None` (active), `"all"`, a name or a list of names; an unknown name raises `ValueError`. Other configurations are activated one by one and the original is restored afterwards, so geometry proxies obtained earlier are invalid |
 
 ### `class Globals`
 Returned by `model.globals`.
@@ -240,6 +313,11 @@ API result -> Python: COM objects become `Com`, .NET arrays become lists (primit
 ### `unwrap(value)`
 Python argument -> API: `Com` -> raw object, `NetList` -> its original array type, lists/tuples -> a
 typed .NET array inferred from the elements (objects, `bool`, `int`, `float`, `str`).
+
+### `dispatch_array(items)`
+Explicit `SAFEARRAY(VT_DISPATCH)` (a .NET `DispatchWrapper[]`) from a sequence of objects, instead of the
+default `SAFEARRAY(VT_VARIANT)`. Used for the API arguments that need it; an array that is already one is
+returned unchanged.
 
 ### `class NetList(list)`
 A list from a primitive .NET array that remembers its `element_type`, so passing it back recreates
