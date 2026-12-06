@@ -25,6 +25,9 @@ All notable changes to this project are documented here. The format follows
   every piece.
 - `thin_extrude(sketch, depth=None, thickness=None, ...)`: thickness is required, depth optional (up-to
   end conditions); `surface_extrude` depth is optional the same way.
+- `fill_surface(continuity="curvature")` is refused: SOLIDWORKS built exactly the tangent surface.
+  `constraints` take sketches (a `Sketch` is passed as its feature); sketch segments, which SOLIDWORKS
+  ignored, are refused.
 - `revolve` refuses an up-to-body end (`end="body"`); SOLIDWORKS revolved the blind angle instead.
 
 ## [0.2.0] - 2026-10-06 - first public release

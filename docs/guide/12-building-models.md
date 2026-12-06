@@ -172,7 +172,7 @@ normalized 0..1 domain. Surface intersections concern underlying surfaces, not t
 | `surface_sweep(profile, path, *, guides=None, twist=0, keep_normal=False)` | Swept sheet |
 | `surface_loft(profiles, *, guides=None, closed=False, start_normal=False, end_normal=False)` | Lofted sheet |
 | `planar_surface(boundaries)` | Planar sheet |
-| `fill_surface(boundaries, *, resolution=2, continuity=None, faces=None, constraints=None, optimize=False, merge=False, solid=False)` | Filled sheet; explicit continuity uses boundary edges |
+| `fill_surface(boundaries, *, resolution=2, continuity=None, faces=None, constraints=None, optimize=False, merge=False, solid=False)` | Filled sheet; explicit options use boundary edges: `continuity` "contact"/"tangent" (one or per edge), constraint sketches, `merge` / `solid` |
 | `surface_offset(surfaces, distance, *, reverse=False)` | Normal-offset sheet |
 | `surface_extend(edges, distance=None, *, linear=False, until=None)` | Extend sheet edges by distance or to point |
 | `surface_cut(surface, *, reverse=False, keep_piece=-1, bodies=None)` | Cut solids using a sheet or plane (every piece on the kept side stays) |
@@ -542,6 +542,12 @@ side; without it SOLIDWORKS puts `distance2` on `edge.GetTwoAdjacentFaces2()[0]`
 make a conic section, `curvature_continuous=True` a section that meets the faces with zero
 curvature. These options take one radius for every edge: with per-edge radii SOLIDWORKS drops the
 second distance and the conic.
+
+`fill_surface(edges, continuity=[...])` takes "contact" or "tangent" per boundary edge, in the
+order given. Tangency needs a smooth boundary: across sharp corners (an open box) SOLIDWORKS
+silently makes a plane. "curvature" is refused - SOLIDWORKS builds exactly the tangent surface.
+`constraints=[sketch]` makes the fill pass through the sketch curves; `merge=True` knits it into
+the adjacent surface and `solid=True` turns a closed result into a solid.
 
 `face_fillet(first, second, radius)` uses face sets; for a full round, omit radius
 and pass center=middle_face_set. Sweep keep_normal selects the native constant

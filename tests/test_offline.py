@@ -19,6 +19,14 @@ from swpy import swconst as c                            # noqa: E402
 T = c.swCustomInfoType_e
 
 
+class _Edge:
+    interfaces = ("IEdge",)
+
+
+class _Segment:
+    interfaces = ("ISketchSegment",)
+
+
 class Untouchable:
     """Model stand-in that fails the test if a function reaches for the document or the application:
     validation must reject bad arguments before any native call."""
@@ -234,6 +242,10 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.circular_pattern(m, [object()], object(), 3, skip=[3]),          # direction 2 not skippable
     lambda m: build.circular_pattern(m, [object()], object(), 3, symmetric=True, count2=2, angle2=1.),
     lambda m: build.fillet(m, [object()], 0.),
+    lambda m: build.fill_surface(m, [_Edge()], continuity="curvature"),              # built as tangent
+    lambda m: build.fill_surface(m, [_Edge(), _Edge()], continuity=["tangent"]),
+    lambda m: build.fill_surface(m, [_Edge()], continuity="g1"),
+    lambda m: build.fill_surface(m, [_Edge()], constraints=[_Segment()]),           # ignored natively
     lambda m: build.fillet(m, [object()], .001, distance2=0.),
     lambda m: build.fillet(m, [object()], .001, distance2_face=object()),          # needs distance2
     lambda m: build.fillet(m, [object()], .001, distance2=.002, distance2_face=object()),  # edges only

@@ -1270,7 +1270,7 @@ def test_thicken_directions(r,direction,zmin,zmax):
     assert r("thickdir.mass['volume']/mm**3") == pytest.approx(600*(zmax-zmin))
 
 
-@pytest.mark.parametrize("continuity", ["contact","tangent","curvature"])
+@pytest.mark.parametrize("continuity", ["contact","tangent"])
 def test_fill_surface_continuity(r,continuity):
     r(NEW_PART.format(name="filled") + "opened.append(filled)\n"
       "with filled.sketch(filled.planes.front) as s:\n    s.rect((0,0),40*mm,40*mm)\n    s.circle((0,0),10*mm)\n"
@@ -3756,3 +3756,82 @@ def test_fillet_distance2_face_mixed(r):
     assert [tuple(o) for o in order] == [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0)]
     assert "separately" in r("msg")
     assert r("n") == r("len(fb.features())")
+
+
+# --- fill surface: per-edge continuity, constraint curves, merge into a solid (U05) ------------------
+
+FILL_STADIUM = (NEW_PART.format(name="fs") + "opened.append(fs)\n"
+                "from swpy import geometry as geo\n"
+                "with fs.sketch(fs.planes.front) as s0:\n"
+                "    s0.arc((10*mm,0),(10*mm,-10*mm),(10*mm,10*mm))\n    s0.line((10*mm,10*mm),(-10*mm,10*mm))\n"
+                "    s0.arc((-10*mm,0),(-10*mm,10*mm),(-10*mm,-10*mm))\n    s0.line((-10*mm,-10*mm),(10*mm,-10*mm))\n"
+                "fs.surface_extrude(s0,20*mm)\n"
+                "MIDS=[(20*mm,0,20*mm,1,0),(0,10*mm,20*mm,0,1),(-20*mm,0,20*mm,-1,0),(0,-10*mm,20*mm,0,-1)]\n"
+                "def rim():   # +X arc, +Y line, -X arc, -Y line\n"
+                "    def angle(e):\n"
+                "        c=e.GetCurve(); ok,lo,hi,_,_=c.GetEndParams(0.,0.,False,False); p=geo.curve_point(c,(lo+hi)/2)\n"
+                "        return math.atan2(p[1],p[0])%(2*math.pi)\n"
+                "    return sorted((e for e in fs.bodies(False)[0].GetEdges()\n"
+                "                   if all(abs(v.GetPoint()[2]-20*mm)<1e-9 for v in (e.GetStartVertex(),e.GetEndVertex()))),key=angle)\n"
+                "def meets(f):   # |fill normal . wall normal| at the four edge midpoints, 1 = tangent\n"
+                "    sf=f.GetFaces()[0].GetSurface(); out=[]\n"
+                "    for x,y,z,nx,ny in MIDS:\n"
+                "        q=sf.GetClosestPointOn(x,y,z); n=geo.surface_normal(sf,q[3],q[4])\n"
+                "        out.append((math.dist((x,y,z),q[:3]),abs(n[0]*nx+n[1]*ny)))\n"
+                "    return out\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("continuity,tangent", [
+    ("'contact'", []), ("'tangent'", [0, 1, 2, 3]),
+    ("['tangent','contact','contact','contact']", [0]), ("['contact','tangent','contact','contact']", [1])])
+def test_fill_surface_per_edge_continuity(r, continuity, tangent):
+    """Fill of the open top of a stadium-shaped wall (two R10 arcs, two 20 mm lines, 20 mm high):
+    the fill meets the walls tangentially (normals parallel) exactly on the edges given
+    'tangent', in rim order; a contact fill is the flat 714 mm2 stadium."""
+    r(based("fs", FILL_STADIUM) + f"f=fs.fill_surface(rim(),continuity={continuity})\nm=meets(f)\n"
+      "area=sum(x.GetArea() for x in f.GetFaces())/mm**2\ntop=f.GetFaces()[0].GetSurface().GetClosestPointOn(0,0,1)[2]/mm")
+    meets = r("m")
+    assert max(d for d, _ in meets) < 1e-6
+    for i, (_, dot) in enumerate(meets):
+        if i in tangent:
+            assert dot > .9999, i
+        elif len(tangent) == 1 and i == (tangent[0] + 2) % 4:
+            assert dot < .7, i     # the opposite contact edge; its neighbours are pulled along
+        elif not tangent:
+            assert dot == pytest.approx(0, abs=1e-9)
+    if not tangent:
+        assert r("area") == pytest.approx(400 + 100 * math.pi) and r("top") == pytest.approx(20)
+    else:
+        assert r("top") > 23
+
+
+@pytest.mark.shared_doc
+def test_fill_surface_constraint_curve(r):
+    """A contact fill constrained by a 10 mm sketch line 5 mm above the rim passes through it."""
+    r(based("fs", FILL_STADIUM) + "pl=fs.offset_plane(fs.planes.front,25*mm)\n"
+      "with fs.sketch(pl) as c:\n    c.line((-5*mm,0),(5*mm,0))\n"
+      "f=fs.fill_surface(rim(),constraints=[c])\nsf=f.GetFaces()[0].GetSurface()\n"
+      "gap=max(math.dist(p,sf.GetClosestPointOn(*p)[:3]) for p in ((-5*mm,0,25*mm),(0,0,25*mm),(5*mm,0,25*mm)))\n"
+      "edge_gap=max(d for d,_ in meets(f))")
+    assert r("gap") < 1e-6 and r("edge_gap") < 1e-6
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("solid", [False, True])
+def test_fill_surface_merge_solid(r, solid):
+    """Fill the open top of a closed-bottom 20 x 30 x 20 box shell: merge knits it into the shell
+    (one sheet body, 6 faces); with solid=True the closed shell becomes the 12000 mm3 block."""
+    r(based("fb", NEW_PART.format(name="fb") + "opened.append(fb)\n"
+            "with fb.sketch(fb.planes.front) as s0:\n    s0.rect((0,0),20*mm,30*mm)\nfb.surface_extrude(s0,20*mm)\n"
+            "with fb.sketch(fb.planes.front) as s1:\n    s1.rect((0,0),20*mm,30*mm)\nfb.planar_surface(s1)\n"
+            "fb.knit(fb.bodies(False))\n", key="fill_box") +
+      "top=[e for e in fb.bodies(False)[0].GetEdges()\n"
+      "     if all(abs(v.GetPoint()[2]-20*mm)<1e-9 for v in (e.GetStartVertex(),e.GetEndVertex()))]\n"
+      f"f=fb.fill_surface(top,merge=True,solid={solid})\n"
+      "sheets=[len(b.GetFaces()) for b in fb.bodies(False)]\nsolids=[len(b.GetFaces()) for b in fb.bodies()]\n"
+      "vol=fb.mass['volume']/mm**3 if solids else 0")
+    if solid:
+        assert r("sheets") == [] and r("solids") == [6] and r("vol") == pytest.approx(12000)
+    else:
+        assert r("sheets") == [6] and r("solids") == []

@@ -899,7 +899,8 @@ class Model:
     def fill_surface(self, boundaries, *, resolution: int = 2, continuity=None,
                      faces=None, constraints=None, optimize=False, merge=False,
                      solid=False) -> "IFeature":
-        """Fill a closed edge/sketch loop with a sheet, using native contact continuity."""
+        """Fill a closed edge/sketch loop with a sheet. continuity "contact"/"tangent" per edge,
+        constraints are sketches to pass through, merge/solid knit into the adjacent surface."""
         from swpy import build
         return build.fill_surface(self, boundaries, resolution=resolution, continuity=continuity,
                                   faces=faces, constraints=constraints, optimize=optimize,

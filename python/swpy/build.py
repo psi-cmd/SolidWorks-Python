@@ -1137,33 +1137,45 @@ def fill_surface(model, boundaries, *, resolution: int = 2, continuity=None,
                  solid=False):
     """Create a native filled surface from a closed loop of edges or sketch curves.
 
-    Default uses sketch/edge selection. Explicit continuity uses boundary edges
-    and "contact", "tangent", or "curvature" (one value or one per edge).
-    Advanced options use InsertFillSurface2; faces/constraints are native
-    supporting faces and constraint curves. Tangency tested on a cylinder rim;
-    independent curvature continuity still requires verification.
+    Default uses sketch/edge selection. Explicit options take boundary edges:
+    continuity "contact" or "tangent", one value or one per edge in order
+    ("curvature" is refused: SOLIDWORKS builds it as tangent). faces are the
+    supporting faces (by default the edges' own). constraints are sketches the
+    surface must pass through. merge knits the fill into the adjacent surface;
+    with solid=True a closed result becomes a solid. Tangency needs a smooth
+    boundary: across sharp corners SOLIDWORKS falls back to a plane.
     """
-    doc = model.doc
-    if continuity is not None or faces is not None or constraints is not None or optimize or merge or solid:
-        from swpy.com import dispatch_array
-        from System import Array, Int32
+    explicit = (continuity is not None or faces is not None or constraints is not None
+                or optimize or merge or solid)
+    if explicit:
         edges = _as_list(boundaries)
         if not edges or any("IEdge" not in getattr(e, "interfaces", ()) for e in edges):
             raise ValueError("explicit fill options require boundary edges")
-        kinds = {"contact":0,"tangent":1,"curvature":2}
-        if continuity is None or isinstance(continuity, str):
-            controls = Array[Int32]([kinds[continuity or "contact"]]*len(edges))
-        else:
-            controls = list(continuity)
-            if len(controls) != len(edges):
-                raise ValueError("one continuity value per boundary edge required")
-            controls = Array[Int32]([kinds[v] for v in controls])
+        kinds = {"contact": 0, "tangent": 1}
+        values = [continuity or "contact"] * len(edges) if continuity is None or isinstance(continuity, str)             else list(continuity)
+        if len(values) != len(edges):
+            raise ValueError("one continuity value per boundary edge required")
+        if "curvature" in values:   # verified: the same surface as tangent, not curvature continuous
+            raise ValueError("SOLIDWORKS builds curvature continuity as tangent; use 'tangent'")
+        if any(v not in kinds for v in values):
+            raise ValueError("continuity must be 'contact' or 'tangent'")
+        curves = []
+        for c in _as_list(constraints):
+            if isinstance(c, Sketch):
+                c = c.feature
+            if c is None or "ISketchSegment" in getattr(c, "interfaces", ()):
+                raise ValueError("constraints are sketches (sketch segments are ignored natively)")
+            curves.append(c)
+        from swpy.com import dispatch_array
+        from System import Array, Int32
+        doc = model.doc
         doc.ClearSelection2(True)
         options = int(optimize) | (2 if solid else 0) | (4 if merge else 0)
         return _check(doc.FeatureManager.InsertFillSurface2(
-            resolution, options, dispatch_array(edges), controls,
+            resolution, options, dispatch_array(edges), Array[Int32]([kinds[v] for v in values]),
             dispatch_array(_as_list(faces)) if faces is not None else None,
-            dispatch_array(_as_list(constraints)) if constraints is not None else None), "fill surface")
+            dispatch_array(curves) if curves else None), "fill surface")
+    doc = model.doc
     _marked(doc, boundaries, 1, False)
     return _check(doc.FeatureManager.InsertFillSurface(resolution), "fill surface")
 
