@@ -60,7 +60,7 @@ methods.
 |---|---|
 | `extrude(sketch, depth=None, reverse=False, both=False, merge=True, draft=0, draft2=None, *, until=None, offset=0, translate=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None, until2=None)` | Boss-extrude; `end`: `"surface"`, `"vertex"`, `"body"`, `"next"`, `"through_all"` |
 | `cut(sketch, depth=None, reverse=None, both=False, draft=0, draft2=None, *, until=None, offset=0, translate=False, flip=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Cut-extrude; default through all; `end`: `"surface"`, `"vertex"`, `"body"`, `"through_next"`. `reverse=None` (single direction) tries the sketch normal, then the opposite direction if the first fails (a sketch beside the part, an `until` target on the other side); `True`/`False` force it |
-| `revolve(sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center")` | Revolve around sketch centerline or explicit axis |
+| `revolve(sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center", until=None, end="surface", offset=0., until2=None)` | Revolve around sketch centerline or explicit axis, by angle or up to a surface/vertex |
 | `offset_plane(reference, distance)` | Signed normal offset reference plane |
 | `reference_plane(references)` | One to three (entity, native constraint, SI value) tuples |
 | `sweep(profile, path, *, cut=False, merge=True, guides=None, twist=0, thickness=None, thickness2=None, wall="center", keep_normal=False)` | Solid sweep or sweep cut |
@@ -75,7 +75,7 @@ methods.
 | `face_fillet(first, second, radius=None, *, center=None, propagate=True)` | Face fillet or full round with center face set |
 | `chamfer(edges, distance, angle=None, *, distance2=None)` | Distance-angle (45° default) or two distances |
 | `shell(faces, thickness, outward=False)` | Hollow the part, removing the given faces |
-| `thin_extrude(sketch, depth, thickness, *, cut=False, reverse=False, merge=True, wall="center", thickness2=None)` | Thin-wall boss/cut; wall="two_side" uses independent wall thicknesses |
+| `thin_extrude(sketch, depth=None, thickness=None, *, cut=False, reverse=False, merge=True, wall="center", thickness2=None, both, depth2, draft, draft2, until, offset, translate, end, until2, direction, start, start_offset, bodies, cap_ends=None, corner_radius=None)` | Thin-wall boss/cut with extrude's end conditions; end caps for closed profiles, rounded corners for open ones |
 | `base_flange(sketch, thickness, bend_radius, *, k_factor=0.5, symmetric=False, reverse=False, depth=None, bend_allowance=None, bend_deduction=None, reverse_thickness=False)` | Sheet metal base. Closed profile: `reverse` flips the thickness side. Open profile (needs `depth`): `reverse` flips the extension, `reverse_thickness` the material side |
 
 `edges` and `faces` can be a single entity, a list or a [query](04-model-api.md#faces-and-edges)
@@ -110,6 +110,20 @@ passing merge=False to a cut-style sweep/loft/revolve/thin_extrude is an error.
 
 For revolve, `both=True` with no `angle2` uses a symmetric total angle; with `angle2` the
 two angles are independent. Angles are in radians. Pattern counts include the seed.
+Instead of an angle, `until=face_or_plane` ends a revolve at a surface (each radius stops where it
+meets it; `offset` in metres, positive stops short, negative goes past), and `until=vertex,
+end="vertex"` at a model vertex (sketch points are refused by SOLIDWORKS). With `both=True`,
+`until` alone ends both directions there and `until2` ends the second direction. Revolve has no up to
+body: SOLIDWORKS accepts it and revolves the blind angle, so swpy refuses it. Thin revolve walls:
+`"center"`, `"one_side"`/`"opposite"` (the whole wall on one side of the profile), `"two_side"`
+(`thickness` and `thickness2`).
+
+`thin_extrude` takes the same end conditions as `extrude` (depth, `both`/`depth2`, `until` with
+`end` and `offset`, `"next"`, `"through_all"`, `until2`, `start_offset`, `direction`, `bodies`).
+A draft tapers the whole thin outline, wall thickness included. `cap_ends=t` closes both ends
+of a closed profile with that thickness (inside the depth); `corner_radius=r` rounds an open
+profile's corners with r on the sketch line. Like cut, a thin cut goes against the sketch normal
+by default: from a plane under the part, pass `reverse=True`.
 Cut additionally accepts `end="through_next"` without depth or until. Thin-wall revolve and sweep use thickness in metres; wall="two_side" accepts thickness2. Normal-to-profile loft ends use start_normal/end_normal, and optional positive native tangent weights for boss lofts. Pattern skip accepts native SkippedItemArray indices.
 
 For subtraction, pass the tool bodies as `bodies` and the retained target as `main`.

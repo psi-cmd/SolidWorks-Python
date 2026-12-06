@@ -654,13 +654,18 @@ class Model:
                          until=until, offset=offset, translate=translate, flip=flip, depth2=depth2,
                          end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies)
 
-    def revolve(self, sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center") -> "IFeature":
+    def revolve(self, sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *,
+                axis=None, thickness=None, thickness2=None, wall="center", until=None,
+                end: Literal["surface", "vertex"] = "surface", offset: float = 0., until2=None) -> "IFeature":
         """Revolve around the centerline (radians, full turn by default).
         both=True is symmetric unless angle2 specifies an independent second angle.
         axis overrides the sketch centerline. thickness enables thin-wall revolve (m);
-        wall="two_side" accepts independent thickness2."""
+        wall="one_side"/"opposite" put the wall on one side, "two_side" adds thickness2.
+        until ends at a face/plane (offset m, positive stops short) or a vertex (end="vertex");
+        both=True with until alone ends both directions there; until2 ends the second direction."""
         from swpy import build
-        return build.revolve(self, sketch, angle, cut, merge, reverse, both, angle2, axis=axis, thickness=thickness, thickness2=thickness2, wall=wall)
+        return build.revolve(self, sketch, angle, cut, merge, reverse, both, angle2, axis=axis, thickness=thickness,
+                             thickness2=thickness2, wall=wall, until=until, end=end, offset=offset, until2=until2)
 
     def fillet(self, edges, radius, *, propagate=True) -> "IFeature":
         """Constant radius or a sequence of constant radii (one per selected edge, m)."""
@@ -763,16 +768,26 @@ class Model:
         from swpy import build
         return build.draft_faces(self, faces, neutral_plane, angle, reverse=reverse)
 
-    def thin_extrude(self, sketch, depth: float, thickness: float, *,
+    def thin_extrude(self, sketch, depth: float | None = None, thickness: float | None = None, *,
                      cut: bool = False, reverse: bool = False, merge: bool = True,
                      wall: Literal["center", "one_side", "opposite", "two_side"] = "center",
-                     thickness2: float | None = None) -> "IFeature":
-        """Blind thin-wall extrusion/cut; depth and total wall thickness (m).
+                     thickness2: float | None = None, both: bool = False, depth2: float | None = None,
+                     draft: float = 0.0, draft2: float | None = None, until=None, offset: float = 0.0,
+                     translate: bool = False,
+                     end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface",
+                     until2=None, direction=None, start=None, start_offset: float = 0., bodies=None,
+                     cap_ends: float | None = None, corner_radius: float | None = None) -> "IFeature":
+        """Thin-wall extrusion/cut; depth and total wall thickness (m), thickness required.
         center is symmetric; two_side uses separate thickness/thickness2 on each side.
-        reverse flips extrusion direction; merge=False is boss-only."""
+        End conditions, draft, start and scope work as in extrude; a thin cut goes against the
+        sketch normal unless reverse. cap_ends closes a closed profile's ends with that thickness;
+        corner_radius rounds an open profile's corners. merge=False is boss-only."""
         from swpy import build
-        return build.thin_extrude(self, sketch, depth, thickness, cut=cut,
-                                  reverse=reverse, merge=merge, wall=wall, thickness2=thickness2)
+        return build.thin_extrude(self, sketch, depth, thickness, cut=cut, reverse=reverse, merge=merge,
+                                  wall=wall, thickness2=thickness2, both=both, depth2=depth2, draft=draft,
+                                  draft2=draft2, until=until, offset=offset, translate=translate, end=end,
+                                  until2=until2, direction=direction, start=start, start_offset=start_offset,
+                                  bodies=bodies, cap_ends=cap_ends, corner_radius=corner_radius)
 
     def base_flange(self, sketch, thickness: float, bend_radius: float, *,
                     k_factor: float = 0.5, symmetric: bool = False, reverse: bool = False,

@@ -795,20 +795,10 @@ def _extrusion_end(doc, until, depth, both, offset, translate, end):
     return _surface_end(doc, until, depth, both, offset)
 
 
-def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
-            *, until=None, offset=0.0, translate=False, depth2=None,
-            end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface", direction=None,
-            start=None, start_offset: float = 0., bodies=None, until2=None):
-    """Boss-extrude; signed draft in radians (positive narrows, negative widens).
-
-    both=True uses total depth, split equally. draft2 optionally overrides the opposite side.
-    until selects a termination face/plane instead of depth; positive offset stops short,
-    negative offset extends past the surface. translate=True translates instead of offsetting it.
-    end="vertex" (until=a vertex or point), "body" (until=a body: up to body), "next" (up to the next
-    face the whole profile meets, no until), "through_all" (through all geometry; both=True both ways).
-    until2 ends the second direction (both=True) at a face or plane; the first direction then takes
-    depth (blind, full length) or until.
-    """
+def _extrusion_ends(model, sketch, what, depth, both, draft, draft2, until, offset, translate, depth2, end,
+                    until2, direction, start, start_offset, bodies):
+    """Check and select the end conditions shared by extrude and thin_extrude (boss or cut). Returns
+    (single direction, the 14 native arguments T1..TranslateSurface2, (T0, StartOffset, FlipStartOffset))."""
     if (draft2 is not None or depth2 is not None) and not both:
         raise ValueError("draft2/depth2 require both=True")
     if depth2 is not None and (depth is None or depth <= 0 or depth2 <= 0):
@@ -826,10 +816,10 @@ def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, dr
         raise ValueError("until2 requires both=True, a blind or up-to-surface first direction, and no depth2")
     if translate and not offset:
         raise ValueError("translate requires a nonzero offset")
-    if bodies is not None and not merge:
-        raise ValueError("bodies (feature scope) only applies when merging; merge=False ignores it")
+    if until is None and end == "surface" and (depth is None or offset or translate):
+        raise ValueError(f"{what} requires depth or until; offset/translate require until")
     doc = model.doc
-    t0, start_value, start_flip = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
+    starts = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
     e = _c.swEndConditions_e
     dual = both and (draft2 is not None or depth2 is not None or until2 is not None or end == "through_all")
     second = draft if draft2 is None else draft2
@@ -842,19 +832,37 @@ def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, dr
     elif until is not None:
         end_type = _extrusion_end(doc, until, depth, both and until2 is None, offset, translate, end)
         depth = abs(offset)
-    elif depth is None or offset or translate:
-        raise ValueError("extrude requires depth or until; offset/translate require until")
     if until2 is not None:
         _marked(doc, until2, 2)
         end2 = e.swEndCondUpToSurface
     d1 = depth if depth2 is not None or until2 is not None or not dual else depth / 2
     d2 = depth2 if depth2 is not None else depth / 2 if dual and until2 is None else 0.
+    return not dual, (end_type, end2, d1, d2, draft != 0, dual and second != 0, draft < 0, dual and second < 0,
+                      abs(draft), abs(second) if dual else 0, offset < 0, False, translate, False), starts
+
+
+def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
+            *, until=None, offset=0.0, translate=False, depth2=None,
+            end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface", direction=None,
+            start=None, start_offset: float = 0., bodies=None, until2=None):
+    """Boss-extrude; signed draft in radians (positive narrows, negative widens).
+
+    both=True uses total depth, split equally. draft2 optionally overrides the opposite side.
+    until selects a termination face/plane instead of depth; positive offset stops short,
+    negative offset extends past the surface. translate=True translates instead of offsetting it.
+    end="vertex" (until=a vertex or point), "body" (until=a body: up to body), "next" (up to the next
+    face the whole profile meets, no until), "through_all" (through all geometry; both=True both ways).
+    until2 ends the second direction (both=True) at a face or plane; the first direction then takes
+    depth (blind, full length) or until.
+    """
+    if bodies is not None and not merge:
+        raise ValueError("bodies (feature scope) only applies when merging; merge=False ignores it")
+    single, ends, starts = _extrusion_ends(
+        model, sketch, "extrude", depth, both, draft, draft2, until, offset, translate, depth2, end, until2,
+        direction, start, start_offset, bodies)
     before = _body_count(model) if merge else None
-    feature = doc.FeatureManager.FeatureExtrusion3(
-        not dual, False, reverse, end_type, end2,
-        d1, d2, draft != 0, dual and second != 0, draft < 0, dual and second < 0,
-        abs(draft), abs(second) if dual else 0,
-        offset < 0, False, translate, False, merge, True, bodies is None, t0, start_value, start_flip)
+    feature = model.doc.FeatureManager.FeatureExtrusion3(
+        single, False, reverse, *ends, merge, True, bodies is None, *starts)
     return _merged(model, _check(feature, "extrude", "is the sketch a closed profile?"), "extrude", before)
 
 
@@ -931,28 +939,55 @@ def _thin_wall(thickness, thickness2, wall):
     return True, mode, thickness, thickness2 or 0.
 
 
-def revolve(model, sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center"):
+def revolve(model, sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *,
+            axis=None, thickness=None, thickness2=None, wall="center", until=None,
+            end: Literal["surface", "vertex"] = "surface", offset: float = 0., until2=None):
     """Revolve a sketch around its centerline (radians, default full turn).
     both=True uses a symmetric total angle, unless angle2 specifies an independent second side.
+    until ends the first direction at a face/plane (end="surface"; offset in m, positive stops short)
+    or at a model vertex (end="vertex") instead of an angle; with both=True and no angle2/until2 both
+    directions end there. until2 ends the second direction (both=True) at a face or plane.
+    Revolve has no up-to-body end (SOLIDWORKS ignores it and revolves the blind angle).
     """
     import math
     thin, thin_type, t1, t2 = _thin_wall(thickness, thickness2, wall)
+    if end not in ("surface", "vertex"):
+        raise ValueError("revolve ends at an angle, a surface or a vertex (end='surface' or 'vertex')")
+    if until is None and (end != "surface" or offset):
+        raise ValueError(f"end={end!r} and offset require until")
+    if until is not None and angle is not None:
+        raise ValueError("angle and until are exclusive for the first direction")
+    if offset and end != "surface":
+        raise ValueError("offset applies to an up-to-surface end")
+    if until2 is not None and (not both or angle2 is not None):
+        raise ValueError("until2 requires both=True and excludes angle2")
+    if angle2 is not None and not both:
+        raise ValueError("angle2 requires both=True")
+    same = both and until is not None and angle2 is None and until2 is None
+    if same and offset:
+        raise ValueError("offset is for a single up-to-surface end, not both directions to one target")
     doc = model.doc
     if cut and not merge:
         raise ValueError("merge=False is only meaningful for a boss")
     _marked(doc, _sketch_feature(sketch), 0, False)
     if axis is not None:
         _marked(doc, axis, 4)
-    if angle2 is not None and not both:
-        raise ValueError("angle2 requires both=True")
     e = _c.swEndConditions_e
-    dual = both and angle2 is not None
+    dual = both and (angle2 is not None or until2 is not None or until is not None)
+    end1 = e.swEndCondMidPlane if both and not dual else e.swEndCondBlind
+    if until is not None:                 # revolve ends take marks 32 / 64 (verified; 1/2 and 16 fail)
+        _marked(doc, until, 32)
+        end1 = (e.swEndCondUpToVertex if end == "vertex" else
+                e.swEndCondOffsetFromSurface if offset else e.swEndCondUpToSurface)
+    end2 = end1 if same else e.swEndCondBlind
+    if until2 is not None:
+        _marked(doc, until2, 64)
+        end2 = e.swEndCondUpToSurface
     before = _body_count(model) if merge and not cut else None
     feature = doc.FeatureManager.FeatureRevolve2(
-        not dual, True, thin, cut, reverse, False,
-        e.swEndCondMidPlane if both and not dual else e.swEndCondBlind, e.swEndCondBlind,
-        angle if angle is not None else 2 * math.pi, angle2 if dual else 0,
-        False, False, 0, 0, thin_type, t1, t2, merge, True, True)
+        not dual, True, thin, cut, reverse, same, end1, end2,
+        angle if angle is not None else 2 * math.pi, angle2 if angle2 is not None else 0,
+        offset < 0, False, abs(offset), 0, thin_type, t1, t2, merge, True, True)
     return _merged(model, _check(feature, "revolve", "the sketch needs exactly one centerline and a closed profile on one side"),
                    "revolve", before)
 
@@ -1465,31 +1500,50 @@ def draft_faces(model, faces, neutral_plane, angle: float, *, reverse: bool = Fa
         angle, reverse, False, 0, False, False), "draft faces")
 
 
-def thin_extrude(model, sketch, depth: float, thickness: float, *,
-                  cut: bool = False, reverse: bool = False, merge: bool = True,
-                  wall: Literal["center", "one_side", "opposite", "two_side"] = "center",
-                  thickness2: float | None = None):
-    """Blind thin-wall extrusion or cut; depth and total wall thickness (m).
+def thin_extrude(model, sketch, depth: float | None = None, thickness: float | None = None, *,
+                 cut: bool = False, reverse: bool = False, merge: bool = True,
+                 wall: Literal["center", "one_side", "opposite", "two_side"] = "center",
+                 thickness2: float | None = None, both: bool = False, depth2: float | None = None,
+                 draft: float = 0.0, draft2: float | None = None, until=None, offset: float = 0.0,
+                 translate: bool = False,
+                 end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface",
+                 until2=None, direction=None, start=None, start_offset: float = 0., bodies=None,
+                 cap_ends: float | None = None, corner_radius: float | None = None):
+    """Thin-wall extrusion or cut; depth and total wall thickness (m).
 
-    center is symmetric about the sketch contour; reverse flips extrusion
-    direction. one_side/opposite are native thin-wall orientations.
+    center is symmetric about the sketch contour; one_side/opposite put the whole wall on one side
+    (the native orientations); two_side takes thickness on one side and thickness2 on the other.
+    End conditions work as in extrude: depth (both=True splits it, depth2 sets the second side),
+    until (end "surface", "vertex", "body") with offset/translate, end "next" or "through_all", until2,
+    a signed draft (radians, positive narrows: the whole thin outline tapers), direction, start or
+    start_offset, and bodies (feature scope). reverse flips the direction; like cut, a thin cut goes
+    against the sketch normal by default (into a part the sketch lies on).
+    cap_ends closes both ends of a closed profile with that thickness (inside the depth);
+    corner_radius rounds the corners of an open profile (the radius on the sketch line).
     """
-    if depth <= 0 or thickness <= 0:
-        raise ValueError("depth and thickness must be positive")
-    doc = model.doc
-    _marked(doc, sketch, 0, False)
+    if thickness is None or thickness <= 0 or (depth is not None and depth <= 0):
+        raise ValueError("positive thickness (and depth, when given) required")
     if cut and not merge:
         raise ValueError("merge=False is only meaningful for a boss")
+    if bodies is not None and not cut and not merge:
+        raise ValueError("bodies (feature scope) only applies when merging; merge=False ignores it")
     if (wall == "two_side") != (thickness2 is not None) or (thickness2 is not None and thickness2 <= 0):
         raise ValueError("two_side requires positive thickness2; other wall modes exclude it")
+    if cap_ends is not None and cap_ends <= 0 or corner_radius is not None and corner_radius <= 0:
+        raise ValueError("cap_ends and corner_radius must be positive")
     mode = {"one_side":0,"opposite":1,"center":2,"two_side":3}[wall]
-    common = (True,False,reverse,0,0,depth,0.,False,False,False,False,
-              0.,0.,False,False,False,False)
-    tail = (thickness,thickness2 or 0.,0.,mode,0,False,0.,True,True,0,0.,False)
-    fm = doc.FeatureManager
+    what = "thin cut" if cut else "thin extrusion"
+    single, ends, starts = _extrusion_ends(
+        model, sketch, what, depth, both, draft, draft2, until, offset, translate, depth2, end, until2,
+        direction, start, start_offset, bodies)
+    thin = (thickness, thickness2 or 0., cap_ends or 0., mode, int(cap_ends is not None),
+            corner_radius is not None, corner_radius or 0., True, bodies is None, *starts)
+    fm = model.doc.FeatureManager
     before = _body_count(model) if merge and not cut else None
-    feature = fm.FeatureCutThin2(*common,*tail) if cut else fm.FeatureExtrusionThin2(*common,merge,*tail)
-    return _merged(model, _check(feature, "thin cut" if cut else "thin extrusion"), "thin extrusion", before)
+    feature = (fm.FeatureCutThin2(single, False, reverse, *ends, *thin) if cut else
+               fm.FeatureExtrusionThin2(single, False, reverse, *ends, merge, *thin))
+    return _merged(model, _check(feature, what, "is the wall on the part (cut direction, reverse)?" if cut else ""),
+                   "thin extrusion", before)
 
 
 def base_flange(model, sketch, thickness: float, bend_radius: float, *,

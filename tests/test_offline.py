@@ -197,6 +197,21 @@ def test_gear_outline_rejects(args, kw):
 @pytest.mark.parametrize("call", [
     lambda m: build.revolve(m, object(), thickness=.002, wall="two_side"),
     lambda m: build.revolve(m, object(), thickness2=.001),
+    lambda m: build.revolve(m, object(), until=object(), end="body"),             # SW revolves the angle
+    lambda m: build.revolve(m, object(), math.pi, until=object()),                # angle or until
+    lambda m: build.revolve(m, object(), end="vertex"),
+    lambda m: build.revolve(m, object(), offset=.001),
+    lambda m: build.revolve(m, object(), until=object(), end="vertex", offset=.001),
+    lambda m: build.revolve(m, object(), until2=object()),                        # needs both
+    lambda m: build.revolve(m, object(), both=True, angle2=1., until2=object()),
+    lambda m: build.revolve(m, object(), both=True, until=object(), offset=.001),
+    lambda m: build.thin_extrude(m, object(), .01),                                # thickness required
+    lambda m: build.thin_extrude(m, object(), thickness=.001),                     # depth or until
+    lambda m: build.thin_extrude(m, object(), .01, .001, end="through_all"),
+    lambda m: build.thin_extrude(m, object(), .01, .001, cap_ends=0.),
+    lambda m: build.thin_extrude(m, object(), .01, .001, corner_radius=-.001),
+    lambda m: build.thin_extrude(m, object(), .01, .001, depth2=.01),
+    lambda m: build.thin_extrude(m, object(), .01, .001, merge=False, bodies=[object()]),
     lambda m: build.extrude(m, object(), .01, merge=False, bodies=[object()]),      # scope ignored natively
     lambda m: build.thicken(m, [object()], .001, merge=False, bodies=[object()]),
     lambda m: build.base_flange(m, object(), .002, .003, reverse_thickness=True),   # closed: no effect

@@ -3356,3 +3356,127 @@ def test_selection_rejects_foreign_and_partial(r):
     assert msg.startswith("feature selection failed"), msg
     assert r("state(own)") == [r("after_sketch")[0], 0]
     assert r("own.fillet([mine,mine],2*mm).GetTypeName2()") == "Fillet"   # repeats are one selection
+
+
+# --- revolve end conditions and thin walls (F03), thin extrude end conditions (F10) -----------------
+
+REVOLVE_BASE = (NEW_PART.format(name="rv") + "opened.append(rv)\n"
+                "with rv.sketch(rv.planes.top) as s0:\n    s0.corner_rect((-30*mm,-40*mm),(-25*mm,40*mm))\n"
+                "rv.extrude(s0,30*mm,merge=False)\nv0=rv.mass['volume']\n"
+                "corner=lambda: next(v for e in rv.edges for v in (e.GetStartVertex(),e.GetEndVertex()) if v is not None\n"
+                "                    and max(abs(a-b) for a,b in zip(v.GetPoint(),(-.025,.03,.04)))<1e-9)\n")
+
+
+def _swept_to_plane(c):
+    """Degrees of a full turn of the R10..20 x 30 ring swept from the front plane to the plane x = c:
+    each radius r stops at acos(c/r) (Simpson)."""
+    n, a, b = 2000, 10., 20.
+    f = lambda r: r * math.acos(c / r)
+    h = (b - a) / n
+    s = f(a) + f(b) + sum((4 if i % 2 else 2) * f(a + i * h) for i in range(1, n))
+    return s * h / 3 / (math.pi * (b * b - a * a)) * 360
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("mode,degrees", [
+    ("surface", 90), ("offset", None), ("offset_beyond", None), ("vertex", 180 + math.degrees(math.atan2(40, 25))),
+    ("until2", 120), ("both_same", 180)])
+def test_revolve_end_conditions(r, mode, degrees):
+    """A R10..20 x 30 ring profile revolved about Y from the front plane: up to the right plane (90
+    degrees either way), stopping 5 mm short of it or 5 mm past it (offset), up to a block corner at
+    (-25, 30, 40) mm (end="vertex"), 30 degrees plus a second direction up to the right plane, and both
+    directions up to it. The block is a separate body the ring never reaches."""
+    call = {"surface": "until=rv.planes.right", "offset": "until=rv.planes.right,offset=5*mm",
+            "offset_beyond": "until=rv.planes.right,offset=-5*mm", "vertex": "until=corner(),end='vertex'",
+            "until2": "math.pi/6,both=True,until2=rv.planes.right", "both_same": "both=True,until=rv.planes.right"}[mode]
+    r(based("rv", REVOLVE_BASE) +
+      "with rv.sketch(rv.planes.front) as s:\n    s.centerline((0,0),(0,40*mm))\n    s.corner_rect((10*mm,0),(20*mm,30*mm))\n"
+      f"f=rv.revolve(s,{call})\ndeg=(rv.mass['volume']-v0)/(math.pi*300*30*mm**3)*360")
+    expected = {"offset": _swept_to_plane(5), "offset_beyond": _swept_to_plane(-5)}.get(mode, degrees)
+    assert r("deg") == pytest.approx(expected, abs=1e-4)
+    assert r("(f.GetTypeName2(), len(rv.bodies()))") == ["Revolution", 2]
+    assert r("rv.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("wall,ring,xmax", [("one_side", 64, 17), ("opposite", 56, 15), ("center", 60, 16),
+                                            ("two_side", 168, 17)])
+@pytest.mark.parametrize("cut", [False, True])
+def test_thin_revolve_walls(r, wall, ring, xmax, cut):
+    """Open line at R15, wall 2 mm (two_side: 2 mm outside, 4 mm inside), full turn, as a boss and as a
+    cut from a R25 cylinder: ring area in mm2 = removed or added volume / (30 pi)."""
+    r(based("tw", NEW_PART.format(name="tw") + "opened.append(tw)\n"
+            + ("with tw.sketch(tw.planes.front) as s0:\n    s0.centerline((0,0),(0,40*mm))\n"
+               "    s0.corner_rect((0,0),(25*mm,30*mm))\ntw.revolve(s0)\n" if cut else ""), key=f"tw{cut}")
+      + "v0=tw.mass['volume'] if tw.bodies() else 0.\n"
+      "with tw.sketch(tw.planes.front) as s:\n    s.centerline((0,0),(0,40*mm))\n    s.line((15*mm,0),(15*mm,30*mm))\n"
+      f"f=tw.revolve(s,cut={cut!r},thickness=2*mm,wall={wall!r},thickness2={'4*mm' if wall == 'two_side' else None})\n"
+      "ring=abs(tw.mass['volume']-v0)/(30*math.pi*mm**3)")
+    assert r("ring") == pytest.approx(ring, abs=1e-6)
+    if not cut:
+        assert r("tw.bodies()[0].GetBodyBox()[3]/mm") == pytest.approx(xmax, abs=1e-6)
+    assert r("tw.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("mode,removed", [("angle", 562.5 * math.pi), ("until", 562.5 * math.pi),
+                                          ("thin", 112.5 * math.pi)])
+def test_revolve_cut_external_axis(r, mode, removed):
+    """Cuts about a reference axis (Y) from a 40 x 30 x 20 block on the front plane: a R5..10 profile
+    revolved +-90 degrees (both=True) removes the quarter ring inside the block, whether by angle or both
+    directions up to the right plane; a 1 mm thin wall on R7.5 removes the R7..8 quarter ring. The
+    ring runs the block's full height, so the corner inside it becomes a second body."""
+    profile = ("    s.line((7.5*mm,0),(7.5*mm,30*mm))\n" if mode == "thin" else
+               "    s.corner_rect((5*mm,0),(10*mm,30*mm))\n")
+    call = {"angle": "math.pi,both=True", "until": "both=True,until=rc.planes.right",
+            "thin": "math.pi,both=True,thickness=1*mm"}[mode]
+    r(based("rc", NEW_PART.format(name="rc") + "opened.append(rc)\n"
+            "with rc.sketch(rc.planes.front) as s0:\n    s0.corner_rect((0,0),(40*mm,30*mm))\n"
+            "rc.extrude(s0,20*mm)\nv0=rc.mass['volume']\n"
+            "ax=rc.reference_axis([rc.planes.front,rc.planes.right])\n")
+      + "with rc.sketch(rc.planes.front) as s:\n" + profile + f"f=rc.revolve(s,{call},cut=True,axis=ax)")
+    assert r("(v0-rc.mass['volume'])/mm**3") == pytest.approx(removed, abs=1e-6)
+    assert r("len(rc.bodies())") == 2      # the ring runs the full height: the corner inside it comes off
+    assert r("rc.doc.ForceRebuild3(False)") is True
+
+
+def _thin_draft_volume(t=math.tan(math.radians(5))):
+    # a 10 x 2 mm wall outline, 10 mm long, every side drafted inward: integral of (2-2ht)(10-2ht)
+    return 200 - 1200 * t + 4000 / 3 * t * t
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("mode,added,bodies", [
+    ("surface", 400, 1), ("body", 400, 1), ("next", 400, 1), ("offset", 300, 2),
+    ("draft", None, 2), ("both_depth2", 160, 3), ("until2", 400, 1), ("start_offset", 200, 3),
+    ("cap_ends", 928, 2), ("corner_radius", 280 + 40 * math.pi, 2),
+    ("cut_through_all", -400, 2), ("cut_next", -200, 2), ("cut_body", -200, 2)])
+def test_thin_extrude_end_conditions(r, mode, added, bodies):
+    """Block A z 0..10 and a separate block B z 30..40 (ends_part). A 10 mm line with a 2 mm centred
+    wall: from A's top up to B's bottom face / body / the next face (20 mm, joining B), 5 mm short of B,
+    10 mm with a 5 degree draft, from z 20 5 mm up and 3 mm down (a separate body), from z 20 up to B
+    and down to A, 10 mm starting 5 mm above A; a 10 mm square with 1 mm end caps; an L with the wall
+    outside and R3 corners; thin cuts from the front plane through all (A and B), through the next
+    body (A) and up to B (A)."""
+    sketch = {"both_depth2": "p20", "until2": "p20"}.get(mode, "ends.planes.front" if mode.startswith("cut") else "top()")
+    profile = {"cap_ends": "    s.rect((0,0),10*mm,10*mm)\n",
+               "corner_radius": "    s.line((-5*mm,-5*mm),(5*mm,-5*mm))\n    s.line((5*mm,-5*mm),(5*mm,5*mm))\n"
+               }.get(mode, "    s.line((-5*mm,0),(5*mm,0))\n")
+    call = {"surface": "until=bottom_b()", "body": "until=body_b(),end='body'", "next": "end='next'",
+            "offset": "until=bottom_b(),offset=5*mm", "draft": "10*mm,draft=math.radians(5)",
+            "both_depth2": "5*mm,both=True,depth2=3*mm", "until2": "both=True,until=bottom_b(),until2=top()",
+            "start_offset": "10*mm,start_offset=5*mm", "cap_ends": "10*mm,cap_ends=1*mm",
+            "corner_radius": "10*mm,wall='one_side',corner_radius=3*mm",
+            "cut_through_all": "cut=True,reverse=True,end='through_all'", "cut_next": "cut=True,reverse=True,end='next'",
+            "cut_body": "cut=True,reverse=True,until=body_b(),end='body'"}[mode]
+    r(based("ends", ENDS) + f"with ends.sketch({sketch}) as s:\n" + profile +
+      f"f=ends.thin_extrude(s,{call},thickness=2*mm)")
+    assert r("(ends.mass['volume']-v0)/mm**3") == pytest.approx(_thin_draft_volume() if added is None else added, abs=1e-6)
+    assert r("len(ends.bodies())") == bodies
+    assert r("f.GetTypeName2()") in (("CutThin", "ICE") if mode.startswith("cut") else ("BossThin", "ExtruThin", "ICE"))
+    if mode in ("both_depth2", "start_offset", "cap_ends"):
+        box = {"both_depth2": [17, 25], "start_offset": [15, 25], "cap_ends": [0, 20]}[mode]
+        low = 0 if mode == "cap_ends" else 1   # the new body (cap_ends: block A with the tube on it), not B
+        assert r(f"[[b.GetBodyBox()[2]/mm, b.GetBodyBox()[5]/mm] for b in ends.bodies()"
+                 f" if {low}*mm-1e-9 <= b.GetBodyBox()[2] and b.GetBodyBox()[5] < 29*mm]") == [pytest.approx(box, abs=1e-6)]
+    assert r("ends.doc.ForceRebuild3(False)") is True
