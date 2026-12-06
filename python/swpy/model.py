@@ -622,28 +622,31 @@ class Model:
 
     def extrude(self, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
                 *, until=None, offset=0.0, translate=False, depth2=None,
-                end: Literal["surface", "vertex"] = "surface", direction=None,
-                start=None, start_offset: float = 0., bodies=None) -> "IFeature":
+                end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface", direction=None,
+                start=None, start_offset: float = 0., bodies=None, until2=None) -> "IFeature":
         """Boss-extrude by total depth; signed draft (radians): positive narrows, negative widens.
         both=True splits depth equally; draft2 optionally overrides the opposite-side draft.
         until=face_or_plane replaces depth; positive offset stops short, negative extends past.
-        end="vertex" accepts a point as until. With both=True and depth2 supplied,
+        end="vertex" accepts a point as until, end="body" a body; end="next" (up to next) and
+        "through_all" take no until. until2 ends the second direction (both=True) at a face or plane.
+        With both=True and depth2 supplied,
         depth/depth2 are independent depths (m), not total depth. direction is a
         linear reference, start a face/plane, start_offset a signed offset (m).
         bodies restricts feature scope; None uses automatic selection."""
         from swpy import build
         return build.extrude(self, sketch, depth, reverse, both, merge, draft, draft2,
                              until=until, offset=offset, translate=translate, depth2=depth2,
-                             end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies)
+                             end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies,
+                             until2=until2)
 
     def cut(self, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=None,
             *, until=None, offset=0.0, translate=False, flip=False, depth2=None,
-            end: Literal["surface", "vertex", "through_next"] = "surface", direction=None,
+            end: Literal["surface", "vertex", "through_next", "body"] = "surface", direction=None,
             start=None, start_offset: float = 0., bodies=None) -> "IFeature":
         """Cut-extrude through all or by total depth; positive draft narrows the removed profile.
         Angles are radians; both=True enables an optional opposite-side draft2.
         until/offset select a surface end condition; flip cuts outside the profile.
-        end="through_next" stops at the next boundary. reverse=None (single direction, no until)
+        end="through_next" stops at the next boundary, end="body" at until=body. reverse=None (single direction, no until)
         retries the opposite direction when the sketch normal removes nothing; True/False force it.
         depth2, end, direction, start, start_offset and bodies follow extrude semantics."""
         from swpy import build

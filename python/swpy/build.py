@@ -22,12 +22,14 @@ class FeatureError(RuntimeError):
     """SOLIDWORKS refused to create a feature (most API calls fail silently - SwPy raises instead).
 
     `native` holds SOLIDWORKS' own messages about the failure ('The sketch contains an open contour.'),
-    read from the session's message queue; `what` names the operation."""
+    read from the session's message queue; `what` names the operation; `advice` is SwPy's suggestion
+    of what to change (kept in the message whatever SOLIDWORKS says)."""
 
-    def __init__(self, *args, what=None, native=()):
+    def __init__(self, *args, what=None, native=(), advice=""):
         super().__init__(*args)
         self.what = what
         self.native = list(native)
+        self.advice = advice
 
 
 # -- failure diagnostics -------------------------------------------------------------------------------
@@ -82,8 +84,8 @@ def diagnosed(fn):
             if reasons and not e.native:
                 e.native = reasons
                 text = "; ".join(reasons)
-                e.args = (f"{e.what} failed: {text}" if e.what else f"{e.args[0] if e.args else ''} "
-                          f"(SOLIDWORKS: {text})",) + e.args[1:]
+                e.args = ((f"{e.what} failed: {text}" + (f"; {e.advice}" if e.advice else "")) if e.what
+                          else f"{e.args[0] if e.args else ''} (SOLIDWORKS: {text})",) + e.args[1:]
             raise
         finally:
             _depth -= 1
@@ -183,11 +185,12 @@ def gear_outline(module, teeth, *, pressure_angle=math.radians(20), addendum=1.0
     return steps
 
 
-def _check(feature, what, hint=""):
+def _check(feature, what, hint="", advice=""):
     """Raise for a missing feature or one with a rebuild error. `hint` is a guess used only when
-    SOLIDWORKS gives no reason of its own (see `diagnosed`)."""
+    SOLIDWORKS gives no reason of its own (see `diagnosed`); `advice` is always kept."""
     if feature is None:
-        raise FeatureError(f"{what} failed" + (f": {hint}" if hint else ""), what=what)
+        text = "; ".join(x for x in (hint, advice) if x)
+        raise FeatureError(f"{what} failed" + (f": {text}" if text else ""), what=what, advice=advice)
     if "IFeature" in getattr(feature, "interfaces", ()):
         error, warning = feature.GetErrorCode2(False)
         if error and not warning:
@@ -782,27 +785,45 @@ def _extrusion_end(doc, until, depth, both, offset, translate, end):
             raise ValueError("vertex end requires only until=vertex_or_point")
         _marked(doc, until, 1)
         return _c.swEndConditions_e.swEndCondUpToVertex
+    if end == "body":
+        if until is None or depth is not None or both or offset or translate:
+            raise ValueError("body end requires only until=body")
+        _marked(doc, until, 1)
+        return _c.swEndConditions_e.swEndCondUpToBody
     if end != "surface":
-        raise ValueError("end must be 'surface' or 'vertex'")
+        raise ValueError("end must be 'surface', 'vertex' or 'body'")
     return _surface_end(doc, until, depth, both, offset)
 
 
 def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
             *, until=None, offset=0.0, translate=False, depth2=None,
-            end: Literal["surface", "vertex"] = "surface", direction=None,
-            start=None, start_offset: float = 0., bodies=None):
+            end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface", direction=None,
+            start=None, start_offset: float = 0., bodies=None, until2=None):
     """Boss-extrude; signed draft in radians (positive narrows, negative widens).
 
     both=True uses total depth, split equally. draft2 optionally overrides the opposite side.
     until selects a termination face/plane instead of depth; positive offset stops short,
     negative offset extends past the surface. translate=True translates instead of offsetting it.
+    end="vertex" (until=a vertex or point), "body" (until=a body: up to body), "next" (up to the next
+    face the whole profile meets, no until), "through_all" (through all geometry; both=True both ways).
+    until2 ends the second direction (both=True) at a face or plane; the first direction then takes
+    depth (blind, full length) or until.
     """
     if (draft2 is not None or depth2 is not None) and not both:
         raise ValueError("draft2/depth2 require both=True")
     if depth2 is not None and (depth is None or depth <= 0 or depth2 <= 0):
         raise ValueError("independent depths must be positive")
-    if until is None and end != "surface":
-        raise ValueError("end requires until")
+    if end not in ("surface", "vertex", "next", "body", "through_all"):
+        raise ValueError("end must be 'surface', 'vertex', 'next', 'body' or 'through_all'")
+    if until is None and end in ("vertex", "body"):
+        raise ValueError(f"end={end!r} requires until")
+    if end in ("next", "through_all") and (until is not None or depth is not None or offset or translate
+                                           or depth2 is not None or until2 is not None):
+        raise ValueError(f"end={end!r} takes no until, depth, offset or until2")
+    if end in ("next", "body") and both:
+        raise ValueError(f"end={end!r} is a single-direction end condition")
+    if until2 is not None and (not both or depth2 is not None or end not in ("surface",)):
+        raise ValueError("until2 requires both=True, a blind or up-to-surface first direction, and no depth2")
     if translate and not offset:
         raise ValueError("translate requires a nonzero offset")
     if bodies is not None and not merge:
@@ -810,19 +831,27 @@ def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, dr
     doc = model.doc
     t0, start_value, start_flip = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
     e = _c.swEndConditions_e
-    dual = both and (draft2 is not None or depth2 is not None)
+    dual = both and (draft2 is not None or depth2 is not None or until2 is not None or end == "through_all")
     second = draft if draft2 is None else draft2
     end_type = e.swEndCondMidPlane if both and not dual else e.swEndCondBlind
-    if until is not None:
-        end_type = _extrusion_end(doc, until, depth, both, offset, translate, end)
+    end2 = e.swEndCondBlind
+    if end in ("next", "through_all"):
+        end_type = e.swEndCondUpToNext if end == "next" else e.swEndCondThroughAll
+        end2 = e.swEndCondThroughAll if both else e.swEndCondBlind
+        depth = 0.
+    elif until is not None:
+        end_type = _extrusion_end(doc, until, depth, both and until2 is None, offset, translate, end)
         depth = abs(offset)
     elif depth is None or offset or translate:
         raise ValueError("extrude requires depth or until; offset/translate require until")
-    d1 = depth if depth2 is not None or not dual else depth / 2
-    d2 = depth2 if depth2 is not None else depth / 2 if dual else 0.
+    if until2 is not None:
+        _marked(doc, until2, 2)
+        end2 = e.swEndCondUpToSurface
+    d1 = depth if depth2 is not None or until2 is not None or not dual else depth / 2
+    d2 = depth2 if depth2 is not None else depth / 2 if dual and until2 is None else 0.
     before = _body_count(model) if merge else None
     feature = doc.FeatureManager.FeatureExtrusion3(
-        not dual, False, reverse, end_type, e.swEndCondBlind,
+        not dual, False, reverse, end_type, end2,
         d1, d2, draft != 0, dual and second != 0, draft < 0, dual and second < 0,
         abs(draft), abs(second) if dual else 0,
         offset < 0, False, translate, False, merge, True, bodies is None, t0, start_value, start_flip)
@@ -840,14 +869,15 @@ def _surface_end(doc, until, depth, both, offset):
 
 def cut(model, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=None,
         *, until=None, offset=0.0, translate=False, flip=False, depth2=None,
-        end: Literal["surface", "vertex", "through_next"] = "surface", direction=None,
+        end: Literal["surface", "vertex", "through_next", "body"] = "surface", direction=None,
         start=None, start_offset: float = 0., bodies=None):
     """Cut-extrude, through all or by total depth; signed draft controls the removed profile.
 
     Positive draft narrows, negative widens (radians). draft2 overrides the opposite side.
-    until/offset/translate work as in extrude; flip removes material outside the profile.
-    reverse=None tries the sketch normal, then the opposite direction when the first one removes
-    nothing (a sketch on a plane beside the part); True/False force one direction.
+    until/offset/translate work as in extrude (end="vertex", "body" with until; "through_next"
+    without); flip removes material outside the profile.
+    reverse=None tries the sketch normal, then the opposite direction when the first one fails (a
+    sketch on a plane beside the part, or an until target on the other side); True/False force one.
     """
     if (draft2 is not None or depth2 is not None) and not both:
         raise ValueError("draft2/depth2 require both=True")
@@ -871,7 +901,7 @@ def cut(model, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=N
     d2 = depth2 if depth2 is not None else d1 if dual else 0.
     if until is None and (offset or translate):
         raise ValueError("offset/translate require until")
-    directions = [bool(reverse)] if reverse is not None or both or until is not None else [False, True]
+    directions = [bool(reverse)] if reverse is not None or both else [False, True]
     for rev in directions:
         t0, start_value, start_flip = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
         if until is not None:
@@ -886,8 +916,8 @@ def cut(model, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=N
             break
     if feature is None:
         doc.ClearSelection2(True)
-    return _check(feature, "cut", "is the sketch closed and does it overlap the part?"
-                  + ("" if len(directions) > 1 else " try the other direction (reverse)"))
+    return _check(feature, "cut", "is the sketch closed and does it overlap the part?",
+                  "" if len(directions) > 1 else "try the other direction (reverse)")
 
 
 def _thin_wall(thickness, thickness2, wall):

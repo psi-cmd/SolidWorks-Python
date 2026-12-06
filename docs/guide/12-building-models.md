@@ -58,8 +58,8 @@ methods.
 
 | Method | Creates |
 |---|---|
-| `extrude(sketch, depth=None, reverse=False, both=False, merge=True, draft=0, draft2=None, *, until=None, offset=0, translate=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Boss-extrude |
-| `cut(sketch, depth=None, reverse=None, both=False, draft=0, draft2=None, *, until=None, offset=0, translate=False, flip=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Cut-extrude; default through all. `reverse=None` (single direction, no `until`) tries the sketch normal, then the opposite direction if the first removes nothing; `True`/`False` force it |
+| `extrude(sketch, depth=None, reverse=False, both=False, merge=True, draft=0, draft2=None, *, until=None, offset=0, translate=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None, until2=None)` | Boss-extrude; `end`: `"surface"`, `"vertex"`, `"body"`, `"next"`, `"through_all"` |
+| `cut(sketch, depth=None, reverse=None, both=False, draft=0, draft2=None, *, until=None, offset=0, translate=False, flip=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Cut-extrude; default through all; `end`: `"surface"`, `"vertex"`, `"body"`, `"through_next"`. `reverse=None` (single direction) tries the sketch normal, then the opposite direction if the first fails (a sketch beside the part, an `until` target on the other side); `True`/`False` force it |
 | `revolve(sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center")` | Revolve around sketch centerline or explicit axis |
 | `offset_plane(reference, distance)` | Signed normal offset reference plane |
 | `reference_plane(references)` | One to three (entity, native constraint, SI value) tuples |
@@ -96,7 +96,15 @@ An offset of zero ends at the surface; a positive offset stops short and a negat
 extends past it (a cut cannot remove material outside its body). `translate=True` translates
 the end surface rather than making a normal offset. `cut(flip=True)` removes the outside of
 the profile, independently of `reverse`.
-`end="vertex"` with `until=point_or_vertex` terminates at the point. Offset and
+`end="vertex"` with `until=point_or_vertex` terminates at the point. `end="body"` with
+`until=body` ends at a body (extrude and cut). Extrude also accepts `end="next"`, which ends at
+the next face the whole profile meets, and `end="through_all"`, which goes through all geometry
+(both ways with `both=True`). Neither takes `until` or depth. Up to next and up to body need the
+whole profile to end on the target: a profile partly over a hole in the target fails. With
+`both=True`, `until2=face_or_plane` ends the second direction at a surface; the first direction
+then takes `depth` (its full length) or `until`. A negative `start_offset` starts behind the
+sketch plane. Some extrusions report the type name `"ICE"` rather than `"Extrusion"` or `"Cut"`
+(seen with sketches away from the part and with start offsets). Offset and
 translate are for surface termination only. Merge is a boss-only setting;
 passing merge=False to a cut-style sweep/loft/revolve/thin_extrude is an error.
 

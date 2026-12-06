@@ -64,8 +64,8 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `problems(rebuild=True)` | Features with rebuild errors or warnings (What's Wrong), with SOLIDWORKS' messages: `[{"feature", "type", "code", "error", "warning", "messages"}]`; `[]` for a clean model. `rebuild=True` force-rebuilds first |
 | `sketch(on)` | `with model.sketch(plane_or_face) as s:` - a [`Sketch`](#class-sketch) |
 | `sketch3d()` | `with model.sketch3d() as s:` - a spatial [`Sketch3D`](#class-sketch3d) with model-space `(x, y, z)` points in m |
-| `extrude(sketch, depth, reverse=False, both=False, merge=True, draft=0)` | Boss-extrude |
-| `cut(sketch, depth=None, reverse=None, both=False)` | Cut-extrude (`depth=None`: through all; `reverse=None` tries the sketch normal, then the other direction) |
+| `extrude(sketch, depth, reverse=False, both=False, merge=True, draft=0, ..., end="surface", until2=None)` | Boss-extrude; `end="surface"`/`"vertex"`/`"body"` with `until`, `"next"` (up to next) or `"through_all"` without; `until2` ends the second direction (`both=True`) at a surface. All options: [guide](12-building-models.md) |
+| `cut(sketch, depth=None, reverse=None, both=False, ..., end="surface")` | Cut-extrude (`depth=None`: through all; `end` also `"body"`, `"through_next"`; `reverse=None` tries the sketch normal, then the other direction when the first fails) |
 | `revolve(sketch, angle=None, cut=False, merge=True)` | Revolve around the sketch's centerline |
 | `fillet(edges, radius)` / `chamfer(edges, distance, angle=None)` | Edge features |
 | `shell(faces, thickness, outward=False)` | Shell |
@@ -163,7 +163,9 @@ triples in m. Supports `line`, `centerline`, `point`, `spline`, `equation_curve`
 ### `class FeatureError(RuntimeError)`
 Raised by the building, assembly, drawing and export methods when SOLIDWORKS refuses an operation.
 Predefined in scripts. Attributes: `what` (the operation, e.g. `"extrude"`, or `None`), `native`
-(SOLIDWORKS' own messages about the failure, also appended to the message). A merging feature that
+(SOLIDWORKS' own messages about the failure, also appended to the message), `advice` (SwPy's
+suggestion of what to change, such as `try the other direction (reverse)`; it stays in the message
+next to SOLIDWORKS' reasons, while a guess is replaced by them). A merging feature that
 only touches the part (zero-thickness contact) is deleted and raised as well.
 
 ### Modules `swpy.build`, `swpy.assembly`, `swpy.drawing`

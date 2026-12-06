@@ -991,7 +991,58 @@ def test_base_flange(r, symmetric):
     assert r("sheetpart.doc.ForceRebuild3(False)") is True
 
 
-@pytest.mark.parametrize("mode", ["dual","start_offset","start_plane","vertex","direction"])
+def ends_part(hole):
+    """Block A z 0..10, block B z 30..40 (a separate body; with a dia 4 hole on the axis if hole)."""
+    return (NEW_PART.format(name="ends") + "opened.append(ends)\n"
+            "with ends.sketch(ends.planes.front) as s:\n    s.rect((0,0),20*mm,20*mm)\n"
+            "ends.extrude(s,10*mm)\n"
+            "p30=ends.offset_plane(ends.planes.front,30*mm)\np20=ends.offset_plane(ends.planes.front,20*mm)\n"
+            "with ends.sketch(p30) as s:\n    s.rect((0,0),20*mm,20*mm)\n" + ("    s.circle((0,0),2*mm)\n" if hole else "") +
+            "ends.extrude(s,10*mm,merge=False)\nv0=ends.mass['volume']\n"
+            "top=lambda: [f for f in ends.faces if abs(f.Normal[2]-1)<1e-9 and abs(f.GetBox()[5]-10*mm)<1e-9][0]\n"
+            "bottom_b=lambda: [f for f in ends.faces if abs(f.Normal[2]+1)<1e-9 and abs(f.GetBox()[5]-30*mm)<1e-9][0]\n"
+            "body_b=lambda: [b for b in ends.bodies() if b.GetBodyBox()[2]>25*mm][0]\n")
+
+
+ENDS = ends_part(False)
+
+
+@pytest.mark.parametrize("mode,added", [
+    ("next", 180), ("body", 180), ("through_all", 220), ("through_all_both", 220),
+    ("until_until2", 180), ("depth_until2", 135), ("cut_body", -90)])
+def test_extrude_end_conditions(r, mode, added):
+    """Up to next / up to body / through all (one way, both ways), a second direction ending at a
+    surface, and a cut up to a body; a dia 6 cylinder, volumes in pi mm3. For through all, B has a
+    dia 4 hole on the axis, which through all fills (up to next / body need the whole profile to end
+    on the target, so their B has none)."""
+    sketch = "ends.planes.front" if mode == "cut_body" else "p20" if mode in ("through_all_both", "until_until2", "depth_until2") else "top()"
+    call = {"next": "ends.extrude(s,end='next')",
+            "body": "ends.extrude(s,until=body_b(),end='body')",
+            "through_all": "ends.extrude(s,end='through_all')",
+            "through_all_both": "ends.extrude(s,both=True,end='through_all')",
+            "until_until2": "ends.extrude(s,both=True,until=bottom_b(),until2=top())",
+            "depth_until2": "ends.extrude(s,5*mm,both=True,until2=top())",
+            "cut_body": "ends.cut(s,until=body_b(),end='body')"}[mode]
+    r(ends_part(mode.startswith("through_all")) + f"with ends.sketch({sketch}) as s:\n    s.circle((0,0),3*mm)\nf={call}")
+    assert r("(ends.mass['volume']-v0)/mm**3/math.pi") == pytest.approx(added, abs=1e-6)
+    assert r("len(ends.bodies())") == (2 if mode in ("cut_body", "depth_until2") else 1)   # a boss reaching B joins it
+    assert r("f.GetTypeName2()") in (("Cut", "ICE") if mode == "cut_body" else ("Extrusion", "ICE"))
+    assert r("ends.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("call", [
+    "ends.extrude(s,10*mm,end='next')", "ends.extrude(s,end='next',both=True)",
+    "ends.extrude(s,end='body')", "ends.extrude(s,until=body_b(),end='body',offset=mm)",
+    "ends.extrude(s,10*mm,until2=top())", "ends.extrude(s,10*mm,both=True,depth2=mm,until2=top())",
+    "ends.extrude(s,end='through_all',until2=top(),both=True)", "ends.extrude(s,end='sideways')"])
+def test_extrude_end_conditions_rejected(r, call):
+    r(ENDS + "with ends.sketch(top()) as s:\n    s.circle((0,0),3*mm)\nn=len(ends.features())\n"
+      f"try:\n    {call}\nexcept ValueError as e:\n    err=str(e)\nelse:\n    err=None\n")
+    assert r("err") is not None
+    assert r("len(ends.features())") == r("n")
+
+
+@pytest.mark.parametrize("mode", ["dual","start_offset","start_plane","vertex","direction","negative_start"])
 def test_extended_extrude(r, mode):
     code = NEW_PART.format(name="extended") + "opened.append(extended)\n"
     if mode == "start_plane":
@@ -1003,12 +1054,14 @@ def test_extended_extrude(r, mode):
     code += "with extended.sketch(extended.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
     args = {"dual":"10*mm,both=True,depth2=4*mm",
             "start_offset":"10*mm,start_offset=5*mm",
+            "negative_start":"10*mm,start_offset=-5*mm",
             "start_plane":"10*mm,start=pl",
             "vertex":"until=pt,end='vertex'",
             "direction":"10*mm,direction=dir"}[mode]
     r(code+f"f=extended.extrude(s,{args})")
     assert r("f.GetTypeName2()") == "Extrusion"
-    expected = {"dual":[-4,10],"start_offset":[5,15],"start_plane":[5,15],"vertex":[0,13],"direction":[0,10/math.sqrt(2)]}[mode]
+    expected = {"dual":[-4,10],"start_offset":[5,15],"negative_start":[-5,5],"start_plane":[5,15],"vertex":[0,13],
+                "direction":[0,10/math.sqrt(2)]}[mode]
     assert r("[extended.bodies()[0].GetBodyBox()[i]/mm for i in (2,5)]") == pytest.approx(expected)
     assert r("extended.mass['volume']/mm**3") == pytest.approx(600*(expected[1]-expected[0]))
     assert r("extended.doc.ForceRebuild3(False)") is True
@@ -1122,6 +1175,17 @@ def test_multi_radius_fillet(r):
       "f=multi_radius.fillet(multi_radius.edges.parallel(Z)[:2],[1*mm,2*mm],propagate=False)")
     assert r("f.GetTypeName2()") == "Fillet"
     assert r("sorted(x.GetSurface().CylinderParams[-1]/mm for x in multi_radius.faces.cylindrical())") == pytest.approx([1,2])
+
+
+def test_cut_negative_start_offset(r):
+    """A cut starting 5 mm behind the sketch plane (outside the block) with depth 10 removes 5 mm."""
+    r(NEW_PART.format(name="negcut") + "opened.append(negcut)\n"
+      "with negcut.sketch(negcut.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "negcut.extrude(s,20*mm)\n"
+      "with negcut.sketch(negcut.planes.front) as s:\n    s.circle((0,0),4*mm)\n"
+      "f=negcut.cut(s,10*mm,start_offset=-5*mm)")
+    assert r("negcut.mass['volume']/mm**3") == pytest.approx(12000 - 16 * math.pi * 5)
+    assert r("f.GetTypeName2()") in ("Cut", "ICE")
 
 
 def test_cut_through_next(r):
