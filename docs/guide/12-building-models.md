@@ -561,8 +561,11 @@ and pass center=middle_face_set. Sweep keep_normal selects the native constant
 normal mode; twisted/guide combinations and surface variants still need tests.
 
 Open-profile base flange uses depth in metres and reverse controls extension
-direction; closed profiles use reverse for thickness direction on this version.
-Explicit bend_allowance or bend_deduction replaces K-factor calculation.
+direction (also with symmetric=True); closed profiles use reverse for thickness direction on this version.
+Explicit bend_allowance or bend_deduction replaces K-factor calculation. The flat pattern is the
+flat legs plus the allowance pi/2 (R + K T) per 90 degree bend (or the given allowance), or the outer
+lengths minus the deduction; with the default side the open sketch is the outer mould line,
+with reverse_thickness the inner one.
 The completeness audit records the verified combinations and remaining issues.
 
 ### Additional dimension, trimming and geometry modes

@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows
 - `fill_surface(continuity="curvature")` is refused: SOLIDWORKS built exactly the tangent surface.
   `constraints` take sketches (a `Sketch` is passed as its feature); sketch segments, which SOLIDWORKS
   ignored, are refused.
+- `base_flange(symmetric=True, reverse=True)` is allowed for open profiles (reverse flips the extension).
 - `revolve` refuses an up-to-body end (`end="body"`); SOLIDWORKS revolved the blind angle instead.
 
 ## [0.2.0] - 2026-10-06 - first public release

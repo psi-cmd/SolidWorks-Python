@@ -1609,16 +1609,18 @@ def base_flange(model, sketch, thickness: float, bend_radius: float, *,
 
     Closed profiles: reverse puts the thickness on the other side of the sketch plane.
     Open profiles require depth (extension length); reverse flips the extension direction
-    and reverse_thickness puts the material on the other side of the open sketch.
-    Explicit bend allowance/deduction (m) replaces K-factor calculation.
+    (also with symmetric) and reverse_thickness puts the material on the other side of the
+    open sketch. Explicit bend allowance/deduction (m) replaces K-factor calculation; the
+    flat pattern is the flat lengths plus the allowance (minus the deduction from the outer
+    lengths), verified on the unsuppressed Flat-Pattern.
 
     K-factor is dimensionless; symmetric centres thickness about the sketch.
     Uses the native BaseFlangeFeatureData creation API (SOLIDWORKS 2022+).
     """
     if thickness <= 0 or bend_radius <= 0 or not 0 <= k_factor <= 1:
         raise ValueError("positive thickness/radius and K-factor in [0,1] required")
-    if symmetric and reverse:
-        raise ValueError("reverse is only meaningful for one-sided thickness")
+    if symmetric and reverse and depth is None:   # open profiles: reverse flips the extension (verified)
+        raise ValueError("reverse of a closed profile is the thickness side: not with symmetric")
     if reverse_thickness and (depth is None or symmetric):
         # closed profiles ignore native ReverseThickness (verified SW 2026 SP4.1); use reverse
         raise ValueError("reverse_thickness applies to open profiles (depth) with one-sided thickness")

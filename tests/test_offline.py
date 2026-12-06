@@ -229,6 +229,7 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.extrude(m, object(), .01, merge=False, bodies=[object()]),      # scope ignored natively
     lambda m: build.thicken(m, [object()], .001, merge=False, bodies=[object()]),
     lambda m: build.base_flange(m, object(), .002, .003, reverse_thickness=True),   # closed: no effect
+    lambda m: build.base_flange(m, object(), .002, .003, symmetric=True, reverse=True),   # closed
     lambda m: build.base_flange(m, object(), .002, .003, depth=.04, symmetric=True, reverse_thickness=True),
     lambda m: build.linear_pattern(m, [object()], object(), 3, 0.),                # copies stacked silently
     lambda m: build.linear_pattern(m, [object()], object(), 1, .01),

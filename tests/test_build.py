@@ -3871,3 +3871,34 @@ def test_ruled_surface_reference_vector(r, args, box):
     assert r("area") == pytest.approx(200)
     if "tapered" in args:
         assert r("angle") == pytest.approx(eval(args.split("angle=")[1], {"math": math}))
+
+
+# --- base flange: flat-pattern lengths from K-factor, allowance, deduction; open symmetric reverse (D10)
+
+@pytest.mark.parametrize("args,flat_y,box", [
+    ("k_factor=0.", 15 + 25 + math.pi / 2 * 3, [0, 0, 0, 20, 30, 40]),
+    ("k_factor=.4", 15 + 25 + math.pi / 2 * (3 + .4 * 2), [0, 0, 0, 20, 30, 40]),
+    ("k_factor=1.", 15 + 25 + math.pi / 2 * 5, [0, 0, 0, 20, 30, 40]),
+    ("bend_allowance=6*mm", 15 + 25 + 6, [0, 0, 0, 20, 30, 40]),
+    ("bend_deduction=3*mm", 20 + 30 - 3, [0, 0, 0, 20, 30, 40]),
+    ("k_factor=0.,reverse_thickness=True", 17 + 27 + math.pi / 2 * 3, [0, -2, 0, 22, 30, 40]),
+    ("k_factor=.5,symmetric=True", 16 + 26 + math.pi / 2 * 4, [0, -1, 0, 21, 30, 40]),
+    ("k_factor=.5,symmetric=True,reverse=True", 16 + 26 + math.pi / 2 * 4, [0, -1, -40, 21, 30, 0]),
+])
+@pytest.mark.shared_doc
+def test_open_base_flange_flat_pattern(r, args, flat_y, box):
+    """Open L (20 mm along X, then 30 mm along Y), 2 mm thick, R3 inner bend, 40 mm deep. Folded
+    box, and the length of the unsuppressed Flat-Pattern along Y: the two flat legs (outer
+    lengths minus R + T = 5 mm when the sketch is the outer mould line; minus R with
+    reverse_thickness, where it is the inner one; minus R + T/2 symmetric) plus the bend allowance
+    pi/2 (R + K T) or the given allowance; with a deduction the outer lengths minus it."""
+    r(based("ofl", NEW_PART.format(name="ofl") + "opened.append(ofl)\n") +
+      "with ofl.sketch(ofl.planes.front) as s:\n    s.line((0,0),(20*mm,0))\n    s.line((20*mm,0),(20*mm,30*mm))\n"
+      f"f=ofl.base_flange(s,2*mm,3*mm,depth=40*mm,{args})\n"
+      "folded=[x/mm for x in ofl.bodies()[0].GetBodyBox()]\n"
+      "fp=next(x for x in ofl.features() if x.GetTypeName2()=='FlatPattern')\n"
+      "fp.SetSuppression2(1,2,None)\nofl.doc.ForceRebuild3(False)\n"
+      "b=ofl.bodies()[0].GetBodyBox()\nflat=(b[4]-b[1])/mm\n"
+      "fp.SetSuppression2(0,2,None)\nofl.doc.ForceRebuild3(False)")
+    assert r("folded") == pytest.approx(box, abs=1e-6)
+    assert r("flat") == pytest.approx(flat_y, abs=1e-6)
