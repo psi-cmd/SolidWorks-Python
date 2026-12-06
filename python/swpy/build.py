@@ -449,16 +449,24 @@ class Sketch:
 
     def dimension(self, items, at: tuple[float, float], *,
                   kind: Literal["auto", "horizontal", "vertical", "radius", "diameter"] = "auto",
-                  value: float | None = None, driven=False) -> "IDimension":
+                  value: float | None = None, driven=False, configurations=None) -> "IDimension":
         """Create a driving or measured reference sketch dimension at a sketch-space label position (m).
 
-        items are selected segments or points. value is SI (m or radians);
-        None retains the measured value. Returns the native dimension.
+        items are selected segments or points; "auto" with two lines is an angle.
+        value is SI (m or radians); None retains the measured value. The value
+        applies to the active configuration, or to configurations ("all" or
+        names; then only to those). On geometry that is already fully defined a
+        driving dimension is refused (SOLIDWORKS would make it driven); use
+        driven=True for a measured one. Returns the native dimension.
         """
         if driven and value is not None:
             raise ValueError("a driven dimension cannot specify a value")
+        if configurations is not None and value is None:
+            raise ValueError("configurations scope a value")
         from swpy._host import _sw
+        from swpy.model import _configuration_scope
         doc = self.model.doc
+        scope = _configuration_scope(self.model, configurations) if configurations is not None else (1, None)
         method = {"auto": "AddDimension2", "horizontal": "AddHorizontalDimension2",
                   "vertical": "AddVerticalDimension2", "radius": "AddRadialDimension2",
                   "diameter": "AddDiameterDimension2"}[kind]
@@ -476,8 +484,14 @@ class Sketch:
                 dim.DrivenState = 1
                 if dim.DrivenState != 1:
                     raise FeatureError("could not set driven dimension")
+            elif dim.DrivenState == 1:   # over-defining: SOLIDWORKS creates it driven (verified)
+                doc.ClearSelection2(True)
+                if display.GetAnnotation().Select3(False, None):
+                    doc.EditDelete()
+                raise FeatureError("the sketch already defines this: a driving dimension would over-define it "
+                                   "(use driven=True for a measured one)")
             if value is not None:
-                status = dim.SetSystemValue3(value, 1, None)
+                status = dim.SetSystemValue3(value, *scope)
                 if status:
                     raise FeatureError(f"set sketch dimension failed: {status}")
             return dim
@@ -520,25 +534,43 @@ class Sketch:
     def trim(self, segment, at: tuple[float, float]) -> list:
         """Trim the picked part of a segment to its nearest intersections.
 
-        at is a sketch-space point on the portion to remove (m). Returns
-        the current segments, since old segment proxies may have been replaced.
+        at is a sketch-space point on the portion to remove (m); it must pick
+        segment (a point off it, or on another segment there, is refused).
+        Returns the current segments, since old segment proxies may have been
+        replaced.
         """
         doc = self.model.doc
         old = self._sm.AddToDB
         try:
             self._sm.AddToDB = False
             before = sorted(x.GetLength() for x in self._sketch.GetSketchSegments() or [])
-            _marked(doc, segment, 0, False)
-            ok = self._sm.SketchTrim(0, *self.to_model(at))
+            self._pick(segment, at)
+            # SketchTrim takes the pick in sketch coordinates (verified on the top and right
+            # planes; on the front plane they equal model coordinates).
+            ok = self._sm.SketchTrim(0, *self._local(at))
             self.segments = list(self._sketch.GetSketchSegments() or [])
-            after = sorted(x.GetLength() for x in self.segments)
             # The native return can be False even after changing the geometry.
-            if not ok and before == after:
+            if not ok and before == sorted(x.GetLength() for x in self.segments):
                 raise FeatureError("sketch trim failed")
             return self.segments
         finally:
             self._sm.AddToDB = old
             doc.ClearSelection2(True)
+
+    def _local(self, point):
+        p = tuple(map(float, point))
+        return p if len(p) == 3 else p + (0.,)
+
+    def _pick(self, segment, at):
+        """Select the segment under the sketch point at, and require it to be segment."""
+        doc = self.model.doc
+        doc.ClearSelection2(True)
+        if segment is None or not doc.Extension.SelectByID2("", "SKETCHSEGMENT", *self.to_model(at),
+                                                           False, 0, None, 0):
+            raise FeatureError("nothing to pick there: the point is not on a sketch segment")
+        if doc.SelectionManager.GetSelectedObject6(1, -1) != segment:
+            doc.ClearSelection2(True)
+            raise FeatureError("the point picks another segment (or none): move it onto the segment")
 
     def trim_picks(self, picks, *, mode: Literal["corner","outside","inside","two_entities","entity_point","entities"]) -> list:
         """Trim by native sketch pick positions (local metres).
@@ -563,7 +595,7 @@ class Sketch:
             for point in points:
                 if not doc.Extension.SelectByID2("","SKETCHSEGMENT",*self.to_model(point),True,2 if native_mode == 4 else 0,None,0):
                     raise FeatureError("sketch trim pick failed")
-            xyz = self.to_model(points[0]) if native_mode == 3 else (0.,0.,0.)
+            xyz = self._local(points[0]) if native_mode == 3 else (0.,0.,0.)   # sketch coordinates
             if not self._sm.SketchTrim(native_mode,*xyz):
                 raise FeatureError("sketch trim failed")
             self.segments = list(self._sketch.GetSketchSegments() or [])
@@ -573,13 +605,14 @@ class Sketch:
             doc.ClearSelection2(True)
 
     def extend(self, segment, at: tuple[float, float]) -> list:
-        """Extend a segment near the given sketch-space point (m) to the next intersection."""
+        """Extend a segment near the given sketch-space point (m) to the next intersection;
+        at must pick segment, near the end to extend."""
         doc = self.model.doc
         old = self._sm.AddToDB
         try:
             self._sm.AddToDB = False
-            _marked(doc, segment, 0, False)
-            if not self._sm.SketchExtend(*self.to_model(at)):
+            self._pick(segment, at)
+            if not self._sm.SketchExtend(*self._local(at)):
                 raise FeatureError("sketch extend failed")
             self.segments = list(self._sketch.GetSketchSegments() or [])
             return self.segments
@@ -595,9 +628,9 @@ class Sketch:
         try:
             self._sm.AddToDB = False
             _marked(doc, segment, 0, False)
-            point = self.to_model(at)
+            point = self._local(at)   # sketch coordinates (verified on the right plane)
             result = (self._sm.SplitOpenSegment(*point) if second is None else
-                      self._sm.SplitClosedSegment(*point, *self.to_model(second)))
+                      self._sm.SplitClosedSegment(*point, *self._local(second)))
             if not result:
                 raise FeatureError("sketch split failed")
             self.segments = list(self._sketch.GetSketchSegments() or [])

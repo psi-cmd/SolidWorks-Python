@@ -17,6 +17,14 @@ All notable changes to this project are documented here. The format follows
 - `ruled_surface(mode="tapered" | "perpendicular", reference=, angle=)`: rulings at an angle to, or
   perpendicular to, a reference plane, edge or axis.
 
+### Fixed
+- `Sketch.trim`, `extend`, `split` and `trim_picks(mode="entity_point")` passed model coordinates
+  where SOLIDWORKS expects sketch coordinates: on the top and right planes (and faces) they trimmed
+  or split the wrong portion (a whole circle instead of half). The trim/extend point must now pick
+  the given segment.
+- `Sketch.dimension` no longer leaves a driven dimension behind when a driving one would
+  over-define the sketch: it is removed and FeatureError raised.
+
 ### Changed
 - `circular_pattern`: an incremental second direction (`equal_spacing2=False`) now counts the seed in
   `count2`, like every other pattern count (SOLIDWORKS counts it only for equal spacing); `count2=2`

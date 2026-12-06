@@ -571,7 +571,13 @@ The completeness audit records the verified combinations and remaining issues.
 ### Additional dimension, trimming and geometry modes
 
 `Sketch.dimension(..., driven=True)` creates a measured reference dimension;
-do not supply value. Sketch contexts restore previous edit flags on exit and
+do not supply value. `kind="auto"` on two lines is an angle (value in radians).
+A driving dimension on geometry that is already defined is refused and removed
+(SOLIDWORKS would add it as driven). `configurations="all"` or a list of names
+sets the value there only; by default it goes to the active configuration.
+`trim`, `extend` and `split` take sketch-space points on any plane (natively
+these calls use sketch coordinates); the trim/extend point must lie on the
+given segment, otherwise FeatureError and nothing changes. Sketch contexts restore previous edit flags on exit and
 reject nested active-sketch editing. `Sketch.trim_picks(picks, mode="corner")`
 takes two sketch-space picks on retained portions. Inside/outside modes take
 two boundary picks followed by crossing-segment picks.
@@ -588,7 +594,7 @@ scales about a selected native coordinate system.
 `Model.helix(sketch, pitch=None, revolutions=None, *, height=None, spiral=False, ...)`
 takes exactly two of pitch, height and revolutions. Planar spiral takes pitch
 and revolutions. Fill continuity expands a scalar mode into a native integer
-array; cylindrical rim G1 sampled normals verified, G2 not independently proven.
+array; tangency is verified per edge, curvature is refused (built as tangent).
 
 ### Selected sketch definition, power trim and variable-pitch helices
 

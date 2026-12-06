@@ -82,10 +82,10 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | S05 P1 | project (SketchUseEdge3) | untouched | — | chain=True, face with holes, multiple selections, transformed sketches. |
 | S06 P1 | offset (SketchOffset2) | untouched | — | both/chain/dimensions, negative distance; CapEnds fixed 0, construction policies. |
 | S07 P1 | constrain (AddRelation) | untouched | — | Tangent/parallel/perpendicular/coincident/concentric/equal/pierce/fixed, invalid combinations, 3D. |
-| S08 P0 | dimension | partial | B4 | Driven dimensions on fully constrained geometry, angular, configuration-specific. |
+| S08 P0 | dimension | done | B4, B38 | Angular, over-defining refused (driven measures), configuration scope (B38). |
 | S09 P1 | sketch fillet | untouched | — | Delete/stop, selected vertex, existing constraints, curved edges. |
 | S10 P1 | sketch chamfer | untouched | — | Unequal distances, angle mode, corner/vertex selection. |
-| S11 P0 | trim | partial | B5 | Curved, non-front-plane, ambiguous/failed picks; closest-trim fallback (C09). |
+| S11 P0 | trim | done | B5, B38 | Arcs, front/top/right planes (sketch-coordinate fix), off-segment and other-segment picks refused (B38). |
 | S12 P1 | extend / split | untouched | — | Curved and non-front-plane input, invalid endpoints, relations after split. |
 | S13 P1 | slot | partial | B3 | Dimension=True, other planes; FullLength flag had no geometric effect (not exposed). |
 | S14 P1 | fully_define | partial | B5 | Mixed schemes, relation-only/dimension-only, non-English template. |
@@ -876,6 +876,13 @@ drawing finds them.
 | --- | --- | --- |
 | D10 | open_base_flange_flat_pattern: open L 20 + 30 mm, T 2, R3, 40 mm deep; Flat-Pattern unsuppressed (SetSuppression2(1, 2)), length along Y exact to 1e-6 mm: K 0 / 0.4 / 1 give 15 + 25 + pi/2 (3 + K 2) (the sketch is the outer mould line, legs minus R + T); bend_allowance 6 gives 46; bend_deduction 3 gives 20 + 30 - 3; reverse_thickness puts the sketch on the inner mould line (legs minus R: 17 + 27 + pi/2 3); symmetric K 0.5: 16 + 26 + pi/2 4. Open symmetric + reverse now allowed: extension Z -40..0 with the thickness centred (X 0..21 / Y -1..30); closed symmetric + reverse still refused. | Relief settings belong to bends between flanges (edge flange / corners, separate capability). |
 | D12, C12 | modify_feature_refused: zero and negative extrude depth and a 50 mm fillet on a 20 x 30 block make ModifyDefinition return False; the refused fillet left the model without the fillet (error 1) until a rebuild. modify_feature now releases access, rebuilds and raises FeatureError ("refused"): volume back to 6000 - 4 (1 - pi/4) 4 10, no feature error, and the next edits (R3, depth 20) are exact. modify_feature_data_types: shell Thickness 1 -> 2 mm gives 12000 - (20 - 2t)(30 - 2t)(20 - t) for both; linear pattern D1TotalInstances 2 -> 3 adds the third R2 hole (volume and cylinder count). modify_feature_all_configurations: a depth edit in the active configuration is 12000 mm3 in both configurations (native scope, documented; Dims.set for per-configuration values). modify_feature_component: AccessSelections(assembly, None) on a component's feature fails; with the component (new component= keyword, feature by name looked up on the component) the depth 10 -> 30 changes the component body (6000 -> 18000) and the part's feature. | Assembly-level features (assembly cuts) not tried. |
+
+### Batch 38 — rt55 (P0 backlog: sketch dimensions and trims)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| S08 | sketch_dimension_angle_and_overdefined (top plane): auto dimension on two lines is angular (type 1), 45 degrees drives the lines to 45.000; a second horizontal driving dimension on a dimensioned line: SOLIDWORKS adds it driven (DrivenState 1) and SetSystemValue3 returns 3 - now removed (annotation Select3 + EditDelete) and FeatureError raised, the line keeps 25 mm and only angle, length and the driven dimension remain; driven=True measures 25. sketch_dimension_configurations (3 configurations, right plane): default value only in the active one (others keep the drawn 10 mm), configurations="all" everywhere, ["Alt"] only there (SetSystemValue3 options 1/2/3). | Dimensions between sketch and model geometry. |
+| S11 | Found: SketchTrim, SketchExtend, SplitOpenSegment / SplitClosedSegment take the pick in sketch coordinates; swpy passed model coordinates, identical on the front plane only. On the top plane the circle trim removed the whole circle, on the right plane the line trim removed the middle instead of the end. Fixed (trim, extend, split, trim_picks entity_point); SelectByID2 picks stay in model coordinates. sketch_trim_on_planes x front/top/right: R10 circle and a 40 mm line - trim the upper half (semicircle 10 pi), the line outside (30), extend 10 -> 20, split 30 -> 10 + 20; a pick 30/30 mm off any segment and a pick on the arc for the line are refused with the sketch unchanged (a far pick used to delete the whole arc: SketchTrim uses the preselected segment). | Closest-trim fallback when two segments overlap at the pick (C09). |
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

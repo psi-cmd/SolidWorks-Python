@@ -3985,3 +3985,74 @@ def test_modify_feature_component(r):
     assert r("v0") == pytest.approx(6000)
     assert r("v1") == pytest.approx(18000)
     assert r("part_depth") == pytest.approx(30)
+
+
+# --- sketch dimensions: angular, over-defining, configurations (S08); trims on any plane (S11) -------
+
+@pytest.mark.shared_doc
+def test_sketch_dimension_angle_and_overdefined(r):
+    """An auto dimension between two lines is an angle (45 degrees drives the second line); a
+    driving dimension on a line already dimensioned is refused and removed (SOLIDWORKS would add
+    it driven), driven=True measures it."""
+    r(based("sd", NEW_PART.format(name="sd") + "opened.append(sd)\n") +
+      "def angle(a,b):\n"
+      "    def d(seg):\n        l=seg.as_('ISketchLine'); p,q=l.GetStartPoint2(),l.GetEndPoint2(); return (q.X-p.X,q.Y-p.Y)\n"
+      "    u,v=d(a),d(b)\n    return math.degrees(math.acos(abs(u[0]*v[0]+u[1]*v[1])/math.hypot(*u)/math.hypot(*v)))\n"
+      "with sd.sketch(sd.planes.top) as s:\n"
+      "    l1=s.line((0,0),(20*mm,0))\n    l2=s.line((0,0),(20*mm,10*mm))\n"
+      "    a=s.dimension([l1,l2],(15*mm,3*mm),value=math.radians(45))\n"
+      "    measured=angle(l1,l2)\n    a_type=a.GetType()\n"
+      "    d1=s.dimension(l1,(10*mm,-5*mm),kind='horizontal',value=25*mm)\n"
+      "    try:\n        s.dimension(l1,(10*mm,-10*mm),kind='horizontal',value=30*mm)\n        msg=None\n"
+      "    except FeatureError as e:\n        msg=str(e)\n"
+      "    ln=l1.as_('ISketchLine'); length=abs(ln.GetEndPoint2().X-ln.GetStartPoint2().X)/mm\n"
+      "    d3=s.dimension(l1,(10*mm,-15*mm),kind='horizontal',driven=True)\n"
+      "    driven=(d3.DrivenState,d3.SystemValue/mm)\n"
+      "sk=sd.features()[-1]\nvalues=[]\nd=sk.GetFirstDisplayDimension()\n"
+      "while d is not None:\n    values.append(d.GetDimension2(0).DrivenState)\n    d=sk.GetNextDisplayDimension(d)")
+    assert r("measured") == pytest.approx(45) and r("a_type") == 1
+    assert "over-define" in r("msg") and r("length") == pytest.approx(25)   # horizontal extent kept
+    assert r("driven") == pytest.approx([1, 25])
+    assert sorted(r("values")) == [1, 2, 2]        # angle and length driving, one driven: nothing left behind
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("scope,expected", [(None, [25, 10, 10]), ("'all'", [25, 25, 25]), ("['Alt']", [10, 25, 10])])
+def test_sketch_dimension_configurations(r, scope, expected):
+    """A 10 mm line dimensioned to 25 mm: the value goes to the active configuration, every
+    configuration, or only the named ones (the others keep the drawn 10 mm)."""
+    r(based("sc", NEW_PART.format(name="sc") + "opened.append(sc)\norig=sc.active_configuration\n"
+            "sc.add_configuration('Alt',activate=False)\nsc.add_configuration('Alt2',activate=False)\n") +
+      f"with sc.sketch(sc.planes.right) as s:\n    l=s.line((0,0),(10*mm,0))\n"
+      f"    d=s.dimension(l,(5*mm,5*mm),kind='horizontal',value=25*mm,configurations={scope})\n    name=d.FullName\n"
+      "v=sc.dims.get_values(name,configurations='all')\nvalues=[v[orig]/mm,v['Alt']/mm,v['Alt2']/mm]")
+    assert r("values") == pytest.approx(expected)
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("plane", ["front", "top", "right"])
+def test_sketch_trim_on_planes(r, plane):
+    """R10 circle crossed by a 40 mm line: trimming the upper half of the circle leaves a
+    semicircle (10 pi), trimming the line outside it leaves 30 mm; extend and split at sketch
+    points. The same on every plane (SketchTrim, SketchExtend and SplitOpenSegment take sketch
+    coordinates). A point off any segment, or on another segment, is refused unchanged."""
+    r(based("tp", NEW_PART.format(name="tp") + "opened.append(tp)\n") +
+      "segs=lambda s: sorted((x.GetType(),round(x.GetLength()/mm,6)) for x in s.segments)\nmsgs=[]\n"
+      f"with tp.sketch(tp.planes.{plane}) as s:\n"
+      "    c=s.circle((0,0),10*mm)\n    l=s.line((-20*mm,0),(20*mm,0))\n"
+      "    s.trim(c,(0,10*mm))\n    after_circle=segs(s)\n"
+      "    s.trim(next(x for x in s.segments if x.GetType()==0),(15*mm,0))\n    after_line=segs(s)\n"
+      "    for seg,at in ((next(x for x in s.segments if x.GetType()==1),(30*mm,30*mm)),\n"
+      "                   (next(x for x in s.segments if x.GetType()==0),(0,-10*mm))):\n"
+      "        try:\n            s.trim(seg,at)\n        except FeatureError as e:\n            msgs.append(str(e))\n"
+      "    unchanged=segs(s)\n"
+      f"with tp.sketch(tp.planes.{plane}) as s:\n"
+      "    a=s.line((0,0),(10*mm,0))\n    s.line((20*mm,-5*mm),(20*mm,5*mm))\n    s.extend(a,(8*mm,0))\n    extended=segs(s)\n"
+      f"with tp.sketch(tp.planes.{plane}) as s:\n"
+      "    a=s.line((0,0),(30*mm,0))\n    s.split(a,(10*mm,0))\n    split=segs(s)")
+    semi = round(10 * math.pi, 6)
+    assert r("after_circle") == [[0, 40], [1, semi]]
+    assert r("after_line") == [[0, 30], [1, semi]]
+    assert len(r("msgs")) == 2 and r("unchanged") == [[0, 30], [1, semi]]
+    assert r("extended") == [[0, 10], [0, 20]]
+    assert r("split") == [[0, 10], [0, 20]]

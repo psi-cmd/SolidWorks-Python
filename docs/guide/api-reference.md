@@ -141,9 +141,10 @@ More sketch methods (`build.Sketch`; all coordinates in sketch space, m):
 | `project(items, chain=False, inner_loops=False)` | Convert / project model edges, faces or sketch entities onto the sketch |
 | `offset(items, distance, both=False, chain=False, construction=False, dimensions=False)` | Native sketch offset; the signed distance follows SOLIDWORKS' offset orientation, `construction=True` makes the result construction geometry |
 | `constrain(items, kind)` | Add a geometric relation by native enum value or name, e.g. `"tangent"` |
-| `trim(segment, at)` | Trim the part of a segment picked at `at` to its nearest intersections; returns the current segments |
+| `dimension(items, at, *, kind="auto", value=None, driven=False, configurations=None)` | Sketch dimension (`kind` `"auto"` - an angle between two lines -, `"horizontal"`, `"vertical"`, `"radius"`, `"diameter"`); `value` in m or rad for the active configuration, or `configurations` `"all"` / names; a driving dimension on fully defined geometry is refused, `driven=True` measures |
+| `trim(segment, at)` | Trim the part of a segment picked at `at` to its nearest intersections (`at` must pick `segment`); returns the current segments |
 | `trim_picks(picks, *, mode)` | Trim by sketch pick positions; `mode` `"corner"` (two picks on the portions to keep), `"outside"` / `"inside"` (two boundary picks, then crossing-segment picks), `"two_entities"`, `"entity_point"` (one pick), `"entities"` (power trim at nearest intersections) |
-| `extend(segment, at)` | Extend a segment near `at` to the next intersection |
+| `extend(segment, at)` | Extend a segment near `at` (a point on it) to the next intersection |
 | `split(segment, at, *, second=None)` | Split an open segment at one point, or a closed segment at two (`second`) |
 | `fully_define(*, datum=None, relations=1023, dimensions=True, items=None, horizontal_datum=None, vertical_datum=None, horizontal_scheme="baseline", vertical_scheme="baseline", horizontal_placement="below", vertical_placement="left")` | Automatically constrain the whole sketch or `items`; `datum` defaults to the origin point, the schemes are `"chain"`, `"baseline"`, `"ordinate"`. Returns whether the *entire* sketch is fully constrained |
 
