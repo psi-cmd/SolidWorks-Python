@@ -1027,12 +1027,20 @@ class Model:
         return assembly.component_planes(component)
 
     def mate(self, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
-             limits=None, positioning_only=False, lock_rotation=False, ratio=None) -> "IMate2 | None":
+             limits=None, positioning_only=False, lock_rotation=False, ratio=None, pitch=None) -> "IMate2 | None":
         """Mate two entities: coincident, concentric, parallel, perpendicular, tangent, distance, angle,
-        gear (ratio=(teeth_a, teeth_b))."""
+        gear (ratio=(teeth_a, teeth_b)), screw and rack_pinion (pitch=travel per revolution)."""
         from swpy import assembly
         return assembly.mate(self, a, b, kind, align, flip, distance, angle, limits=limits,
-                             positioning_only=positioning_only, lock_rotation=lock_rotation, ratio=ratio)
+                             positioning_only=positioning_only, lock_rotation=lock_rotation, ratio=ratio,
+                             pitch=pitch)
+
+    def drive(self, driver, to=None, *, by=None, step=None, track=()) -> dict:
+        """Move a mechanism by stepping a distance or angle mate (or a temporary one between a pair of
+        planes) to `to` or `by`; stops at the first step the mate solver cannot meet. See
+        swpy.assembly.drive."""
+        from swpy import assembly
+        return assembly.drive(self, driver, to, by=by, step=step, track=track)
 
     def mates(self) -> list:
         """Mate features of an assembly (IFeature; GetTypeName2() is 'MateCoincident', ...)."""

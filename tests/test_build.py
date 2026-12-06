@@ -2415,6 +2415,146 @@ def test_problems_lists_rebuild_errors(r):
     assert p["messages"] == ["Edge for fillet/chamfer does not exist."]
 
 
+MECH = """
+def mech_part(name, rings, plane='front', depth=.02, rect=None):
+    p = Model(sw.NewDocument(sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplatePart), 0, 0, 0))
+    with p.sketch(getattr(p.planes, plane)) as s:
+        if rect:
+            s.rect((0, 0), *rect)
+        for radius in rings:
+            s.circle((0, 0), radius)
+    p.extrude(s, depth)
+    path = p.save(os.path.join(out, name + '.SLDPRT'))
+    sw.CloseDoc(p.doc.GetTitle())
+    return path
+def mech_asm():
+    a = Model(sw.NewDocument(sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly), 0, 0, 0))
+    opened.append(a)
+    return a
+def cyl(asm, comp, radius):
+    return [f for f in asm.faces.radius(radius) if f.GetComponent() == comp][0]
+def moved(res, comp, i):
+    return res['path'][-1]['transforms'][comp.Name2][i] - res['path'][0]['transforms'][comp.Name2][i]
+def turned(res, comp):
+    t0, t1 = res['path'][0]['transforms'][comp.Name2], res['path'][-1]['transforms'][comp.Name2]
+    return math.degrees(math.acos(max(-1, min(1, sum(t0[i] * t1[i] for i in (0, 1, 2))))))
+"""
+
+
+def test_add_component_leaves_the_assembly_active(r):
+    """Closing the part opened for insertion activated another open document, and the faces of an
+    inactive assembly come without their component (IFace2.GetComponent is None): nothing to mate."""
+    r(MECH + "pp=mech_part('actpart',[.01])\n" + NEW_PART.format(name="other") + "opened.append(other)\n"
+      "act=mech_asm()\nc1=act.add_component(pp)\n"
+      "active=sw.ActiveDoc.GetTitle()==act.doc.GetTitle()\nowners=[f.GetComponent() is not None for f in act.faces]")
+    assert r("active") is True
+    assert r("len(owners)") == 3 and all(r("owners"))
+
+
+@pytest.mark.parametrize("kind", ["distance", "angle"])
+def test_drive_stops_at_mate_limits(r, kind):
+    """A limit mate holds when the mechanism is driven through another mate (it did not stop a direct
+    transform or a drag, batch 11): the step past the limit fails and drive stops at the limit."""
+    lim = ("la.mate(P(a).front,P(b).front,'distance',distance=.03,limits=(.02,.04))" if kind == "distance" else
+           "la.mate(P(a).right,P(b).right,'angle',angle=math.pi/3,limits=(math.pi/6,math.pi/2))")
+    pair = "(P(a).front,P(b).front)" if kind == "distance" else "(P(a).right,P(b).right)"
+    up, down, step = (.02, -.03, .002) if kind == "distance" else (math.radians(60), math.radians(-70), math.radians(5))
+    r(MECH + f"pp=mech_part('lim{kind}',[.01])\nla=mech_asm()\na=la.add_component(pp)\nb=la.add_component(pp,at=(0,0,.05))\n"
+      "P=la.component_planes\nla.mate(cyl(la,a,.01),cyl(la,b,.01),'concentric')\n"
+      f"lm={lim}\nn_mates=len(la.mates())\n"
+      f"res_up=la.drive({pair},by={up},step={step},track=[b])\n"
+      f"res_down=la.drive({pair},by={down},step={step},track=[b.Name2])\n"
+      "n_after=len(la.mates())\n"
+      "try:\n    la.drive(lm,by=.001)\nexcept ValueError as e:\n    limit_driver=str(e)\n")
+    lo, hi = (.02, .04) if kind == "distance" else (math.pi / 6, math.pi / 2)
+    res = r("res_up")
+    assert res["kind"] == kind and res["start"] == pytest.approx((lo + hi) / 2, abs=1e-8)   # IMeasure: 8 decimals
+    assert res["complete"] is False and res["value"] == pytest.approx(hi, abs=1e-8)
+    assert res["stopped"]["at"] == pytest.approx(hi + abs(step), abs=1e-8) and res["stopped"]["recovered"] is True
+    assert "MateIlldefined" in [e["error"] for e in res["stopped"]["errors"]]
+    if kind == "distance":
+        assert r("moved(res_up,b,11)") == pytest.approx(.01, abs=1e-9)
+    else:
+        assert r("turned(res_up,b)") == pytest.approx(30, abs=1e-6)
+    down = r("res_down")
+    assert down["complete"] is False and down["value"] == pytest.approx(lo, abs=1e-8)
+    assert r("n_after") == r("n_mates")                     # the temporary driving mates are gone
+    assert "limit mates bound motion" in r("limit_driver")
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_lock_rotation_holds_under_drive(r, locked):
+    """lock_rotation=True: the concentric mate's rotation cannot be driven (the driving angle mate
+    over-defines the assembly); without the lock the same drive turns the part."""
+    r(MECH + f"pp=mech_part('lock{locked}',[.01])\nka=mech_asm()\na=ka.add_component(pp)\nb=ka.add_component(pp,at=(0,0,.05))\n"
+      f"P=ka.component_planes\nka.mate(cyl(ka,a,.01),cyl(ka,b,.01),'concentric',lock_rotation={locked})\nn_mates=len(ka.mates())\n"
+      "try:\n    res=ka.drive((P(a).right,P(b).top),by=-math.radians(30),track=[b])\n    failure=None\n"
+      "except FeatureError as e:\n    res,failure=None,str(e)\n"
+      "n_after=len(ka.mates())")
+    if locked:
+        assert "OverDefinedAssembly" in r("failure")
+    else:
+        assert r("res['complete']") is True and r("res['kind']") == "angle"
+        assert r("turned(res,b)") == pytest.approx(30, abs=1e-6)
+    assert r("n_after") == r("n_mates")
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_screw_mate_pitch_and_direction(r, flip):
+    """CreateMate keeps SOLIDWORKS' 1 mm default for the screw's pitch; mate() sets the dimension.
+    A 60 degree turn moves the nut a sixth of the pitch, the other way with flip."""
+    r(MECH + f"sp=mech_part('scshaft{flip}',[.01],'top',.03)\nnp=mech_part('scnut{flip}',[.02,.01],'top',.01)\n"
+      "sa=mech_asm()\ns=sa.add_component(sp)\nn=sa.add_component(np,at=(0,.05,0))\nP=sa.component_planes\n"
+      f"sm=sa.mate(cyl(sa,n,.01),cyl(sa,s,.01),'screw',pitch=.004,flip={flip})\n"
+      "res=sa.drive((P(n).right,P(s).front),by=-math.radians(60),step=math.radians(10),track=[n])")
+    assert r("sm.GetTypeName2()") == "MateScrew"
+    assert r("[sm.GetDefinition().RevolutionVal, sm.GetDefinition().Reverse]") == [pytest.approx(.004), flip]
+    assert r("res['complete']") is True
+    assert r("turned(res,n)") == pytest.approx(60, abs=1e-6)
+    assert abs(r("moved(res,n,10)")) == pytest.approx(.004 / 6, abs=1e-9)
+
+
+def test_screw_mate_flip_reverses_travel(r):
+    r(MECH + "sp=mech_part('scshaftx',[.01],'top',.03)\nnp=mech_part('scnutx',[.02,.01],'top',.01)\n"
+      "out_travel={}\n"
+      "for flip in (False, True):\n"
+      "    sa=mech_asm()\n    s=sa.add_component(sp)\n    n=sa.add_component(np,at=(0,.05,0))\n    P=sa.component_planes\n"
+      "    sa.mate(cyl(sa,n,.01),cyl(sa,s,.01),'screw',pitch=.004,flip=flip)\n"
+      "    res=sa.drive((P(n).right,P(s).front),by=-math.radians(60),track=[n])\n"
+      "    out_travel[flip]=moved(res,n,10)\n    sw.CloseDoc(sa.doc.GetTitle())\n    opened.remove(sa)")
+    plain, flipped = r("[out_travel[False], out_travel[True]]")
+    assert plain == pytest.approx(-flipped, abs=1e-9) and abs(plain) == pytest.approx(.004 / 6, abs=1e-9)
+
+
+def test_rack_pinion_mate_travel(r):
+    """Rack travel per pinion revolution = pi x pitch diameter, driven through an existing angle mate;
+    flip moves the rack the other way (a rack-pinion created with Reverse=x reads back not x)."""
+    r(MECH + "bp=mech_part('rpshaft',[.01],'top',.03)\npp=mech_part('rpring',[.02,.01],'top',.01)\n"
+      "kp=mech_part('rprack',[],'front',.01,rect=(.1,.01))\nrows={}\n"
+      "for flip in (False, True):\n"
+      "    ra=mech_asm()\n    base=ra.add_component(bp)\n    pin=ra.add_component(pp,at=(0,.01,0))\n    rk=ra.add_component(kp,at=(0,.01,.05))\n"
+      "    P=ra.component_planes\n    ra.mate(cyl(ra,pin,.01),cyl(ra,base,.01),'concentric')\n"
+      "    ra.mate(P(pin).top,P(base).top,'distance',distance=.01)\n"
+      "    ra.mate(P(rk).front,P(base).front,'distance',distance=.03)\n    ra.mate(P(rk).top,P(base).top,'distance',distance=.01)\n"
+      "    edge=[e for e in ra.edges if e.GetComponent()==rk and e.GetCurve().IsLine() and abs(abs(e.GetCurve().LineParams[3])-1)<1e-9][0]\n"
+      "    rp=ra.mate(edge,cyl(ra,pin,.02),'rack_pinion',pitch=math.pi*.04,flip=flip)\n"
+      "    drv=ra.mate(P(pin).right,P(base).front,'angle',angle=math.pi/2)\n"
+      "    res=ra.drive(drv,math.pi/4,track=[rk,pin])\n"
+      "    rows[flip]=dict(type=rp.GetTypeName2(),diameter=rp.GetDefinition().DiameterVal,reverse=rp.GetDefinition().Reverse,\n"
+      "                    complete=res['complete'],value=res['value'],turned=turned(res,pin),travel=moved(res,rk,9),steps=len(res['path']))\n"
+      "    sw.CloseDoc(ra.doc.GetTitle())\n    opened.remove(ra)\n"
+      "rows=[rows[False],rows[True]]")
+    plain, flipped = r("rows")
+    for row, flip in ((plain, False), (flipped, True)):
+        assert row["type"] == "MateRackPinionDim" and row["reverse"] is flip
+        assert row["diameter"] == pytest.approx(.04)                          # D1 is the pitch diameter
+        assert row["complete"] is True and row["value"] == pytest.approx(math.pi / 4)
+        assert row["turned"] == pytest.approx(45, abs=1e-6)
+        assert abs(row["travel"]) == pytest.approx(math.pi * .04 / 8, abs=1e-9)
+        assert row["steps"] == 10                                             # start + 9 steps of 5 degrees
+    assert plain["travel"] == pytest.approx(-flipped["travel"], abs=1e-9)
+
+
 def swconst_value(r, name):
     return r(f"swconst.{name}")
 
@@ -2506,9 +2646,8 @@ def test_assembly_mate_variants(r,kind):
     elif kind=="locked_concentric":
         assert r("mt.GetDefinition().LockRotation") is True
         assert r("bb[9:11]")==pytest.approx(r("aa[9:11]"),abs=1e-9)
-        # LockRotation is persisted but does not prevent programmatic rotation
-        # via SetTransformAndSolve2 or Drag in the SW 2026 SP4.1 probe.
-        # Do not assert mechanical locking from property readback alone.
+        # LockRotation does not stop SetTransformAndSolve2 or Drag (SW 2026 SP4.1), but the mate
+        # solver holds it: test_lock_rotation_holds_under_drive.
         assert r("sum(aa[i]*bb[i] for i in (6,7,8))")==pytest.approx(1.,abs=1e-8)
     else:
         assert r("len(ma.mates())") == 1

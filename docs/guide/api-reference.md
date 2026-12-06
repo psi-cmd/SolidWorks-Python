@@ -107,7 +107,8 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `hole(face, points, size, *, kind="tap", standard="GB", depth=None, drill_depth=None, fit="normal", fastener=None)`, `cosmetic_thread(edge, size, *, depth=None, standard="GB")` | Hole Wizard holes (`tap`, `clearance`, `cbore`, `csink`) and cosmetic threads, sized from the native tables and checked on the model ([swpy.holes](#swpyholes)) |
 | `components(top_level=True)`, `component(name)`, `add_component(path, at, config)` | Assembly components |
 | `transform_component(component, transform)` | Apply an absolute assembly-space native `IMathTransform` to a component and solve the mates (existing mates may constrain the result; a fixed or suppressed component raises `FeatureError`) |
-| `mate(a, b, kind, align, flip, distance, angle, ratio=None)`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`) |
+| `mate(a, b, kind, align, flip, distance, angle, ratio=None, pitch=None)`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`; `"screw"` / `"rack_pinion"` with `pitch=` travel per revolution). A refused mate is removed |
+| `drive(driver, to=None, *, by=None, step=None, track=())` | Move a mechanism by stepping a distance or angle mate, or a temporary one between a pair of planes, to `to` or by `by`; stops at the first step the mate solver cannot meet (limits, locked rotation, a jammed chain). Returns `{"kind", "start", "value", "target", "complete", "stopped", "path"}` |
 | `bom(top_level=True)` | Bill of materials |
 | `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
 | `neighbours(within=2e-3, *, contact=1e-6, patches=False, fit_depth=1e-3, facing=1e-3)` | Component pairs within `within` (m): kind overlap/contact/gap, closest distance, points, face type at each point (plane normal / cylinder axis and origin), nearest first; `patches=True` lists for touching pairs the faces lying on each other ("patches", planes with an "outline"), curved faces touching along a line ("lines"), on overlaps the faces pushed into each other by up to `fit_depth` ("fits"), and on every row the faces facing each other across up to `facing` ("gaps") |
@@ -167,7 +168,7 @@ only touches the part (zero-thickness contact) is deleted and raised as well.
 
 ### Modules `swpy.build`, `swpy.assembly`, `swpy.drawing`
 The implementations behind the `Model` methods above, as functions taking the model first
-(`build.extrude(model, ...)`); constants `assembly.MATES` and `assembly.ALIGN` list the mate kinds and
+(`build.extrude(model, ...)`); constants `assembly.MATES` (made with `AddMate5`), `assembly.DATA_MATES` (screw, rack_pinion: `CreateMate`) and `assembly.ALIGN` list the mate kinds and
 alignments, `assembly.LINE_ANGLE` is how far from opposite (rad) the normals of a line contact may be.
 `swpy.drawing` also has view helpers: `to_sheet(view, point)` (sheet position of a model point),
 `view_edges(view)` (`Edges` shown in a view), `dimension_value(display_dimension)` (SI value),

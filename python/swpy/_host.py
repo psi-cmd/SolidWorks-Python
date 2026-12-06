@@ -243,7 +243,10 @@ def reload_package():
     import importlib
     import sys
     import swpy
-    for name in sorted(m for m in sys.modules if m == "swpy" or m.startswith("swpy.")):
+    # swpy.build first: the other modules import FeatureError from it, and a module reloaded before it
+    # would keep the old class (an `except FeatureError` in a script would then miss their errors)
+    for name in sorted((m for m in sys.modules if m == "swpy" or m.startswith("swpy.")),
+                       key=lambda m: (m != "swpy.build", m)):
         if name not in ("swpy._host", "swpy.swconst"):
             importlib.reload(sys.modules[name])
     importlib.reload(sys.modules["swpy._host"])

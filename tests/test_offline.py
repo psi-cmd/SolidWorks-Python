@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from swpy import build, geometry, props, units          # noqa: E402  (import without SOLIDWORKS)
+from swpy import assembly, build, geometry, props, units  # noqa: E402  (import without SOLIDWORKS)
 from swpy import swconst as c                            # noqa: E402
 
 T = c.swCustomInfoType_e
@@ -203,6 +203,14 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.base_flange(m, object(), .002, .003, depth=.04, symmetric=True, reverse_thickness=True),
     lambda m: build.linear_pattern(m, [object()], object(), 3, 0.),                # copies stacked silently
     lambda m: build.linear_pattern(m, [object()], object(), 1, .01),
+    lambda m: assembly.mate(m, None, None, "screw"),                                # pitch required
+    lambda m: assembly.mate(m, None, None, "rack_pinion", pitch=-.001),
+    lambda m: assembly.mate(m, None, None, "coincident", pitch=.001),
+    lambda m: assembly.mate(m, None, None, "screw", pitch=.001, ratio=(1, 2)),
+    lambda m: assembly.mate(m, None, None, "hinge"),
+    lambda m: assembly.drive(m, object()),                                          # to= or by=
+    lambda m: assembly.drive(m, object(), 1., by=1.),
+    lambda m: assembly.drive(m, object(), by=.1, step=0),
 ])
 def test_rejected_before_native_call(call):
     with pytest.raises(ValueError):

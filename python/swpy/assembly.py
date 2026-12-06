@@ -21,6 +21,10 @@ MATES = {
     "angle": _c.swMateType_e.swMateANGLE,
     "gear": _c.swMateType_e.swMateGEAR,
 }
+DATA_MATES = {                      # made with CreateMateData / CreateMate
+    "screw": _c.swMateType_e.swMateSCREW,
+    "rack_pinion": _c.swMateType_e.swMateRACKPINION,
+}
 ALIGN = {
     "closest": _c.swMateAlign_e.swMateAlignCLOSEST,
     "aligned": _c.swMateAlign_e.swMateAlignALIGNED,
@@ -74,6 +78,9 @@ def add_component(model, path, at=(0.0, 0.0, 0.0), config=""):
     finally:
         if opened is not None and opened != model.doc:
             sw.CloseDoc(opened.GetTitle())
+            # closing activates another open document; component faces of an inactive assembly lose
+            # their assembly context (IFace2.GetComponent is None) and cannot be mated
+            sw.ActivateDoc3(model.doc.GetTitle(), False, 0, 0)
     if comp is None:
         raise FeatureError(f"adding {os.path.basename(path)} failed")
     return comp
@@ -422,16 +429,29 @@ def mates(model):
 
 
 def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
-         limits=None, positioning_only=False, lock_rotation=False, ratio=None):
+         limits=None, positioning_only=False, lock_rotation=False, ratio=None, pitch=None):
     """Mate two entities (faces, edges, planes ...): coincident, concentric, parallel, perpendicular,
     tangent, distance (distance=...), angle (angle=...), gear (ratio=(teeth_a, teeth_b) on cylindrical
     faces or circular edges of the two gears: b turns teeth_a/teeth_b times as far as a, in the
     opposite sense about the selected axes, flip=True for the same sense; a component mounted the
     other way round has its axis reversed). Gear rotations count relative to the line joining the two
-    axes, so a planet whose axis is carried round by a carrier meshes correctly."""
-    asm = _assembly(model)
+    axes, so a planet whose axis is carried round by a carrier meshes correctly.
+    screw (pitch=travel per revolution, m): a and b cylindrical faces or axes, made concentric; one
+    turn moves them `pitch` apart along the axis, flip=True for the other direction.
+    rack_pinion (pitch=rack travel per pinion revolution, pi x pitch diameter): a the rack (a linear
+    edge along its travel), b the pinion (cylindrical face or circular edge); flip reverses the travel.
+    limits=(lower, upper) on a distance or angle mate and lock_rotation on a concentric mate are held
+    by the mate solver: a driving mate that asks for more fails (see drive)."""
+    if kind in DATA_MATES:
+        if pitch is None or not isinstance(pitch, (int, float)) or not math.isfinite(pitch) or pitch <= 0:
+            raise ValueError(f"{kind} mate needs pitch > 0 (travel per revolution, m)")
+        if limits is not None or positioning_only or lock_rotation or ratio is not None:
+            raise ValueError(f"{kind} mate takes only pitch and flip")
+        return _data_mate(model, _assembly(model), a, b, kind, flip, float(pitch))
+    if pitch is not None:
+        raise ValueError(f"pitch is for {' and '.join(DATA_MATES)} mates only")
     if kind not in MATES:
-        raise ValueError(f"unknown mate {kind!r}; one of {', '.join(MATES)}")
+        raise ValueError(f"unknown mate {kind!r}; one of {', '.join(list(MATES) + list(DATA_MATES))}")
     if (kind == "gear") != (ratio is not None):
         raise ValueError("ratio=(teeth_a, teeth_b) is required for, and only for, a gear mate")
     if ratio is not None:
@@ -449,6 +469,7 @@ def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0
             raise ValueError("limits require 0 <= lower <= value <= upper and distinct limits")
     dlo,dhi=limits if limits is not None and kind=="distance" else (distance,distance)
     alo,ahi=limits if limits is not None and kind=="angle" else (angle,angle)
+    asm = _assembly(model)
     try:
         if _select(model.doc, [a, b]) != 2:
             raise FeatureError("mate: could not select both entities")
@@ -458,9 +479,169 @@ def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0
     finally:
         model.doc.ClearSelection2(True)
     if error != _c.swAddMateError_e.swAddMateError_NoError or (mate_feature is None and not positioning_only):
+        if mate_feature is not None:          # an over-defining mate is added anyway, in error
+            _delete(model, mate_feature)
         raise FeatureError(f"{kind} mate failed: {_MATE_ERRORS.get(error, error)}")
     model.doc.EditRebuild3()
     return mate_feature
+
+
+def _data_mate(model, asm, a, b, kind, flip, pitch):
+    """Screw / rack-pinion mate through CreateMateData. The screw's RevolutionVal stays at SOLIDWORKS'
+    default of 1 mm (ModifyDefinition resets it to that too), so the value goes on the mate's dimension
+    D1 afterwards; the rack-pinion's D1 is the pinion's pitch diameter (pitch / pi). A rack-pinion
+    made with Reverse=x reads back (and behaves) as not x, and ModifyDefinition does not change it: it
+    is created with the inverse. Both are read back. The rack-pinion's indexed EntitiesToMate takes one
+    entity, not an array."""
+    from swpy.com import dispatch_array
+    if a is None or b is None:
+        raise ValueError(f"{kind} mate needs two entities")
+    data = asm.CreateMateData(DATA_MATES[kind])
+    if kind == "screw":
+        value = pitch
+        data.EntitiesToMate = dispatch_array([a, b])
+        data.RevolutionType = _c.swScrewMateDistanceOptions_e.swDistancePerRevolution
+        data.RevolutionVal = value
+    else:
+        value = pitch / math.pi
+        role = _c.swRackPinionMateEntityType_e
+        data.set_EntitiesToMate(role.swRackPinionMateEntityType_Rack, a)
+        data.set_EntitiesToMate(role.swRackPinionMateEntityType_Pinion, b)
+        data.DiameterType = _c.swRackPinionMateDistanceOptions_e.swPinionPitchDiameter
+        data.DiameterVal = value
+    data.Reverse = bool(flip) if kind == "screw" else not flip
+    feature = asm.CreateMate(data)
+    if feature is None:
+        raise FeatureError(f"{kind} mate failed: {_MATE_ERRORS.get(data.ErrorStatus, data.ErrorStatus)}")
+    try:
+        definition = feature.GetDefinition()
+        if definition.Reverse != bool(flip):
+            definition.Reverse = bool(flip)
+            if not feature.ModifyDefinition(definition, model.doc, None):
+                raise FeatureError(f"{kind} mate: cannot set its direction")
+        model.doc.Parameter("D1@" + feature.Name).SystemValue = value
+        model.doc.EditRebuild3()
+        definition = feature.GetDefinition()
+        got = definition.RevolutionVal if kind == "screw" else definition.DiameterVal
+        if abs(got - value) > 1e-9 * max(1.0, value) or definition.Reverse != bool(flip):
+            raise FeatureError(f"{kind} mate kept {got} / reverse {definition.Reverse}, "
+                               f"not {value} / {bool(flip)}")
+        code, warning = feature.GetErrorCode2()
+        if code and not warning:
+            raise FeatureError(f"{kind} mate failed: {_c.swFeatureError_e.name(code)}")
+    except BaseException:
+        _delete(model, feature)
+        raise
+    return feature
+
+
+def _delete(model, feature):
+    model.doc.ClearSelection2(True)
+    feature.Select2(False, 0)
+    model.doc.Extension.DeleteSelection2(0)
+    model.doc.EditRebuild3()
+
+
+# ---------------------------------------------------------------------------------------- driving
+
+_DRIVEN = {"MateDistanceDim": "distance", "MatePlanarAngleDim": "angle"}
+
+
+def _mate_errors(model):
+    """{mate name: (code, warning)} of the mates with an error or warning."""
+    out = {}
+    for m in mates(model):
+        code, warning = m.GetErrorCode2()
+        if code:
+            out[m.Name] = (code, bool(warning))
+    return out
+
+
+def _measure(model, a, b):
+    doc = model.doc
+    measure = doc.Extension.CreateMeasure()
+    doc.ClearSelection2(True)
+    try:
+        if _select(doc, [a, b]) != 2 or not measure.Calculate(None):
+            raise FeatureError("drive: cannot measure between the two entities")
+        return measure.IsParallel, measure.Distance, measure.Angle
+    finally:
+        doc.ClearSelection2(True)
+
+
+def drive(model, driver, to=None, *, by=None, step=None, track=()):
+    """Move a mechanism by stepping a distance or angle mate - the way motion passes through gear,
+    screw, rack-pinion and limit mates (moving a component directly does not). `driver` is a distance
+    or angle mate of the assembly, or a pair (a, b) of planes or planar faces: a temporary mate at their
+    measured distance (parallel) or angle is added and deleted afterwards. Give the target value `to`
+    (m or rad, the mate's own value) or the change `by`. Steps of `step` (default 1 mm / 5 deg).
+    At the first step the mate solver cannot meet (a limit, a locked rotation, a jammed gear chain:
+    a mate gets an error) the mate goes back to the last good value and driving stops; the mechanism is
+    left where it got to.
+    Returns {"kind", "start", "value" (reached), "target", "complete", "stopped": None or {"at",
+    "errors": [{"mate", "error", "warning"}], "recovered": errors gone at the last good value},
+    "path": [{"value", "transforms": {name: Transform2
+    ArrayData}}]} with the start and every good step, for the `track`ed components (names or
+    components)."""
+    if (to is None) == (by is None):
+        raise ValueError("give the target value to= or the change by=")
+    if step is not None and not (isinstance(step, (int, float)) and math.isfinite(step) and step != 0):
+        raise ValueError("step must be a non-zero number")
+    _assembly(model)
+    temp = None
+    if isinstance(driver, (tuple, list)):
+        a, b = driver
+        parallel, distance, angle = _measure(model, a, b)
+        kind = "distance" if parallel else "angle"
+        value = max(distance, 0.0) if parallel else angle
+        before = {c.Name2: list(c.Transform2.ArrayData) for c in components(model, top_level=False)}
+        temp = mate(model, a, b, kind, distance=value, angle=value)
+        # IMeasure gives angles to 8 decimals: the mate at that value turns the part by up to ~5e-9
+        moved = [n for n, c in ((c.Name2, c) for c in components(model, top_level=False))
+                 if n in before and max(abs(p - q) for p, q in zip(before[n], c.Transform2.ArrayData)) > 1e-7]
+        if moved:
+            _delete(model, temp)
+            raise FeatureError(f"drive: the driving mate moved {', '.join(moved)}; mate the pair yourself")
+        driver = temp
+    try:
+        kind = _DRIVEN.get(driver.GetTypeName2())
+        if kind is None:
+            raise ValueError(f"drive needs a distance or angle mate, not {driver.GetTypeName2()} "
+                             "(limit mates bound motion; drive another mate)")
+        name = "D1@" + driver.Name
+        dim = model.doc.Parameter(name)
+        start = dim.SystemValue
+        target = start + by if to is None else float(to)
+        if not math.isfinite(target) or target < 0 or (kind == "angle" and target > math.pi):
+            raise ValueError(f"{kind} mate value must be within 0..{'pi' if kind == 'angle' else 'inf'}, not {target}")
+        step = abs(step) if step else (math.radians(5) if kind == "angle" else 1e-3)
+        wanted = [component(model, t) if isinstance(t, str) else t for t in track]
+        if any(t is None for t in wanted):
+            raise ValueError(f"no component among {list(track)}")
+
+        def snap(v):
+            return {"value": v, "transforms": {c.Name2: list(c.Transform2.ArrayData) for c in wanted}}
+        base = _mate_errors(model)
+        path, value, stopped = [snap(start)], start, None
+        while abs(target - value) > 1e-12 and stopped is None:
+            nxt = value + max(-step, min(step, target - value))
+            dim.SystemValue = nxt
+            model.doc.EditRebuild3()
+            new = {n: e for n, e in _mate_errors(model).items() if not e[1] and base.get(n) != e}
+            if new:
+                stopped = {"at": nxt, "errors": [{"mate": n, "error": _c.swFeatureError_e.name(c).replace("swFeatureError", ""),
+                                                  "warning": w} for n, (c, w) in new.items()]}
+                dim.SystemValue = value
+                model.doc.EditRebuild3()
+                stopped["recovered"] = not any(not e[1] and base.get(n) != e for n, e in _mate_errors(model).items())
+            else:
+                value = nxt
+                path.append(snap(value))
+    finally:
+        if temp is not None:
+            _delete(model, temp)
+    return {"kind": kind, "start": start, "value": value, "target": target, "complete": stopped is None,
+            "stopped": stopped, "path": path}
 
 
 from swpy.build import _diagnose_module  # noqa: E402

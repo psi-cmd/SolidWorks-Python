@@ -279,8 +279,9 @@ print([m.GetTypeName2() for m in asm.mates()])
 |---|---|
 | `add_component(path, at=(x, y, z), config="")` | Insert a part/assembly file (opened silently if needed); returns the component |
 | `components(top_level=True)` / `component(name)` | Components (`IComponent2`) / one by name (`"pin-1"`) |
-| `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0, ratio=None)` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle`, `gear` (`ratio=(teeth_a, teeth_b)`, see below) |
+| `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0, ratio=None, pitch=None)` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle`, `gear` (`ratio=(teeth_a, teeth_b)`), `screw` and `rack_pinion` (`pitch=` travel per revolution), see below. A mate SOLIDWORKS refuses is removed again |
 | `mates()` | Mate features |
+| `drive(driver, to=None, *, by=None, step=None, track=())` | Move the mechanism by stepping a distance or angle mate, see below |
 | `component_planes(component)` | The component's Front/Top/Right planes, for plane mates |
 | `bom(top_level=True)` | `[{"path", "name", "config", "quantity"}]`, suppressed components excluded |
 | `interference(coincident=False)` | Native interference detection over the assembly (hidden bodies ignored): `[{"components": (name, name), "volume": m3}]`, largest first, one row per interfering region. `coincident=True` also reports touching faces (volume 0); tangent contact such as meshing gear flanks can appear as volume 0 either way. A volume-0 row does not prove a clean fit: at an exactly symmetric pose a real overlap can read 0, so recheck at a slightly moved position |
@@ -293,9 +294,45 @@ reversed, so an internal gear mounted face-down needs no flip. Rotations count r
 joining the two axes, so planets carried round by a carrier mesh correctly: sun-planet and
 planet-ring gear mates plus a free carrier give the planetary ratio (examples/competition/assembly.py,
 11/3 measured). Mate the parts that carry the planet axes to the carrier, not to the housing, or the
-gear chain locks. To move a geared mechanism, drive an angle mate's dimension in small steps
-(`model.dims["D1@Angle1"] = ...`, rebuild each step): a position set with `transform_component` is not
-propagated through gear mates, and one large step can leave the solve unconverged.
+gear chain locks.
+
+**Screw and rack-and-pinion mates.** `mate(a, b, "screw", pitch=p)` takes two cylindrical faces (or
+axes) and makes them concentric. One turn moves them `p` apart along the axis. `flip=True` reverses
+the direction. `mate(rack_edge, pinion_face, "rack_pinion", pitch=p)` takes a linear edge of the rack
+along its travel and the pinion's cylindrical face (or circular edge). The rack moves `p` per pinion
+revolution; for a pinion of pitch diameter d, `p` is pi x d.
+
+**Moving a mechanism.** `drive(driver, to=None, *, by=None, step=None, track=())` moves a mechanism
+by stepping a mate. A position set with `transform_component` is not passed on through gear, screw or
+rack-and-pinion mates, and limits and locked rotations don't stop it; a driving mate goes through the
+mate solver. One large step can leave the solve unconverged, so the mate is stepped and rebuilt each
+step (default steps: 5 degrees or 1 mm).
+
+* `driver` is a distance or angle mate of the assembly, or a pair of planes or planar faces. For a
+  pair, a temporary mate is added at their measured distance (parallel) or angle and deleted
+  afterwards.
+* Give the target value of the mate with `to`, or the change with `by`.
+* Driving stops at the first step the solver cannot meet: a limit mate's bound, a rotation locked
+  with `lock_rotation=True`, or a jammed chain. The mate goes back to the last good value, and the
+  mechanism stays where it got to. A pair whose temporary mate over-defines the assembly (turning
+  about a locked axis) raises `FeatureError`.
+
+It returns `{"kind", "start", "value", "target", "complete", "stopped", "path"}`:
+
+* `value` is the value reached.
+* `stopped` is None, or `{"at", "errors": [{"mate", "error", "warning"}], "recovered"}`.
+* `path` has the start and every good step, with the `Transform2.ArrayData` of each tracked
+  component (names or components).
+
+```python
+nut_mate = asm.mate(nut_bore, shaft, "screw", pitch=4 * mm)
+res = asm.drive((asm.component_planes(nut).right, asm.component_planes(shaft).front),
+                by=-math.radians(60), track=[nut])
+res["complete"], res["path"][-1]["transforms"][nut.Name2][10]  # the nut moved 4/6 mm along y
+```
+
+A limit mate holds the same way: `drive` on a pair past `limits=(lo, hi)` stops at the bound with
+the driving mate in error (`MateIlldefined`).
 
 ### Checking a design reading
 
