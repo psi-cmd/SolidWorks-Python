@@ -1512,12 +1512,42 @@ def offset_plane(model, reference, distance):
                   "offset plane")
 
 
+_PLANE_CONSTRAINTS = {"parallel": 1, "perpendicular": 2, "coincident": 4, "distance": 8, "angle": 16,
+                      "tangent": 32, "project": 64, "mid": 128}
+
+
+def _plane_constraint(constraint):
+    """A native swRefPlaneReferenceConstraints_e value, or a name with an optional " flip": "angle flip"
+    turns the other way (OptionFlip), "distance flip" goes to the other side, "tangent flip" touches
+    the other side (OptionReferenceFlip: OptionFlip does nothing for tangent, verified)."""
+    if not isinstance(constraint, str):
+        return constraint
+    words = constraint.lower().split()
+    flip = words[1:] == ["flip"]
+    if not words or words[0] not in _PLANE_CONSTRAINTS or (len(words) > 1 and not flip):
+        raise ValueError(f"unknown plane constraint {constraint!r}: one of {', '.join(_PLANE_CONSTRAINTS)}, "
+                         "optionally followed by ' flip'")
+    value = _PLANE_CONSTRAINTS[words[0]]
+    if flip:
+        if words[0] not in ("angle", "distance", "tangent"):
+            raise ValueError("flip applies to angle, distance and tangent")
+        value |= 8192 if words[0] == "tangent" else 256
+    return value
+
+
 def reference_plane(model, references):
-    """Create a plane from one to three (entity, native constraint, SI value) tuples."""
-    doc = model.doc
-    refs = list(references)
+    """Create a plane from one to three (entity, constraint, SI value) tuples.
+
+    constraint is a native swRefPlaneReferenceConstraints_e value or a name: "parallel",
+    "perpendicular", "coincident", "distance", "angle", "tangent", "project", "mid", with " flip"
+    for the other rotation / side ("angle flip", "distance flip", "tangent flip"). Distances are
+    along the reference's normal (outward for a face); an angle rotates about a line or axis
+    given as a second, coincident reference.
+    """
+    refs = [(entity, _plane_constraint(constraint), value) for entity, constraint, value in references]
     if not 1 <= len(refs) <= 3:
         raise ValueError("reference_plane requires one to three references")
+    doc = model.doc
     doc.ClearSelection2(True)
     args = []
     for mark, (entity, constraint, value) in enumerate(refs):
@@ -1721,15 +1751,24 @@ def delete_faces(model, faces, *, mode: Literal["delete","patch","fill"]="delete
     return _last_feature(doc, before, "delete faces")
 
 
-def draft_faces(model, faces, neutral_plane, angle: float, *, reverse: bool = False):
-    """Neutral-plane draft of selected faces (angle in radians); reverse flips native pull."""
-    if angle <= 0:
-        raise ValueError("draft angle must be positive")
+def draft_faces(model, faces, neutral_plane, angle: float, *, reverse: bool = False,
+                propagate: Literal["tangent", "all", "inner", "outer"] | None = None):
+    """Neutral-plane draft of faces (angle in radians, below 90 degrees). The neutral plane (a planar
+    face or reference plane) keeps its section; by default the drafted faces widen away from it
+    (the part grows), reverse=True narrows them. propagate adds faces: "tangent" (tangent to the
+    selection), "outer" / "inner" / "all" (the outer loop, inner loops or every loop of side faces
+    bordering the neutral face)."""
+    import math
+    if not 0 < angle < math.pi / 2:
+        raise ValueError("draft angle must be between 0 and 90 degrees (exclusive)")
+    props = {None: 0, "tangent": 1, "all": 2, "inner": 3, "outer": 4}
+    if propagate not in props:
+        raise ValueError("propagate must be None, 'tangent', 'all', 'inner' or 'outer'")
     doc = model.doc
     _marked(doc, neutral_plane, 1, False)
     _marked(doc, faces, 2)
     return _check(doc.FeatureManager.InsertMultiFaceDraft(
-        angle, reverse, False, 0, False, False), "draft faces")
+        angle, reverse, False, props[propagate], False, False), "draft faces")
 
 
 def thin_extrude(model, sketch, depth: float | None = None, thickness: float | None = None, *,

@@ -698,7 +698,9 @@ class Model:
         return build.offset_plane(self, reference, distance)
 
     def reference_plane(self, references) -> "IFeature":
-        """Plane from (entity, native constraint, SI value) references."""
+        """Plane from one to three (entity, constraint, SI value) references; constraint is native or a
+        name ("parallel", "perpendicular", "coincident", "distance", "angle", "tangent", "project",
+        "mid"), with " flip" for the other rotation or side."""
         from swpy import build
         return build.reference_plane(self, references)
 
@@ -778,10 +780,12 @@ class Model:
         from swpy import build
         return build.delete_faces(self, faces, mode=mode)
 
-    def draft_faces(self, faces, neutral_plane, angle: float, *, reverse: bool = False) -> "IFeature":
-        """Neutral-plane draft (radians); reverse flips native pull direction."""
+    def draft_faces(self, faces, neutral_plane, angle: float, *, reverse: bool = False,
+                    propagate: Literal["tangent", "all", "inner", "outer"] | None = None) -> "IFeature":
+        """Neutral-plane draft (radians): faces widen away from the neutral plane, reverse narrows;
+        propagate adds tangent faces or the outer / inner / all loops."""
         from swpy import build
-        return build.draft_faces(self, faces, neutral_plane, angle, reverse=reverse)
+        return build.draft_faces(self, faces, neutral_plane, angle, reverse=reverse, propagate=propagate)
 
     def thin_extrude(self, sketch, depth: float | None = None, thickness: float | None = None, *,
                      cut: bool = False, reverse: bool = False, merge: bool = True,

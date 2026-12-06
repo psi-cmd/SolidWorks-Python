@@ -4517,6 +4517,83 @@ def test_mirror_sheet_knit(r, knit, sheets):
     assert r("area") == pytest.approx(800, abs=1e-6)
 
 
+_T = math.tan(.1)
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("shape,faces,neutral,extra,volume", [
+    ("box", "sides()", "bottom()", "", 12000 + 50 * _T * 400 + 4 * _T * _T * 8000 / 3),
+    ("box", "sides()", "bottom()", ",reverse=True", 12000 - 50 * _T * 400 + 4 * _T * _T * 8000 / 3),
+    ("box", "sides()", "mid", "", 12000 + 4 * _T * _T * 2000 / 3),
+    ("box", "xplus()", "bottom()", "", 12000 + 0.5 * 20 * 20 * _T * 30),
+    ("box", "xplus()", "bottom()", ",propagate='outer'", 12000 + 50 * _T * 400 + 4 * _T * _T * 8000 / 3),
+    ("cyl", "cyls()", "bottom()", "", math.pi / 3 * 20 * (100 + 10 * (10 + 20 * _T) + (10 + 20 * _T) ** 2)),
+    ("cyl", "cyls()", "bottom()", ",reverse=True", math.pi / 3 * 20 * (100 + 10 * (10 - 20 * _T) + (10 - 20 * _T) ** 2)),
+    ("hole", "xplus()", "bottom()", ",propagate='inner'",
+     12000 - 320 * math.pi + 0.5 * 20 * 20 * _T * 30 + 320 * math.pi - math.pi / 3 * 20 * (16 + 4 * (4 - 20 * _T) + (4 - 20 * _T) ** 2))])
+def test_draft_faces_modes(r, shape, faces, neutral, extra, volume):
+    """0.1 rad drafts on a 20 x 30 x 20 block, a R10 x 20 cylinder and the block with a R4 hole, the
+    volumes integrated exactly: all sides from the bottom face widen (reverse narrows), from the
+    mid-height plane they widen above and narrow below; one side; one side with the outer loop
+    propagated (= all sides); the cylinder as a frustum out or in; one side with the inner loops
+    propagated also drafts the hole (narrowing upwards)."""
+    profile = {"box": "    s.rect((0,0),20*mm,30*mm)\n", "cyl": "    s.circle((0,0),10*mm)\n",
+               "hole": "    s.rect((0,0),20*mm,30*mm)\n    s.circle((0,0),4*mm)\n"}[shape]
+    r(based("df", NEW_PART.format(name="df") + "opened.append(df)\n" + "with df.sketch(df.planes.front) as s:\n" + profile +
+            "df.extrude(s,20*mm)\nmid=df.offset_plane(df.planes.front,10*mm)\n"
+            "bottom=lambda: [f for f in df.faces if abs(f.Normal[2]+1)<1e-9][0]\n"
+            "sides=lambda: [f for f in df.faces if abs(f.Normal[2])<1e-6 and not f.GetSurface().IsCylinder()]\n"
+            "xplus=lambda: [f for f in df.faces if abs(f.Normal[0]-1)<1e-9]\n"
+            "cyls=lambda: [f for f in df.faces if f.GetSurface().IsCylinder()]\n", key=f"df{shape}")
+      + f"f=df.draft_faces({faces},{neutral},.1{extra})\nvol=df.mass['volume']/mm**3\n"
+      "df.doc.ClearSelection2(True)\nf.Select2(False,0)\ndf.doc.Extension.DeleteSelection2(0)")
+    assert r("vol") == pytest.approx(volume, abs=1e-4)
+
+
+PLANE_BASE = (NEW_PART.format(name="rp") + "opened.append(rp)\n"
+              "with rp.sketch(rp.planes.front) as s0:\n    s0.corner_rect((-20*mm,-15*mm),(20*mm,15*mm))\nrp.extrude(s0,20*mm)\n"
+              "with rp.sketch(rp.planes.front) as s1:\n    s1.circle((40*mm,0),5*mm)\nrp.extrude(s1,20*mm,merge=False)\n"
+              "top=lambda: [f for f in rp.faces if abs(f.Normal[2]-1)<1e-9 and f.GetBox()[0]<0][0]\n"
+              "bottom=lambda: [f for f in rp.faces if abs(f.Normal[2]+1)<1e-9 and f.GetBox()[0]<0][0]\n"
+              "xface=lambda: [f for f in rp.faces if abs(f.Normal[0]-1)<1e-9][0]\n"
+              "cyl=lambda: [f for f in rp.faces if f.GetSurface().IsCylinder()][0]\n"
+              "vtx=lambda p: next(v for e in rp.edges for v in (e.GetStartVertex(),e.GetEndVertex())\n"
+              "                   if v is not None and max(abs(a-b) for a,b in zip(v.GetPoint(),p))<1e-9)\n"
+              "zedge=lambda: next(e for e in rp.edges if e.GetCurve().IsLine() and all(abs(p[0]-.02)<1e-9 and abs(p[1]-.015)<1e-9\n"
+              "                   for p in (e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint())))\n"
+              "ax=rp.reference_axis([rp.planes.front,rp.planes.right])\n"
+              "def plane(f):\n    a=f.GetSpecificFeature2().Transform.ArrayData\n"
+              "    n=[a[6+i] for i in range(3)]\n    return n+[sum(a[9+i]*n[i] for i in range(3))/mm]\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("call,plane", [
+    ("rp.offset_plane(rp.planes.front,5*mm)", [0, 0, 1, 5]), ("rp.offset_plane(rp.planes.front,-5*mm)", [0, 0, 1, -5]),
+    ("rp.offset_plane(top(),5*mm)", [0, 0, 1, 25]), ("rp.offset_plane(top(),-5*mm)", [0, 0, 1, 15]),
+    ("rp.offset_plane(bottom(),5*mm)", [0, 0, -1, 5]),
+    ("rp.reference_plane([(xface(),'distance',10*mm)])", [1, 0, 0, 30]),
+    ("rp.reference_plane([(xface(),'distance flip',10*mm)])", [1, 0, 0, 10]),
+    ("rp.reference_plane([(rp.planes.front,'angle',math.radians(30)),(ax,'coincident',0.)])", [-0.5, 0, math.sqrt(.75), 0]),
+    ("rp.reference_plane([(rp.planes.front,'angle flip',math.radians(30)),(ax,'coincident',0.)])", [0.5, 0, math.sqrt(.75), 0]),
+    ("rp.reference_plane([(vtx((.02,.015,.02)),'coincident',0.),(vtx((-.02,.015,.02)),'coincident',0.),(vtx((.02,-.015,0.)),'coincident',0.)])",
+     [0, -2 / math.sqrt(13), 3 / math.sqrt(13), 30 / math.sqrt(13)]),
+    ("rp.reference_plane([(rp.planes.front,'parallel',0.),(vtx((.02,.015,.02)),'coincident',0.)])", [0, 0, 1, 20]),
+    ("rp.reference_plane([(zedge(),'perpendicular',0.),(vtx((.02,.015,.02)),'coincident',0.)])", [0, 0, -1, -20]),
+    ("rp.reference_plane([(top(),'mid',0.),(bottom(),'mid',0.)])", [0, 0, 1, 10]),
+    ("rp.reference_plane([(cyl(),'tangent',0.),(rp.planes.right,'parallel',0.)])", [-1, 0, 0, -35]),
+    ("rp.reference_plane([(cyl(),'tangent flip',0.),(rp.planes.right,'parallel',0.)])", [1, 0, 0, 45])])
+def test_reference_planes(r, call, plane):
+    """Planes on a 40 x 30 x 20 block and a separate R5 cylinder at x = 40, read back as normal and
+    signed distance (n . x = d, mm): offsets go along the reference's normal (outward for faces, so
+    5 mm from the bottom face lies at z = -5); distance flip goes inward; 30 degrees about the Y axis
+    turns one way or, flipped, the other; three vertices; parallel through a vertex; perpendicular to
+    a Z edge at its top vertex; mid-plane of top and bottom; tangent to the cylinder parallel to the
+    right plane at x = 35, or x = 45 with 'tangent flip' (OptionReferenceFlip)."""
+    r(based("rp", PLANE_BASE) + f"f={call}\ngot=plane(f)\n"
+      "rp.doc.ClearSelection2(True)\nf.Select2(False,0)\nrp.doc.Extension.DeleteSelection2(0)")
+    assert r("got") == pytest.approx(plane, abs=1e-9)
+
+
 # --- geometry: closed and missing projections, branches, overlap, closest point on faces (G10, G12, G14)
 
 def test_projection_closed_and_missing(r):

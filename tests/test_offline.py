@@ -264,6 +264,12 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.mirror(m, [object()], object(), merge=False),                 # body mirrors only
     lambda m: build.mirror(m, [_Body()], object(), geometry=True),
     lambda m: build.mirror(m, [_Body(), object()], object()),
+    lambda m: build.draft_faces(m, [object()], object(), math.pi / 2),
+    lambda m: build.draft_faces(m, [object()], object(), .1, propagate="sideways"),
+    lambda m: build.reference_plane(m, [(object(), "sideways", 0.)]),
+    lambda m: build.reference_plane(m, [(object(), "parallel flip", 0.)]),          # flip: angle/distance/tangent
+    lambda m: build.reference_plane(m, [(object(), "angle upside", 0.)]),
+    lambda m: build.reference_plane(m, []),
     lambda m: build.surface_extrude(m, object(), .01, depth2=.01),
     lambda m: build.surface_extrude(m, object(), .01, end="next"),
     lambda m: build.surface_extrude(m, object(), .01, until2=object()),

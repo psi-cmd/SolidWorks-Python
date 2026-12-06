@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 - `Sketch.offset(cap_ends="arc" | "line", base_construction=)`.
 - `chamfer(distance_face=, propagate=)` and vertex chamfers (`distance2`, `distance3`).
 - `mirror` of bodies (`merge`, `knit=`).
+- `draft_faces(propagate=)`; `reference_plane` takes constraint names (`"angle flip"`, `"tangent flip"`, `"mid"`, ...).
 - `surface_extrude(face, delete_face=, knit=)` extrudes a face's outline, optionally removing the face
   and knitting the walls to the remaining sheet.
 

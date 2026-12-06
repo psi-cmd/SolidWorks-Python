@@ -83,13 +83,13 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `split_body(tools)` | Split bodies by cutting references, keeping the results in this part |
 | `face_fillet(first, second, radius=None, *, center=None, propagate=True)` | Face-set fillet (radius in m); `center` selects a full-round middle face set |
 | `variable_fillet(edge, start_radius, end_radius, *, middle_radius, view="*Isometric")` | Variable-radius fillet on one straight edge with midpoint control (radii in m) |
-| `draft_faces(faces, neutral_plane, angle, *, reverse=False)` | Neutral-plane draft (rad); `reverse` flips the native pull direction |
+| `draft_faces(faces, neutral_plane, angle, *, reverse=False, propagate=None)` | Neutral-plane draft (rad, below 90 degrees): faces widen away from the neutral plane, `reverse` narrows; `propagate` adds tangent faces or the outer / inner / all loops |
 | `delete_faces(faces, *, mode="delete")` | Delete faces; `mode` `"delete"`, `"patch"` (patch the adjacent faces) or `"fill"` (fill the opening) |
 | `offset_faces(faces, distance)`, `move_faces(faces, *, translation=None, rotation=None, origin=(0, 0, 0))` | Native Move Face: signed normal offset (m); XYZ translation (m) or rotation (rad) about `origin` (m) |
 | `move_copy_body(bodies, translation=(0, 0, 0), *, rotation=(0, 0, 0), origin=(0, 0, 0), copies=0)`, `delete_bodies(bodies, *, keep=False)` | Native Move/Copy Body (translation and origin in m, rotation in rad; `copies=0` moves, a positive count keeps the originals); delete bodies, or keep only them with `keep=True` |
 | `polyhedron(faces, *, name=None)` | Solid from closed, outward-oriented planar polygon loops (SI) |
 | `modify_feature(feature, edit, *, component=None)` | Call `edit(native_feature_data)` and commit it; do not rebuild inside the callback. `component` edits a part feature from an assembly; refused values raise `FeatureError` |
-| `offset_plane(reference, distance)`, `reference_plane(references)` | Signed offset reference plane (m); plane from `(entity, native constraint, SI value)` references |
+| `offset_plane(reference, distance)`, `reference_plane(references)` | Signed offset along the reference normal (m, outward for faces); plane from `(entity, constraint, SI value)` references, constraint native or a name (`"angle"`, `"tangent flip"`, `"mid"`, ...) |
 | `reference_axis(references, *, auto_size=True)` | Reference axis, e.g. from two planes, points or a cylindrical face |
 | `reference_points(references, *, kind="sketch_point", distance=None, percent=None, count=1)` | Reference point features; `kind` is `sketch_point`, `edge_center` (the centre of a circular edge, not a straight-edge midpoint), `face_center`, `intersection`, `projection` or `along_curve` (`distance` in m, `percent` 0-100, or `count` evenly spaced interior points) |
 | `coordinate_system(origin=(0, 0, 0), *, rotation=(0, 0, 0), origin_ref=None, x_axis=None, y_axis=None, z_axis=None)` | Numeric (m / rad) or associative coordinate system with origin and axis references |
