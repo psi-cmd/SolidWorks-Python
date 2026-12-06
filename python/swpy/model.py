@@ -968,8 +968,8 @@ class Model:
                                    reference=reference, angle=angle)
 
     def knit(self, surfaces, *, solid=False, merge=True, tolerance=1e-5) -> "IFeature":
-        """Knit surface features; solid=True attempts a solid from a closed shell.
-        tolerance is in metres; merge merges compatible entities."""
+        """Knit sheets; solid=True makes a closed result a solid (raises when the sheets do not close).
+        tolerance (m) is the largest gap closed; merge joins coplanar faces across the seams."""
         from swpy import build
         return build.knit(self, surfaces, solid=solid, merge=merge, tolerance=tolerance)
 

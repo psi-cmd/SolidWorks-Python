@@ -41,6 +41,9 @@ All notable changes to this project are documented here. The format follows
 - `Sketch.project` returned an empty list when nothing converted (geometry edge-on to the sketch
   plane); it now raises FeatureError. `chain=True` is refused: SOLIDWORKS ignores it. A zero
   `Sketch.offset` distance (which duplicated the segments) is refused.
+- `knit` ignored `solid`, `merge` and `tolerance`: SOLIDWORKS applies them only with gap filters on,
+  which swpy left off (a closed box stayed a sheet). Gap filters are now on; `solid=True` on sheets
+  that do not close raises instead of returning a sheet.
 - `Sketch.constrain` checks the relations SOLIDWORKS allows for the entities first: a parallel with
   one line crashed SOLIDWORKS, a tangent between two lines was recorded without effect, and a
   concentric between lines added nothing yet returned a stale relation. A relation that

@@ -4594,6 +4594,50 @@ def test_reference_planes(r, call, plane):
     assert r("got") == pytest.approx(plane, abs=1e-9)
 
 
+def _knit_box(open_top=False, gap="0"):
+    return (NEW_PART.format(name="kn") + "opened.append(kn)\n"
+            "with kn.sketch(kn.planes.front) as s:\n    s.rect((0,0),20*mm,20*mm)\nkn.surface_extrude(s,20*mm)\n"
+            "with kn.sketch(kn.planes.front) as s:\n    s.rect((0,0),20*mm,20*mm)\nkn.planar_surface(s)\n"
+            + ("" if open_top else f"p=kn.offset_plane(kn.planes.front,20*mm+{gap})\n"
+               "with kn.sketch(p) as s:\n    s.rect((0,0),20*mm,20*mm)\nkn.planar_surface(s)\n"))
+
+
+@pytest.mark.parametrize("case", ["solid", "sheet", "open_solid", "gap_too_small", "gap_closed"])
+def test_knit_modes(r, case):
+    """A 20 mm cube of sheets (four walls, bottom, top): solid=True gives the 8000 mm3 solid (it used to
+    stay a six-face sheet: without gap filters SOLIDWORKS ignores solid, merge and tolerance),
+    solid=False one six-face sheet; without the top, solid=True raises and leaves the sheets alone.
+    The top 0.05 mm too high: tolerance 1e-5 fails, 1e-4 closes it into a solid."""
+    build = _knit_box(case == "open_solid", ".05*mm" if case.startswith("gap") else "0")
+    call = {"solid": "solid=True", "sheet": "", "open_solid": "solid=True", "gap_too_small": "solid=True",
+            "gap_closed": "solid=True,tolerance=1e-4"}[case]
+    r(build + "n=len(kn.features())\nerr=None\n"
+      f"try:\n    kn.knit(kn.bodies(False),{call})\nexcept FeatureError as e:\n    err=str(e)\n"
+      "state=[[b.GetMassProperties(1)[3]/mm**3 for b in kn.bodies()], sorted(b.GetFaceCount() for b in kn.bodies(False)),\n"
+      "       len(kn.features())-n]")
+    solids, sheets, added = r("state")
+    if case == "solid":
+        assert solids == pytest.approx([8000], abs=1e-6) and sheets == [] and added == 1
+    elif case == "sheet":
+        assert solids == [] and sheets == [6] and added == 1
+    elif case == "open_solid":
+        assert "did not form a solid" in r("err") and solids == [] and sheets == [1, 4] and added == 0
+    elif case == "gap_too_small":
+        assert r("err") is not None and solids == [] and added == 0
+    else:
+        assert len(solids) == 1 and 8000 < solids[0] < 8020 and sheets == []
+
+
+@pytest.mark.parametrize("merge,faces", [(True, 1), (False, 2)])
+def test_knit_merge(r, merge, faces):
+    """Two adjacent coplanar 10 mm squares knitted: merge=True joins them into one face."""
+    r(NEW_PART.format(name="km") + "opened.append(km)\n"
+      "with km.sketch(km.planes.front) as s:\n    s.corner_rect((0,0),(10*mm,10*mm))\nkm.planar_surface(s)\n"
+      "with km.sketch(km.planes.front) as s:\n    s.corner_rect((10*mm,0),(20*mm,10*mm))\nkm.planar_surface(s)\n"
+      f"km.knit(km.bodies(False),merge={merge!r})")
+    assert r("[b.GetFaceCount() for b in km.bodies(False)]") == [faces]
+
+
 # --- geometry: closed and missing projections, branches, overlap, closest point on faces (G10, G12, G14)
 
 def test_projection_closed_and_missing(r):

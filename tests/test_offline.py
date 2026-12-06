@@ -270,6 +270,7 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.reference_plane(m, [(object(), "parallel flip", 0.)]),          # flip: angle/distance/tangent
     lambda m: build.reference_plane(m, [(object(), "angle upside", 0.)]),
     lambda m: build.reference_plane(m, []),
+    lambda m: build.knit(m, [object()], tolerance=0.),
     lambda m: build.surface_extrude(m, object(), .01, depth2=.01),
     lambda m: build.surface_extrude(m, object(), .01, end="next"),
     lambda m: build.surface_extrude(m, object(), .01, until2=object()),

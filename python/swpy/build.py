@@ -1492,11 +1492,26 @@ def ruled_surface(model, edges, length: float, *,
 
 
 def knit(model, surfaces, *, solid=False, merge=True, tolerance=1e-5):
-    """Knit selected surfaces; optionally form a solid from a closed shell."""
+    """Knit sheets into one; solid=True turns a closed result into a solid body.
+
+    tolerance (m) is the largest gap closed; a wider gap fails (FeatureError). merge joins coplanar
+    or same-surface faces across the seams. solid=True on sheets that do not close raises (the
+    feature is removed). Gap filters are always on: without them SOLIDWORKS ignores solid, merge and
+    tolerance (verified).
+    """
+    import math
+    if not math.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("knit tolerance must be positive")
     doc = model.doc
+    solids = len(_as_list(model.bodies())) if solid else 0
     _marked(doc, surfaces, 1, False)
-    return _check(doc.FeatureManager.InsertSewRefSurface(
-        False, solid, merge, tolerance, tolerance), "knit")
+    feature = _check(doc.FeatureManager.InsertSewRefSurface(
+        True, solid, merge, tolerance, tolerance), "knit", "a gap wider than tolerance?")
+    if solid and len(_as_list(model.bodies())) <= solids:
+        _delete_feature(doc, feature)
+        raise FeatureError("knit did not form a solid: the sheets do not close (or a gap is wider than "
+                           "tolerance)", what="knit")
+    return feature
 
 
 def offset_plane(model, reference, distance):

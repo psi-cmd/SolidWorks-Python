@@ -190,7 +190,7 @@ face's trimmed boundary, on a surface it does not; non-finite or 2D points raise
 | `surface_trim(tool, keep_points, *, mutual=False, sew=False, view="*Isometric", remove=False)` | Parametric trim; model-space interior points (m) identify the regions to retain (`remove=True`: to remove), also behind other sheets; the view must not see the sheet edge-on, `view=None` uses the current view |
 | `surface_untrim(entities, *, face_edges="internal", edge_mode="extend", distance=0, merge=True, trim_opposite=False)` | Restore surface boundaries or fill holes |
 | `ruled_surface(edges, length, *, mode="normal", direction=None, reverse=False, alternate_face=False, sew=False, reference=None, angle=None)` | Tangent, normal, tapered / perpendicular to a reference, or vector-swept ruled sheet |
-| `knit(surfaces, *, solid=False, merge=True, tolerance=1e-5)` | Knit selected sheets |
+| `knit(surfaces, *, solid=False, merge=True, tolerance=1e-5)` | Knit sheets; `solid=True` makes a closed result a solid (raises when it does not close), `tolerance` (m) is the widest gap closed, `merge` joins coplanar faces |
 | `thicken(surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None, fill_volume=False)` | Solid or cut thickening of sheets; `fill_volume` fills a closed sheet |
 
 Thicken direction uses the native 0/1/2 side setting. Which side 0 and 1 take follows the sheet's
