@@ -393,6 +393,38 @@ Sketch coordinates inside an active drawing view are model-size and relative to 
 sheet positions; `section_view` and `detail_view` convert for you (`drawing.to_sheet(view, point)` goes
 the other way).
 
+## Holes, threads and standard parts
+
+Hole Wizard holes and cosmetic threads are sized from the standards tables SOLIDWORKS ships
+(`swpy.holes`); standard parts are sized copies of the Toolbox master parts (`swpy.toolbox`). Neither
+keeps dimension data of its own.
+
+```python
+top = part.faces.normal((0, 1, 0)).largest()
+part.hole(top, [(10*mm, 20*mm, 0), (30*mm, 20*mm, 0)], "M6", depth=12*mm)   # tapped, cosmetic thread
+part.hole(top, [(50*mm, 20*mm, 0)], "M6", kind="cbore")                      # GB/T 70.1 counterbore
+part.cosmetic_thread(shaft.edges.radius(3*mm)[0], "M6", depth=15*mm)        # external thread
+
+from swpy import toolbox
+toolbox.sizes("GB/T 6170")                                  # ['M1.6', 'M2', ...]
+toolbox.options("GB/T 70.1", "M6")                          # {'length': ['10', '12', ...], 'thread_display': [...]}
+p = toolbox.part("GB/T 70.1", "M6", r"C:\workasteners", length=20)
+asm.add_component(p.path, config=p.config)
+```
+
+| Function | Does |
+|---|---|
+| `hole(face, points, size, *, kind="tap", standard="GB", depth=None, drill_depth=None, fit="normal", fastener=None)` | Hole Wizard holes at model points on a planar face: `tap` (tap drill, cosmetic thread), `clearance`, `cbore`, `csink`; `depth=None` is through all. Each hole's diameter (and the 118° drill point of blind holes) is checked on the model; a failed hole is deleted and raises |
+| `cosmetic_thread(edge, size, *, depth=None, standard="GB")` | Cosmetic thread from a circular edge; `depth=None` up to the next feature. An unknown size raises (SOLIDWORKS would silently use another one) |
+| `toolbox.part(name, size, folder, *, standard="GB", toolbox_flag="copied", **options)` | Copy the type's master part into `folder` once and add the size as a configuration (reused when it exists); dimensions, thread display and properties come from the Toolbox database. Returns `Part(path, config, values)` |
+
+Toolbox notes: the database maps each master dimension to its value, so the column names inside it
+do not matter (the GB/T 6170 table calls the width across flats `Inside_Diameter`). Only database
+version 29.x is understood. SOLIDWORKS treats a part as a fastener (interference detection's fastener
+folder, section views that skip fasteners) by its Toolbox flag: `copied` and `standard` are fasteners,
+`none` is not. Parts generated from one master share its file name, so two folders' copies of the same
+type cannot be open at once.
+
 ## Document type
 
 `model.is_part`, `model.is_assembly`, `model.is_drawing` and `model.path` tell you what you are working

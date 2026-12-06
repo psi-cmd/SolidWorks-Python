@@ -987,6 +987,18 @@ class Model:
         from swpy import build
         return build.simple_hole(self,face,point,diameter,depth)
 
+    def hole(self, face, points, size, *, kind="tap", standard="GB", depth=None, drill_depth=None,
+             fit="normal", fastener=None) -> "IFeature":
+        """Hole Wizard holes (tap/clearance/cbore/csink) sized from the native standard tables."""
+        from swpy import holes
+        return holes.hole(self, face, points, size, kind=kind, standard=standard, depth=depth,
+                          drill_depth=drill_depth, fit=fit, fastener=fastener)
+
+    def cosmetic_thread(self, edge, size, *, depth=None, standard="GB") -> "IFeature":
+        """Cosmetic machine thread from a circular edge (shaft or hole)."""
+        from swpy import holes
+        return holes.cosmetic_thread(self, edge, size, depth=depth, standard=standard)
+
     # -- assemblies (swpy.assembly) ----------------------------------------------
     def components(self, top_level=True) -> list:
         """Components of an assembly (IComponent2)."""

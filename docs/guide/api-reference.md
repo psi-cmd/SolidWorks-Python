@@ -64,6 +64,8 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `revolve(sketch, angle=None, cut=False, merge=True)` | Revolve around the sketch's centerline |
 | `fillet(edges, radius)` / `chamfer(edges, distance, angle=None)` | Edge features |
 | `shell(faces, thickness, outward=False)` | Shell |
+| `simple_hole(face, point, diameter, depth=None)` | Native simple hole (not Hole Wizard) |
+| `hole(face, points, size, *, kind="tap", standard="GB", depth=None, drill_depth=None, fit="normal", fastener=None)`, `cosmetic_thread(edge, size, *, depth=None, standard="GB")` | Hole Wizard holes (`tap`, `clearance`, `cbore`, `csink`) and cosmetic threads, sized from the native tables and checked on the model ([swpy.holes](#swpyholes)) |
 | `components(top_level=True)`, `component(name)`, `add_component(path, at, config)` | Assembly components |
 | `mate(a, b, kind, align, flip, distance, angle, ratio=None)`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`) |
 | `bom(top_level=True)` | Bill of materials |
@@ -334,6 +336,37 @@ A group is `{"parts": [patterns], "axis": (origin, direction), "fixed": bool, "o
 | `markdown(report, title="Assembly check", float_=0.5e-3)` | A `check()` report as Markdown tables |
 | `motion_check(model, groups, driver, *, angle=radians(2), step=radians(0.5), tol=1e-6, spin=())` | Turn the driver group with a temporary angle mate and compare every group's motion with the declaration (frame still, groups rigid, turning about their axes); `spin` patterns may also turn about their own cylinder axes. Returns `{"turned", "groups": {g: {"turn", "ratio", "rigid", "axis", "ref"}}, "findings", "mate_errors", "restored", "driven_by"}` |
 | `PARALLEL`, `ON_LINE`, `LEVER`, `GAP_TOL` | Tolerances: cosine to 1 (or 0) for parallel (square), m from an axis line, m of lever against turning, m a gap may exceed `float_` and still count as end play (a designed 0.5 mm reads 0.5000000x) |
+
+---
+
+## swpy.holes
+
+Hole Wizard data and features (guide: [Building models](12-building-models.md#holes-threads-and-standard-parts)).
+
+| Name | Description |
+|---|---|
+| `standards()` | Hole standards SOLIDWORKS knows (`GB`, `ISO`, `DIN`, `Ansi Metric` ...) |
+| `fastener_types(kind, standard="GB")` | `{native fastener-type name: id}` of a hole kind |
+| `size_data(kind, size, standard="GB", fastener=None)` | Sizes from the native table in m and rad: `tap` pitch, tap_drill, thread_diameter; `clearance` close/normal/loose; `cbore` plus cbore_diameter, cbore_depth; `csink` plus csink_diameter, csink_angle; and `fastener` |
+| `hole(model, face, points, size, ...)`, `cosmetic_thread(model, edge, size, ...)` | Behind `Model.hole` / `Model.cosmetic_thread` |
+| `KINDS`, `FITS`, `DRILL_ANGLE` | Hole kinds (`tap`, `clearance`, `cbore`, `csink`), clearance fits, drill point angle (118°, rad) |
+
+## swpy.toolbox
+
+Toolbox standard parts from the Toolbox database, read-only (guide:
+[Building models](12-building-models.md#holes-threads-and-standard-parts)). `name` is a type name or a
+unique part of it, spaces ignored (`"GB/T 70.1"`); options are the type's choosable items in
+snake_case (`length`, `thread_display`, `production_grade` ...).
+
+| Name | Description |
+|---|---|
+| `standards()`, `types(standard="GB", contains="")`, `find(name, standard="GB")`, `master(name, standard="GB")` | Installed standards, type names, the full name of a type, the master part path |
+| `sizes(name, standard="GB")`, `options(name, size, standard="GB", **choices)` | Sizes in table order; `{option: allowed values}` of a size |
+| `values(name, size, standard="GB", **choices)` | The evaluated configuration: `configuration`, `dimensions` (`{"s@Sketch1": 13.0}` in the table's mm or inch), `unsuppress`, `suppress`, `designation` and every named item. A missing required option (a screw's `length`) or a value not in the table raises `ValueError` |
+| `part(name, size, folder, *, standard="GB", toolbox_flag="copied", **choices)` | Generate or reuse a sized copy: `Part(path, config, values)`. Configuration properties `Designation`, `Description`, `Size`, `Material`. `toolbox_flag`: `copied`, `standard` or `none` (`none` is not treated as a fastener). Refuses a folder inside the Toolbox folder |
+| `class Database(path=None)` | Read-only database: `rows(table)`, `standards()`, `types(standard)`, `type(name, standard)`, `table(standard, name)`, `version`, `root`; `Database(path)` needs no SOLIDWORKS. `database()` is the cached one SOLIDWORKS uses, `data_folder()` its folder |
+| `class Part`, `class ToolboxError(FeatureError)` | Result tuple; unknown database version, missing master, or a configuration that does not build |
+| `DB_MAJOR`, `THREAD_DISPLAY` | Understood database major version (29); default thread display (`Cosmetic`) |
 
 ---
 

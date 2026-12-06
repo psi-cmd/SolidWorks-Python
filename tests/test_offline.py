@@ -205,3 +205,84 @@ def test_gear_outline_rejects(args, kw):
 def test_rejected_before_native_call(call):
     with pytest.raises(ValueError):
         call(Untouchable())
+
+
+# ------------------------------------------------------------------ Toolbox database (read-only)
+
+def _toolbox_db():
+    """The installed Toolbox database: SWPY_TOOLBOX_DB, else 'Toolbox Data Location' of the newest
+    SOLIDWORKS in the registry."""
+    path = os.environ.get("SWPY_TOOLBOX_DB")
+    if not path and sys.platform == "win32":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\SolidWorks") as key:
+                versions = sorted(winreg.EnumKey(key, i) for i in range(winreg.QueryInfoKey(key)[0]))
+            for v in reversed([v for v in versions if v.upper().startswith("SOLIDWORKS 20")]):
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"Software\SolidWorks\{v}\General") as key:
+                    root = winreg.QueryValueEx(key, "Toolbox Data Location")[0]
+                path = os.path.join(root, "lang", "english", "swbrowser.sldedb")
+                break
+        except OSError:
+            path = None
+    if not path or not os.path.isfile(path):
+        pytest.skip("no SOLIDWORKS Toolbox database installed")
+    from swpy import toolbox
+    return toolbox, toolbox.Database(path)
+
+
+# Types whose tables name configuration/data tables the vendor database does not contain
+# (Toolbox itself cannot size them either): 4 ISO hexalobular screws, 1 MIL type.
+_TOOLBOX_BROKEN = {"ISO": 4, "MIL": 1}
+
+
+@pytest.mark.parametrize("standard", ["GB", "ISO", "DIN", "Ansi Metric", "Ansi Inch", "JIS"])
+def test_toolbox_every_type_evaluates(standard):
+    """Every part type: first, middle and last size evaluate to numeric dimensions and suppression
+    lists. A new database version that changes the syntax fails here, not in a generated part."""
+    toolbox, db = _toolbox_db()
+    broken = []
+    for name in db.types(standard):
+        try:
+            sizes = toolbox._Evaluator(db, standard, name, None, {}).run().sizes
+            assert sizes, name
+            for size in {sizes[0], sizes[len(sizes) // 2], sizes[-1]}:
+                e = toolbox._Evaluator(db, standard, name, size, {}, lenient=True).run()
+                assert e.dimensions(), (name, size)
+                e.suppression()
+        except toolbox.ToolboxError as err:
+            assert "no table" in str(err), (name, str(err))
+            broken.append(name)
+    assert len(broken) == _TOOLBOX_BROKEN.get(standard, 0), broken
+
+
+def test_toolbox_values_follow_the_database():
+    toolbox, db = _toolbox_db()
+    toolbox._db = db
+    try:
+        assert int(float(db.version)) == toolbox.DB_MAJOR
+        assert toolbox.find("GB/T 70.1") == "Hex GB/T70.1-2000"                 # spaces ignored
+        with pytest.raises(ValueError, match="types match"):
+            toolbox.find("GB/T 6176")                                           # two types: ambiguous
+        nut = toolbox.values("GB/T 6170", "M8")
+        # the table names the width across flats 'Inside_Diameter'; the database maps it to s@Sketch1
+        assert nut["dimensions"] == {"D@ThreadCosmetic1": 8.0, "s@Sketch1": 13.0, "m@BaseNut": 6.8,
+                                     "D@Sketch1": 6.647, "D1@EndChamfer": 0.6765}
+        assert nut["configuration"] == "GB_FASTENER_NUT_SNAB1 M8-C"
+        assert nut["unsuppress"] == ["ThreadCosmetic1"] and nut["suppress"] == ["Cut-Revolve10", "LPattern10"]
+        opts = toolbox.options("GB/T 70.1", "M6")
+        assert opts["length"][:4] == ["10", "12", "16", "20"] and "Cosmetic" in opts["thread_display"]
+        assert toolbox.values("GB/T 70.1", "M6", length=40)["dimensions"]["b@ThreadCosmetic1"] == 24.0  # 2d+12
+        assert toolbox.values("GB/T 70.1", "M6", length=20, thread_display="Schematic")["unsuppress"] == \
+            ["Cut-Revolve10", "LPattern10"]
+        with pytest.raises(ValueError, match="choose length"):
+            toolbox.values("GB/T 70.1", "M6")
+        with pytest.raises(ValueError, match="length=21 not available"):
+            toolbox.values("GB/T 70.1", "M6", length=21)
+        with pytest.raises(ValueError, match="no option lenght"):
+            toolbox.values("GB/T 70.1", "M6", lenght=20)
+        with pytest.raises(ValueError, match="no size 'M7'"):
+            toolbox.values("GB/T 6170", "M7")
+        assert toolbox.options("GB/T 5782", "M10")["length"][0] == "45"        # shorter: GB/T 5783
+    finally:
+        toolbox._db = None

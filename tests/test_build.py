@@ -2247,6 +2247,111 @@ def test_drawing_bom_table_and_balloons(r):
     assert "unknown BOM kind" in msg
 
 
+# -- Batch 29: Hole Wizard holes and cosmetic threads from the native standard tables
+
+def _cone(r, half=math.radians(59)):
+    return math.pi * r * r * (r / math.tan(half)) / 3
+
+
+def test_hole_wizard_kinds_match_the_tables(r):
+    r(NEW_PART.format(name="hw") + "opened.append(hw)\n"
+      "with hw.sketch(hw.planes.top) as s:\n    s.rect((0, 0), .08, .04)\n"
+      "hw.extrude(s, .02)\nfrom swpy import holes\n"
+      "top = lambda: hw.faces.normal(Y).largest()\nremoved = {}\n"
+      "def make(name, pts, **kw):\n"
+      "    v = hw.mass['volume']\n    f = hw.hole(top(), pts, 'M6', **kw)\n"
+      "    removed[name] = (v - hw.mass['volume']) / mm**3\n    return f\n"
+      "tap = make('tap', [(-.03, .02, -.01), (-.03, .02, .01)], depth=.012)\n"
+      "make('tap_thru', [(.03, .02, .01)])\n"
+      "make('clear', [(-.01, .02, -.01)], kind='clearance')\n"
+      "make('clear_blind', [(-.01, .02, .01)], kind='clearance', depth=.01, fit='close')\n"
+      "make('cbore', [(.01, .02, -.01)], kind='cbore')\n"
+      "make('csink', [(.03, .02, -.01)], kind='csink')\n"
+      "fd = tap.GetDefinition()")
+    # GB table values (GB/T 70.1 counterbore 11 x 6.8, GB/T 2673 countersink 12.8 x 90 deg)
+    assert r("holes.size_data('tap', 'M6')") == {"fastener": "Tapped hole", "pitch": pytest.approx(.001),
+                                                 "tap_drill": pytest.approx(.005), "thread_diameter": pytest.approx(.006)}
+    cb = r("holes.size_data('cbore', 'M6')")
+    assert (cb["normal"], cb["close"], cb["cbore_diameter"], cb["cbore_depth"]) == pytest.approx((.0066, .0064, .011, .0068))
+    v = r("removed")
+    pi = math.pi
+    assert v["tap"] == pytest.approx(2 * (pi * 2.5 ** 2 * 15 + _cone(2.5)), rel=1e-6)      # tap drill 5, 12 + 3 pitches
+    assert v["tap_thru"] == pytest.approx(pi * 2.5 ** 2 * 20, rel=1e-6)
+    assert v["clear"] == pytest.approx(pi * 3.3 ** 2 * 20, rel=1e-6)
+    assert v["clear_blind"] == pytest.approx(pi * 3.2 ** 2 * 10 + _cone(3.2), rel=1e-6)
+    assert v["cbore"] == pytest.approx(pi * 5.5 ** 2 * 6.8 + pi * 3.3 ** 2 * 13.2, rel=1e-6)
+    h = 6.4 - 3.3                                                                          # 90 deg countersink
+    assert v["csink"] == pytest.approx(pi * h / 3 * (6.4 ** 2 + 6.4 * 3.3 + 3.3 ** 2) + pi * 3.3 ** 2 * (20 - h), rel=1e-6)
+    assert r("fd.Type, fd.ThreadDepth, fd.TapDrillDepth, fd.DrillAngle") == \
+        [r("swconst.swWzdHoleTypes_e.swTapBlindCosmeticThread"), pytest.approx(.012), pytest.approx(.015),
+         pytest.approx(math.radians(118))]
+    assert r("len(holes._threads(tap))") == 2
+    assert r("[t.GetDefinition().BlindDepth for t in holes._threads(tap)]") == pytest.approx([.012, .012])
+    r("n = hw.doc.GetFeatureCount()\nerrs = []\n"
+      "for args, kw in [((top(), [(0, .02, 0)], 'M7'), {}), ((top(), [(0, .05, 0)], 'M6'), {}),\n"
+      "                 ((top(), [(0, .02, 0)], 'M6'), dict(kind='slot')), ((top(), [(0, .02, 0)], 'M6'), dict(fit='snug')),\n"
+      "                 ((top(), [(0, .02, 0)], 'M6'), dict(kind='clearance', drill_depth=.02))]:\n"
+      "    try:\n        hw.hole(*args, **kw)\n        errs.append(None)\n    except (ValueError, FeatureError) as e:\n"
+      "        errs.append(str(e)[:40])")
+    assert None not in r("errs")
+    assert r("hw.doc.GetFeatureCount() == n")                                           # nothing left behind
+
+
+def test_hole_standards_and_cosmetic_thread(r):
+    r(NEW_PART.format(name="ct") + "opened.append(ct)\n"
+      "with ct.sketch(ct.planes.top) as s:\n    s.circle((0, 0), .003)\n"
+      "ct.extrude(s, .02)\nfrom swpy import holes\n"
+      "edge = ct.edges.circular()[0]\nthread = ct.cosmetic_thread(edge, 'M6', depth=.012)\nfd = thread.GetDefinition()")
+    assert {"GB", "ISO", "DIN"} <= set(r("holes.standards()"))
+    assert r("fd.Size, fd.BlindDepth, fd.Standard") == ["M6", pytest.approx(.012), r("swconst.swWzdHoleStandards_e.swStandardGB")]
+    assert r("fd.Diameter") == pytest.approx(.004917, abs=1e-6)              # minor diameter on a shaft
+    r("n = ct.doc.GetFeatureCount()\n"
+      "try:\n    ct.cosmetic_thread(ct.edges.circular()[0], 'M6x1.0')\n    m = 'no error'\nexcept FeatureError as e:\n    m = str(e)")
+    assert "no 'M6x1.0' machine thread" in r("m")                          # SOLIDWORKS would have made an M8
+    assert r("ct.doc.GetFeatureCount() == n")
+    iso = r("holes.size_data('csink', 'M6', 'ISO')")
+    assert iso["fastener"] == "Hex Socket CTSK Head ISO 10642" and iso["csink_diameter"] == pytest.approx(.01344)
+    assert iso["normal"] == pytest.approx(.0066)                            # from the ISO screw clearances
+    assert "Hex Socket Head ISO 4762" in r("list(holes.fastener_types('cbore', 'ISO'))")
+
+
+def test_toolbox_part_sizes_a_copy_of_the_master(r):
+    r("from swpy import toolbox\nimport os\ntb = os.path.join(out, 'toolbox')\n"
+      "masters = {n: os.path.getmtime(toolbox.master(n)) for n in ('GB/T 6170', 'GB/T 70.1')}\n"
+      "nut = toolbox.part('GB/T 6170', 'M8', tb)\n"
+      "s20 = toolbox.part('GB/T 70.1', 'M6', tb, length=20)\n"
+      "s40 = toolbox.part('GB/T 70.1', 'M6', tb, length=40)\n"
+      "def look(p):\n"
+      "    doc = sw.OpenDoc6(p.path, 1, 1, p.config, 0, 0)[0]\n"
+      "    doc.ShowConfiguration2(p.config)\n"
+      "    m = Model(doc)\n"
+      "    th = doc.FeatureByName('ThreadCosmetic1')\n"
+      "    got = dict(box=list(m.bodies()[0].GetBodyBox()), flag=doc.Extension.ToolboxPartType,\n"
+      "               props=dict(m.props.config(p.config).items()), cfgs=sorted(doc.GetConfigurationNames()),\n"
+      "               thread=(th.IsSuppressed2(1, None)[0], th.GetDefinition().BlindDepth))\n"
+      "    sw.CloseDoc(doc.GetTitle())\n"
+      "    return got\n"
+      "n, a, b = look(nut), look(s20), look(s40)")
+    n, a, b = r("n"), r("a"), r("b")
+    assert r("os.path.dirname(nut.path) == tb and nut.config") == "GB_FASTENER_NUT_SNAB1 M8-C"
+    assert n["box"] == pytest.approx([-.0075056, -.0065, -.0068, .0075056, .0065, 0], abs=1e-6)  # s 13, m 6.8
+    assert n["thread"] == [False, pytest.approx(.0068)]                     # cosmetic thread through the nut
+    assert n["flag"] == r("swconst.swToolBoxPartType_e.swToolboxCopiedPart")
+    assert n["props"]["Designation"] == "Hexagon nut style 1 GB-T 6170-2000 - M8-C" and n["props"]["Size"] == "M8"
+    assert a["box"][3] - a["box"][0] == pytest.approx(.026) and b["box"][3] - b["box"][0] == pytest.approx(.046)
+    assert a["box"][4] - a["box"][1] == pytest.approx(.010)                 # head dk 10
+    assert a["thread"][1] == pytest.approx(.020) and b["thread"][1] == pytest.approx(.024)   # b = 2d + 12
+    assert r("s20.path == s40.path")                                        # one file, a configuration per size
+    r("again = toolbox.part('GB/T 70.1', 'M6', tb, length=20)\n"
+      "doc = sw.OpenDoc6(again.path, 1, 1, '', 0, 0)[0]\ncfgs = sorted(doc.GetConfigurationNames())\n"
+      "sw.CloseDoc(doc.GetTitle())")
+    assert r("cfgs") == a["cfgs"] and len(a["cfgs"]) == 4                  # reused, not added again
+    assert r("all(os.path.getmtime(toolbox.master(n)) == t for n, t in masters.items())")
+    r("try:\n    toolbox.part('GB/T 6170', 'M8', os.path.join(toolbox.database().root, 'browser', 'x'))\n"
+      "    m = 'no error'\nexcept ValueError as e:\n    m = str(e)")
+    assert "outside the Toolbox folder" in r("m")
+
+
 def swconst_value(r, name):
     return r(f"swconst.{name}")
 
