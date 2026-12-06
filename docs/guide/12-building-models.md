@@ -720,8 +720,11 @@ SI values, switching configurations and restoring the original. This avoids
 native inactive GetSystemValue3 false-zero results. Switching may invalidate
 existing feature/body/face/edge references. Save feature names before
 switching; `model.modify_feature(feature_name, callback)` reacquires the
-feature in the current configuration. It does not imply a configuration-only
-FeatureData edit; use explicit Dims.set for dimension scope.
+feature in the current configuration. A FeatureData edit changes every
+configuration; use explicit Dims.set for dimension scope. In an assembly pass
+`component=` (the component whose part feature is edited, by name or feature).
+Values SOLIDWORKS refuses (a zero depth, a fillet larger than the part) raise
+FeatureError after a rebuild restores the model.
 
 `model.globals.set(name, value, configurations=["Alt"])` updates an existing
 global; activate a target configuration first. Create globals with ordinary

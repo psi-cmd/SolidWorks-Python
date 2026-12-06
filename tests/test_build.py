@@ -3902,3 +3902,86 @@ def test_open_base_flange_flat_pattern(r, args, flat_y, box):
       "fp.SetSuppression2(0,2,None)\nofl.doc.ForceRebuild3(False)")
     assert r("folded") == pytest.approx(box, abs=1e-6)
     assert r("flat") == pytest.approx(flat_y, abs=1e-6)
+
+
+# --- modify_feature: refused commits, other feature data, configurations, assembly context (D12) ----
+
+MODIFY_BLOCK = (NEW_PART.format(name="mf") + "opened.append(mf)\n"
+                "with mf.sketch(mf.planes.front) as s0:\n    s0.rect((0,0),20*mm,30*mm)\next_name=mf.extrude(s0,10*mm).Name\n"
+                "fil_name=mf.fillet(mf.edges.parallel(Z),2*mm).Name\n"
+                "vol=lambda: mf.mass['volume']/mm**3\n")
+CORNERS = lambda r, h: (1 - math.pi / 4) * r * r * h * 4
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("edit", ["ext:SetDepth(True,0.)", "ext:SetDepth(True,-5*mm)", "fil:DefaultRadius=50*mm"])
+def test_modify_feature_refused(r, edit):
+    """SOLIDWORKS refuses a zero or negative depth and a fillet larger than the block
+    (ModifyDefinition False); a refused fillet left the model without it until a rebuild.
+    modify_feature raises, the model keeps its geometry, and the next edit works."""
+    which, change = edit.split(":")
+    call = f"lambda d: d.{change}" if "(" in change else f"lambda d: setattr(d,{change.split('=')[0]!r},{change.split('=')[1]})"
+    r(based("mf", MODIFY_BLOCK) +
+      f"try:\n    mf.modify_feature({which}_name,{call})\n    msg=None\nexcept FeatureError as e:\n    msg=str(e)\n"
+      "after=vol()\nerr=mf.feature(fil_name).GetErrorCode2(False)[0]\n"
+      "mf.modify_feature(fil_name,lambda d: setattr(d,'DefaultRadius',3*mm))\nr3=vol()\n"
+      "mf.modify_feature(ext_name,lambda d: d.SetDepth(True,20*mm))\nd20=vol()\n"
+      "mf.modify_feature(fil_name,lambda d: setattr(d,'DefaultRadius',2*mm))\n"
+      "mf.modify_feature(ext_name,lambda d: d.SetDepth(True,10*mm))")
+    assert "refused" in r("msg")
+    assert r("after") == pytest.approx(6000 - CORNERS(2, 10)) and r("err") == 0
+    assert r("r3") == pytest.approx(6000 - CORNERS(3, 10))
+    assert r("d20") == pytest.approx(12000 - CORNERS(3, 20))
+
+
+@pytest.mark.shared_doc
+def test_modify_feature_data_types(r):
+    """Shell thickness (open top of a 20 x 30 x 20 block: 12000 - (20-2t)(30-2t)(20-t)) and linear
+    pattern count (R2 holes through 10 mm) changed through their feature data."""
+    r(based("mt", NEW_PART.format(name="mt") + "opened.append(mt)\n"
+            "with mt.sketch(mt.planes.front) as s0:\n    s0.rect((0,0),20*mm,30*mm)\nmt.extrude(s0,20*mm)\n") +
+      "sh=mt.shell(mt.faces.normal(Z).largest(),1*mm)\nv1=mt.mass['volume']/mm**3\n"
+      "mt.modify_feature(sh,lambda d: setattr(d,'Thickness',2*mm))\nv2=mt.mass['volume']/mm**3\n"
+      "mt.doc.ClearSelection2(True); sh.Select2(False,0); mt.doc.Extension.DeleteSelection2(0)\n"
+      "with mt.sketch(mt.faces.normal(Z).largest()) as s1:\n    s1.circle((-5*mm,0),2*mm)\nhole=mt.cut(s1,10*mm)\n"
+      "edge=next(e for e in mt.edges if e.GetCurve().IsLine() and abs(abs(e.GetCurve().LineParams[4])-1)<1e-9)\n"
+      "pat=mt.linear_pattern(hole,edge,2,6*mm)\nh2=mt.mass['volume']/mm**3\n"
+      "mt.modify_feature(pat,lambda d: setattr(d,'D1TotalInstances',3))\nh3=mt.mass['volume']/mm**3\n"
+      "n=len(mt.faces.cylindrical().radius(2*mm))")
+    assert r("v1") == pytest.approx(12000 - 18 * 28 * 19)
+    assert r("v2") == pytest.approx(12000 - 16 * 26 * 18)
+    hole = math.pi * 4 * 10
+    assert r("h2") == pytest.approx(12000 - 2 * hole) and r("h3") == pytest.approx(12000 - 3 * hole)
+    assert r("n") == 3
+
+
+def test_modify_feature_all_configurations(r):
+    """A feature-data edit made in one configuration changes every configuration (native scope);
+    per-configuration values go through dims.set(configurations=...)."""
+    r(NEW_PART.format(name="cfgmod") + "opened.append(cfgmod)\n"
+      "with cfgmod.sketch(cfgmod.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "f=cfgmod.extrude(s,10*mm)\nfname=f.Name\norig=cfgmod.active_configuration\n"
+      "cfgmod.add_configuration('Alt',activate=False)\n"
+      "cfgmod.modify_feature(fname,lambda d: d.SetDepth(True,20*mm))\nvolumes=[]\n"
+      "for cfg in (orig,'Alt',orig):\n"
+      "    cfgmod.activate_configuration(cfg)\n    cfgmod.rebuild(force=True)\n    volumes.append(cfgmod.mass['volume']/mm**3)")
+    assert r("volumes") == pytest.approx([12000, 12000, 12000])
+
+
+def test_modify_feature_component(r):
+    """In an assembly the part feature is edited through its component (selection access in the
+    component's context); the component body and the part change."""
+    r(NEW_PART.format(name="modpart") + "opened.append(modpart)\n"
+      "with modpart.sketch(modpart.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "fname=modpart.extrude(s,10*mm).Name\npath=modpart.save(os.path.join(out,'modpart.SLDPRT'))\n"
+      "opened.remove(modpart)\nsw.CloseDoc(modpart.title)\n"
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "modasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(modasm)\ncomp=modasm.add_component(path)\n"
+      "def body_volume():\n    b=comp.GetBodies3(0,None)\n    b=b[0] if isinstance(b,tuple) else b\n"
+      "    return sum(x.GetMassProperties(1)[3] for x in b)/mm**3\n"
+      "v0=body_volume()\nmodasm.modify_feature(fname,lambda d: d.SetDepth(True,30*mm),component=comp)\n"
+      "modasm.doc.EditRebuild3()\nv1=body_volume()\n"
+      "part_depth=comp.GetModelDoc2().FeatureByName(fname).GetDefinition().GetDepth(True)/mm")
+    assert r("v0") == pytest.approx(6000)
+    assert r("v1") == pytest.approx(18000)
+    assert r("part_depth") == pytest.approx(30)

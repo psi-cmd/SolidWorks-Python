@@ -88,7 +88,7 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `offset_faces(faces, distance)`, `move_faces(faces, *, translation=None, rotation=None, origin=(0, 0, 0))` | Native Move Face: signed normal offset (m); XYZ translation (m) or rotation (rad) about `origin` (m) |
 | `move_copy_body(bodies, translation=(0, 0, 0), *, rotation=(0, 0, 0), origin=(0, 0, 0), copies=0)`, `delete_bodies(bodies, *, keep=False)` | Native Move/Copy Body (translation and origin in m, rotation in rad; `copies=0` moves, a positive count keeps the originals); delete bodies, or keep only them with `keep=True` |
 | `polyhedron(faces, *, name=None)` | Solid from closed, outward-oriented planar polygon loops (SI) |
-| `modify_feature(feature, edit)` | Call `edit(native_feature_data)` and commit it; do not rebuild inside the callback |
+| `modify_feature(feature, edit, *, component=None)` | Call `edit(native_feature_data)` and commit it; do not rebuild inside the callback. `component` edits a part feature from an assembly; refused values raise `FeatureError` |
 | `offset_plane(reference, distance)`, `reference_plane(references)` | Signed offset reference plane (m); plane from `(entity, native constraint, SI value)` references |
 | `reference_axis(references, *, auto_size=True)` | Reference axis, e.g. from two planes, points or a cylindrical face |
 | `reference_points(references, *, kind="sketch_point", distance=None, percent=None, count=1)` | Reference point features; `kind` is `sketch_point`, `edge_center` (the centre of a circular edge, not a straight-edge midpoint), `face_center`, `intersection`, `projection` or `along_curve` (`distance` in m, `percent` 0-100, or `count` evenly spaced interior points) |

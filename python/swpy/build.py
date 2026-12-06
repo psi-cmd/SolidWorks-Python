@@ -1735,27 +1735,36 @@ def suppress(model, features, *, suppressed: bool = True, configurations=None, d
             raise FeatureError(f"feature suppression failed: {feature.Name}")
 
 
-def modify_feature(model, feature, edit):
+def modify_feature(model, feature, edit, *, component=None):
     """Edit a native FeatureData object via callback, then commit ModifyDefinition.
 
     For data types with AccessSelections, opens selection access and releases it
     on an unsuccessful edit. edit(data) mutates the data; it must not rebuild
-    or change the document independently.
+    or change the document independently. In an assembly, pass the component
+    whose part feature is edited (feature may be its name); the edit changes
+    the part. A refused commit (ModifyDefinition False, e.g. a zero depth or a
+    fillet too large) raises FeatureError after a rebuild restores the model.
+    FeatureData edits apply to every configuration.
     """
     doc = model.doc
     if isinstance(feature,str):
-        feature = _check(doc.FeatureByName(feature),"feature by name")
+        owner = doc if component is None else component
+        feature = _check(owner.FeatureByName(feature),"feature by name")
     data = _check(feature.GetDefinition(), "feature definition")
     accessed = False
     committed = False
     try:
         if hasattr(data, "AccessSelections"):
-            if not data.AccessSelections(doc, None):
+            if not data.AccessSelections(doc, component):
                 raise FeatureError("feature definition selection access failed")
             accessed = True
         edit(data)
-        if not feature.ModifyDefinition(data, doc, None):
-            raise FeatureError("modify feature definition failed")
+        if not feature.ModifyDefinition(data, doc, component):
+            if accessed:
+                data.ReleaseSelectionAccess()
+                accessed = False
+            doc.ForceRebuild3(False)   # a refused commit can leave the feature unbuilt until a rebuild
+            raise FeatureError("modify feature definition failed (SOLIDWORKS refused the values)")
         committed = True
         return feature
     finally:

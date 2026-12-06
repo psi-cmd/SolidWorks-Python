@@ -833,10 +833,11 @@ class Model:
         return build.suppress(self, features, suppressed=suppressed,
                               configurations=configurations, dependents=dependents)
 
-    def modify_feature(self, feature, edit) -> "IFeature":
-        """Apply edit(native_feature_data) then commit; do not rebuild inside callback."""
+    def modify_feature(self, feature, edit, *, component=None) -> "IFeature":
+        """Apply edit(native_feature_data) then commit; do not rebuild inside callback.
+        In an assembly pass the component that owns the part feature."""
         from swpy import build
-        return build.modify_feature(self, feature, edit)
+        return build.modify_feature(self, feature, edit, component=component)
 
     def surface_extrude(self, sketch, depth=None, *, reverse=False, both=False,
                         depth2=None, direction=None, start=None, start_offset=0., draft=0.0, draft2=None,

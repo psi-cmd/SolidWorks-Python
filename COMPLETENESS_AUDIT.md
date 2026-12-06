@@ -65,7 +65,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | C09 | Sketch.trim False despite effect | untouched | — | Same-length topology change, no-op, failed pick, repeated trim; proper postcondition (see S11). |
 | C10 | curve_surface_intersections bounds | partial | B12 | Curved surface-surface multiple branches, native failures, coincident overlap. |
 | C11 | surface_intersections failure vs none | partial | B2 | Native failure reproduction; curved/coincident area cases. |
-| C12 | modify_feature access lifecycle | partial | B10 | Failed commit, other FeatureData types, assembly context; config scope of FeatureData edits (edit affected both configs); topology must be reacquired. |
+| C12 | modify_feature access lifecycle | done | B10, B37 | Failed commit released and rebuilt, other data types, component context, all-configuration scope (B37); topology must be reacquired after an edit. |
 | C13 | Sketch.segments bookkeeping | partial | B4 | Point bookkeeping; failure during initial sketch creation. |
 | C14 | temporary preference changes | partial | B5 | Mixed schemes, relation-only/dimension-only, non-English template. |
 | C15 | SAFEARRAY typing at native boundaries | untouched | — | int/float mixtures, multi-entity selection, by-ref outputs; keep AddRelation crash regression. |
@@ -145,7 +145,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | D09 P1 | delete_faces | partial | B3 | Complex curved/multiple faces. |
 | D10 P0 | base_flange | done | B18, B37 | Flat-pattern lengths of K-factor, allowance, deduction, sides; open symmetric + reverse (B37). Reliefs do not apply to a lone base flange (no corners); the B3 1800 mm3 run never recurred. |
 | D11 P1 | suppress | partial | B5 | Invalid config names, dependent graphs. |
-| D12 P0 | modify_feature | partial | B10 | Failed commit, other FeatureData types, assembly context, config scope (see C12). |
+| D12 P0 | modify_feature | done | B10, B37 | Refused commits, fillet/shell/pattern data, all-configuration scope, component context (B37). |
 
 ### G — temporary geometry and topology
 
@@ -875,6 +875,7 @@ drawing finds them.
 | ID | Implemented / verified | Remaining |
 | --- | --- | --- |
 | D10 | open_base_flange_flat_pattern: open L 20 + 30 mm, T 2, R3, 40 mm deep; Flat-Pattern unsuppressed (SetSuppression2(1, 2)), length along Y exact to 1e-6 mm: K 0 / 0.4 / 1 give 15 + 25 + pi/2 (3 + K 2) (the sketch is the outer mould line, legs minus R + T); bend_allowance 6 gives 46; bend_deduction 3 gives 20 + 30 - 3; reverse_thickness puts the sketch on the inner mould line (legs minus R: 17 + 27 + pi/2 3); symmetric K 0.5: 16 + 26 + pi/2 4. Open symmetric + reverse now allowed: extension Z -40..0 with the thickness centred (X 0..21 / Y -1..30); closed symmetric + reverse still refused. | Relief settings belong to bends between flanges (edge flange / corners, separate capability). |
+| D12, C12 | modify_feature_refused: zero and negative extrude depth and a 50 mm fillet on a 20 x 30 block make ModifyDefinition return False; the refused fillet left the model without the fillet (error 1) until a rebuild. modify_feature now releases access, rebuilds and raises FeatureError ("refused"): volume back to 6000 - 4 (1 - pi/4) 4 10, no feature error, and the next edits (R3, depth 20) are exact. modify_feature_data_types: shell Thickness 1 -> 2 mm gives 12000 - (20 - 2t)(30 - 2t)(20 - t) for both; linear pattern D1TotalInstances 2 -> 3 adds the third R2 hole (volume and cylinder count). modify_feature_all_configurations: a depth edit in the active configuration is 12000 mm3 in both configurations (native scope, documented; Dims.set for per-configuration values). modify_feature_component: AccessSelections(assembly, None) on a component's feature fails; with the component (new component= keyword, feature by name looked up on the component) the depth 10 -> 30 changes the component body (6000 -> 18000) and the part's feature. | Assembly-level features (assembly cuts) not tried. |
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
