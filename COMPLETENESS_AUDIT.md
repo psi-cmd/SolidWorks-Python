@@ -78,7 +78,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | S01 P1 | line, centerline, circle, arc, rect, corner_rect, polyline, point | untouched | — | Clockwise major/minor arcs, degenerate endpoints, open polyline, off-origin/other planes. |
 | S02 P1 | spline, ellipse, polygon, equation_curve, gear | partial | B16, B20, B22 | Gear: undercut, profile shift, helical; other equation expressions, equation editing, error recovery, reference/global expressions, changed document units. |
 | S03 P1 | Sketch3D | untouched | — | Spatial spline, constraints, construction, transforms; spatial arc/circle; 3D dimensions. |
-| S04 P1 | to_sketch / to_model | untouched | — | Offset/rotated planar face, 3D identity, inverse consistency. |
+| S04 P1 | to_sketch / to_model | done | B41 | Standard, offset, 30 degree inclined planes and block faces: axis-verified, inverse, normal sign (B41). |
 | S05 P1 | project (SketchUseEdge3) | untouched | — | chain=True, face with holes, multiple selections, transformed sketches. |
 | S06 P1 | offset (SketchOffset2) | untouched | — | both/chain/dimensions, negative distance; CapEnds fixed 0, construction policies. |
 | S07 P1 | constrain (AddRelation) | untouched | — | Tangent/parallel/perpendicular/coincident/concentric/equal/pierce/fixed, invalid combinations, 3D. |
@@ -86,7 +86,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | S09 P1 | sketch fillet | untouched | — | Delete/stop, selected vertex, existing constraints, curved edges. |
 | S10 P1 | sketch chamfer | untouched | — | Unequal distances, angle mode, corner/vertex selection. |
 | S11 P0 | trim | done | B5, B38 | Arcs, front/top/right planes (sketch-coordinate fix), off-segment and other-segment picks refused (B38). |
-| S12 P1 | extend / split | untouched | — | Curved and non-front-plane input, invalid endpoints, relations after split. |
+| S12 P1 | extend / split | done | B38, B41 | Sketch coordinates on all planes (B38); arcs and circles, relations after split, invalid points (B41). |
 | S13 P1 | slot | partial | B3 | Dimension=True, other planes; FullLength flag had no geometric effect (not exposed). |
 | S14 P1 | fully_define | partial | B5 | Mixed schemes, relation-only/dimension-only, non-English template. |
 
@@ -904,6 +904,13 @@ drawing finds them.
 | U01 | FeatureExtruRefSurface3's last two arguments are DeleteOriginalFace and KnitResult. A face extrudes its outline (four walls, 400 mm2 for a 20 x 20 face 5 mm). Kept face + knit: SOLIDWORKS deletes the whole solid (volume 0) - swpy knitted always, now only with delete_face; knit=True without it is refused. surface_extrude_face: kept (solid 1600 + walls 400), deleted and knitted (one 5-face sheet 1600, z 0..15), deleted unknitted (sheets 1200 and 400). surface_extrude_end_conditions[direction]: 10 mm along a 45 degree 3D sketch line, 141.421 mm2, z 0..7.071. | |
 | U13 | FaceIndex (0, 1, 2, -1) changes nothing on a planar or L-shaped sheet. With two sheets selected (bodies or faces) it picks the one that is thickened and the other is removed. thicken_one_sheet: two sheets refused with nothing changed; both faces of an L sheet thicken it once (x to 62, y to -2). | |
 | U14 | surface_cut_square_wave: a square-wave sheet (x -15, -5, 5, 15) cuts the 40 x 20 x 20 block into five strips: the default keeps the two 10 mm strips (4000 each), reverse the 5, 10, 5 mm strips (2000, 4000, 2000). | |
+
+### Batch 41 — rt56 (P1 high-value: sketch)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| S04 | No bug. sketch_transforms: a R1 circle at sketch (7, 3) mm on front/top/right, a plane at 30 degrees about Y, a plane 15 mm above top, the block's z 20 and x 40 faces, extruded 1 mm: to_model lies on the cylinder axis (distance 0) at (7,3,0) / (7,0,-3) / (0,3,-7) / (3 cos 30, -7, 1.5) / (7,15,-3) / (7,3,20) / (40,3,-7) mm; to_sketch inverts it; 2 mm along X x Y maps to sketch z 2. | |
+| S12 | No bug. sketch_curved_extend_split x front/top/right: quarter arc R10 extended to x = -6 (22.143 = 10 x 126.87 deg), then from the other end round to the same line (44.286); half arc split at 60 deg 10 pi/3 + 20 pi/3 with a coradial relation (28); circle split at 0/90 deg 5 pi + 15 pi; horizontal line split 5 + 15, horizontal plus collinear (27); split 5 mm off the line, beyond its end, and extending a lone line refused, sketch unchanged. | |
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

@@ -4156,6 +4156,81 @@ def test_sketch_trim_on_planes(r, plane):
     assert r("split") == [[0, 10], [0, 20]]
 
 
+# --- sketch transforms on planes and faces, curved extend / split (S04, S12) -------------------------
+
+SKETCH_TARGETS = (NEW_PART.format(name="st") + "opened.append(st)\n"
+                  "with st.sketch(st.planes.front) as s0:\n    s0.corner_rect((-40*mm,-40*mm),(40*mm,40*mm))\n"
+                  "st.extrude(s0,20*mm)\n"
+                  "C=swconst.swRefPlaneReferenceConstraints_e\n"
+                  "ax=st.reference_axis([st.planes.front,st.planes.right])\n"
+                  "incl30=st.reference_plane([(st.planes.front,C.swRefPlaneReferenceConstraint_Angle,math.radians(30)),\n"
+                  "                           (ax,C.swRefPlaneReferenceConstraint_Coincident,0.)])\n"
+                  "top15=st.offset_plane(st.planes.top,15*mm)\n"
+                  "face_z20=lambda: [f for f in st.faces if abs(f.Normal[2]-1)<1e-9 and abs(f.GetBox()[5]-20*mm)<1e-9][0]\n"
+                  "face_x40=lambda: [f for f in st.faces if abs(f.Normal[0]-1)<1e-9 and abs(f.GetBox()[0]-40*mm)<1e-9][0]\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("target,expected", [
+    ("st.planes.front", [7, 3, 0]), ("st.planes.top", [7, 0, -3]), ("st.planes.right", [0, 3, -7]),
+    ("incl30", [3 * math.cos(math.radians(30)), -7, 1.5]), ("top15", [7, 15, -3]),
+    ("face_z20()", [7, 3, 20]), ("face_x40()", [40, 3, -7])])
+def test_sketch_transforms(r, target, expected):
+    """A R1 circle at sketch (7, 3) mm on the standard planes, a plane at 30 degrees about Y, a plane
+    15 mm above the top plane and two faces of a block, extruded 1 mm: to_model((7, 3)) lies on the
+    cylinder's axis and matches the expected model point; to_sketch is its inverse, and a point 2 mm
+    along the sketch normal maps to sketch z 2 mm."""
+    r(based("st", SKETCH_TARGETS) + f"with st.sketch({target}) as s:\n    s.circle((7*mm,3*mm),1*mm)\n"
+      "    P=s.to_model((7*mm,3*mm))\n    O=s.to_model((0,0))\n"
+      "    X=[a-b for a,b in zip(s.to_model((1,0)),O)]\n    Y=[a-b for a,b in zip(s.to_model((0,1)),O)]\n"
+      "    n=[X[1]*Y[2]-X[2]*Y[1],X[2]*Y[0]-X[0]*Y[2],X[0]*Y[1]-X[1]*Y[0]]\n"
+      "    back=s.to_sketch(P)\n    above=s.to_sketch(tuple(P[i]+2*mm*n[i] for i in range(3)))\n"
+      "f=st.extrude(s,1*mm,merge=False)\n"
+      "q=[x for x in f.GetFaces() if x.GetSurface().IsCylinder()][0].GetSurface().CylinderParams\n"
+      "v=[P[i]-q[i] for i in range(3)]\nd=q[3:6]\n"
+      "axis_dist=math.dist((0,0,0),(v[1]*d[2]-v[2]*d[1],v[2]*d[0]-v[0]*d[2],v[0]*d[1]-v[1]*d[0]))\n"
+      "st.doc.ClearSelection2(True)\nf.Select2(False,0)\nst.doc.Extension.DeleteSelection2(0)")
+    assert r("[x/mm for x in P]") == pytest.approx(expected, abs=1e-9)
+    assert r("axis_dist") == pytest.approx(0, abs=1e-12)
+    assert r("[x/mm for x in back]") == pytest.approx([7, 3, 0], abs=1e-9)
+    assert r("[x/mm for x in above]") == pytest.approx([7, 3, 2], abs=1e-9)
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("plane", ["front", "top", "right"])
+def test_sketch_curved_extend_split(r, plane):
+    """A quarter arc R10 (0 to 90 degrees) extended from its 90 degree end to the line x = -6 mm
+    (126.87 degrees, 22.143 mm), then from its 0 degree end round to the same line (253.74 degrees);
+    a half arc split at 60 degrees (10 pi / 3 + 20 pi / 3, the pieces coradial); a circle split at 0
+    and 90 degrees (5 pi + 15 pi); a horizontal 20 mm line split at 5 mm (5 + 15, horizontal plus
+    collinear). A split point 5 mm off the line, one beyond its end, and extending a lone line are
+    refused with the sketch unchanged."""
+    r(based("ce", NEW_PART.format(name="ce") + "opened.append(ce)\n") +
+      "lens=lambda s,t=None: sorted(round(x.GetLength()/mm,4) for x in s._sketch.GetSketchSegments() if t is None or x.GetType()==t)\n"
+      "rels=lambda s: sorted(x.GetRelationType() for x in s._sketch.RelationManager.GetRelations(0))\nmsgs=[]\n"
+      f"with ce.sketch(ce.planes.{plane}) as s:\n"
+      "    a=s.arc((0,0),(10*mm,0),(0,10*mm))\n    s.line((-6*mm,-20*mm),(-6*mm,20*mm))\n"
+      "    s.extend(a,(0,10*mm))\n    once=lens(s,1)\n    s.extend(a,(10*mm,0))\n    twice=lens(s,1)\n"
+      f"with ce.sketch(ce.planes.{plane}) as s:\n"
+      "    a=s.arc((0,0),(10*mm,0),(-10*mm,0))\n    s.split(a,(5*mm,math.sqrt(75)*mm))\n    arc_split=[lens(s),rels(s)]\n"
+      f"with ce.sketch(ce.planes.{plane}) as s:\n"
+      "    c=s.circle((0,0),10*mm)\n    s.split(c,(10*mm,0),second=(0,10*mm))\n    circle_split=lens(s)\n"
+      f"with ce.sketch(ce.planes.{plane}) as s:\n"
+      "    l=s.line((0,0),(20*mm,0))\n    s.constrain([l],'horizontal')\n    s.split(l,(5*mm,0))\n    line_split=[lens(s),rels(s)]\n"
+      f"with ce.sketch(ce.planes.{plane}) as s:\n"
+      "    l=s.line((0,0),(20*mm,0))\n"
+      "    for call in (lambda: s.split(l,(10*mm,5*mm)), lambda: s.split(l,(30*mm,0)), lambda: s.extend(l,(18*mm,0))):\n"
+      "        try:\n            call()\n        except FeatureError as e:\n            msgs.append(str(e))\n"
+      "    unchanged=lens(s)")
+    t = math.degrees(math.atan2(8, 6))
+    assert r("once") == pytest.approx([round(10 * math.radians(180 - t), 4)])
+    assert r("twice") == pytest.approx([round(10 * math.radians(360 - 2 * t), 4)])
+    assert r("arc_split") == [pytest.approx([round(10 * math.pi / 3, 4), round(20 * math.pi / 3, 4)]), [28]]
+    assert r("circle_split") == pytest.approx([round(5 * math.pi, 4), round(15 * math.pi, 4)])
+    assert r("line_split") == [[5, 15], [4, 27]]
+    assert len(r("msgs")) == 3 and r("unchanged") == [20]
+
+
 # --- geometry: closed and missing projections, branches, overlap, closest point on faces (G10, G12, G14)
 
 def test_projection_closed_and_missing(r):
