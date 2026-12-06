@@ -982,20 +982,23 @@ class Model:
     def linear_pattern(self, features, direction, count, spacing, reverse=False, geometry=False,
                        *, direction2=None, count2=1, spacing2=0., reverse2=False, seed_only2=False, skip=None) -> "IFeature":
         """One/two direction pattern; counts include seed, spacings in metres.
-        seed_only2 patterns only the original seed along direction2.
-        skip accepts native SkippedItemArray indices."""
+        seed_only2 patterns only the original seed along direction2. skip leaves instances out:
+        (i, j) pairs ((0, 0) is the seed) or native indices i * count2 + j."""
         from swpy import build
         return build.linear_pattern(self, features, direction, count, spacing, reverse, geometry,
                                      direction2=direction2, count2=count2, spacing2=spacing2,
                                      reverse2=reverse2, seed_only2=seed_only2, skip=skip)
 
     def circular_pattern(self, features, axis, count, angle=None, reverse=False, geometry=False,
-                         *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, skip=None) -> "IFeature":
-        """Pattern about axis; angle is total span (rad), or increment if equal_spacing=False.
-        count2/angle2 define the opposite direction; skip uses native instance indices."""
+                         *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, symmetric=False,
+                         skip=None) -> "IFeature":
+        """Pattern about axis; angle is total span (rad), or increment if equal_spacing=False; counts
+        include the seed. count2/angle2 define the opposite direction, symmetric=True mirrors the
+        first instead. skip lists first-direction instances (1..count-1)."""
         from swpy import build
         return build.circular_pattern(self, features, axis, count, angle, reverse, geometry, equal_spacing=equal_spacing,
-                                      count2=count2, angle2=angle2, equal_spacing2=equal_spacing2, skip=skip)
+                                      count2=count2, angle2=angle2, equal_spacing2=equal_spacing2,
+                                      symmetric=symmetric, skip=skip)
 
     def chamfer(self, edges, distance, angle=None, *, distance2=None) -> "IFeature":
         """Distance-angle chamfer (45 degrees default) or two distances in metres."""

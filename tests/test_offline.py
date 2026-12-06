@@ -224,6 +224,15 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.base_flange(m, object(), .002, .003, depth=.04, symmetric=True, reverse_thickness=True),
     lambda m: build.linear_pattern(m, [object()], object(), 3, 0.),                # copies stacked silently
     lambda m: build.linear_pattern(m, [object()], object(), 1, .01),
+    lambda m: build.linear_pattern(m, [object()], object(), 3, .01, skip=[0]),      # the seed: dropped natively
+    lambda m: build.linear_pattern(m, [object()], object(), 3, .01, skip=[3]),      # out of range: dropped
+    lambda m: build.linear_pattern(m, [object()], object(), 3, .01, skip=[(0, 1)]),  # no second direction
+    lambda m: build.linear_pattern(m, [object()], object(), 3, .01, skip=[1, 1]),
+    lambda m: build.linear_pattern(m, [object()], object(), 3, .01, direction2=object(), count2=2, spacing2=.01,
+                                   seed_only2=True, skip=[1]),
+    lambda m: build.circular_pattern(m, [object()], object(), 1),
+    lambda m: build.circular_pattern(m, [object()], object(), 3, skip=[3]),          # direction 2 not skippable
+    lambda m: build.circular_pattern(m, [object()], object(), 3, symmetric=True, count2=2, angle2=1.),
     lambda m: assembly.mate(m, None, None, "screw"),                                # pitch required
     lambda m: assembly.mate(m, None, None, "rack_pinion", pitch=-.001),
     lambda m: assembly.mate(m, None, None, "coincident", pitch=.001),

@@ -1407,7 +1407,7 @@ def test_circular_second_direction(r):
       "circtwo.extrude(s,5*mm)\nax=circtwo.reference_axis([circtwo.planes.right,circtwo.planes.top])\n"
       "with circtwo.sketch(circtwo.faces.normal(Z).largest()) as s:\n    s.circle((30*mm,0),2*mm)\n"
       "seed=circtwo.cut(s)\n"
-      "f=circtwo.circular_pattern(seed,ax,3,math.pi/4,equal_spacing=False,count2=2,angle2=math.pi/3,equal_spacing2=False)")
+      "f=circtwo.circular_pattern(seed,ax,3,math.pi/4,equal_spacing=False,count2=3,angle2=math.pi/3,equal_spacing2=False)")   # count2 includes the seed
     assert r("len(circtwo.faces.cylindrical().radius(2*mm))") == 5
     assert r("circtwo.mass['volume']/mm**3") == pytest.approx((2500-5*4)*5*math.pi)
 
@@ -3599,3 +3599,83 @@ def test_surface_cut_curved(r, flip):
     assert r("sc.mass['volume']/mm**3") == pytest.approx(inside if flip else 16000 - inside, abs=1e-4)
     assert r("len(sc.bodies())") == (1 if flip else 2)
     assert r("sc.doc.ForceRebuild3(False)") is True
+
+
+# --- linear and circular pattern directions, skips, symmetric (F15, F16) -----------------------------
+
+PATTERN_PLATE = (NEW_PART.format(name="pp") + "opened.append(pp)\n"
+                 "with pp.sketch(pp.planes.front) as s0:\n    s0.rect((0,0),100*mm,100*mm)\npp.extrude(s0,5*mm)\n"
+                 "with pp.sketch(pp.faces.normal(Z).largest()) as s1:\n    s1.circle((0,0),3*mm)\npp.cut(s1)\n"
+                 "with pp.sketch(pp.faces.normal(Z).largest()) as s2:\n    s2.circle((20*mm,0),2*mm)\nseed_name=pp.cut(s2).Name\n"
+                 "with pp.sketch(pp.faces.normal(Z).largest()) as s3:\n    s3.circle((-5*mm,10*mm),2*mm)\nlin_name=pp.cut(s3).Name\n"
+                 "seed=lambda: pp.feature(seed_name)\nlin_seed=lambda: pp.feature(lin_name)\n"
+                 "axis=lambda: pp.faces.cylindrical().radius(3*mm)[0]\n"
+                 "def along(i):\n"
+                 "    return next(e for e in pp.edges if e.GetCurve().IsLine() and abs(abs(e.GetCurve().LineParams[3+i])-1)<1e-9\n"
+                 "                and abs(e.GetCurve().LineParams[2])<1e-9)\n"
+                 "def holes(r=2*mm):\n"
+                 "    return sorted({(round(f.GetSurface().CylinderParams[0]/mm,3), round(f.GetSurface().CylinderParams[1]/mm,3))\n"
+                 "                   for f in pp.faces.cylindrical().radius(r)})\n"
+                 "def angles():\n"
+                 "    return sorted(round(math.degrees(math.atan2(y,x)),3) for x,y in holes() if abs(math.hypot(x,y)-20)<1e-3)\n"
+                 "def grid():   # linear instances relative to their seed at (-5, 10)\n"
+                 "    return [(round(x+5,3),round(y-10,3)) for x,y in holes() if (x,y)!=(20.0,0.0)]\n"
+                 "def drop(f):\n"
+                 "    pp.doc.ClearSelection2(True); f.Select2(False,0); pp.doc.Extension.DeleteSelection2(0)\n")
+
+
+@pytest.mark.shared_doc
+def test_linear_pattern_directions(r):
+    """A 3 x 2 grid (20 mm along X, 30 mm along Y) of the R2 hole at (-5, 10): reverse flips the X
+    offsets, reverse2 the Y offsets, independently."""
+    r(based("pp", PATTERN_PLATE) + "grids={}\n"
+      "for rv in (False,True):\n    for rv2 in (False,True):\n"
+      "        f=pp.linear_pattern(lin_seed(),along(0),3,20*mm,reverse=rv,direction2=along(1),count2=2,spacing2=30*mm,reverse2=rv2)\n"
+      "        grids[(rv,rv2)]=grid()\n        drop(f)\n"
+      "grids=[grids[k] for k in sorted(grids)]")
+    grids = r("grids")
+    base = sorted(map(tuple, grids[0]))
+    xs, ys = sorted({x for x, _ in base}), sorted({y for _, y in base})
+    sx, sy = (1 if xs[-1] > 0 else -1), (1 if ys[-1] > 0 else -1)
+    assert base == sorted((sx * 20 * i, sy * 30 * j) for i in range(3) for j in range(2))
+    for (rv, rv2), grid in zip([(False, True), (True, False), (True, True)], grids[1:]):
+        fx, fy = (-sx if rv else sx), (-sy if rv2 else sy)
+        assert sorted(map(tuple, grid)) == sorted((fx * 20 * i, fy * 30 * j) for i in range(3) for j in range(2)), (rv, rv2)
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("skip,missing", [([(1, 0)], [(1, 0)]), ([(2, 1)], [(2, 1)]), ([(0, 1)], [(0, 1)]),
+                                          ([3], [(1, 1)]), ([(1, 0), (2, 1)], [(1, 0), (2, 1)])])
+def test_linear_pattern_skip_pairs(r, skip, missing):
+    """Skipped instances of the 3 x 2 grid by (i, j) pair or native index i * 2 + j: exactly those
+    holes are missing, compared with the full grid; the native array reads back the indices."""
+    r(based("pp", PATTERN_PLATE) +
+      "f=pp.linear_pattern(lin_seed(),along(0),3,20*mm,direction2=along(1),count2=2,spacing2=30*mm)\nfull=grid()\ndrop(f)\n"
+      f"f=pp.linear_pattern(lin_seed(),along(0),3,20*mm,direction2=along(1),count2=2,spacing2=30*mm,skip={skip!r})\n"
+      "kept=grid()\nstored=sorted(f.GetDefinition().SkippedItemArray)")
+    full = [tuple(p) for p in r("full")]
+    kept = [tuple(p) for p in r("kept")]
+    sx = 1 if max(x for x, _ in full) > 0 else -1
+    sy = 1 if max(y for _, y in full) > 0 else -1
+    gone = sorted(set(full) - set(kept))
+    assert gone == sorted((sx * 20 * i, sy * 30 * j) for i, j in missing)
+    assert r("stored") == sorted(i * 2 + j for i, j in missing)
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("mode,expected", [
+    ("plain", [0, 60, 120]), ("reverse", [-120, -60, 0]),
+    ("dir2_equal", [-90, -45, 0, 60, 120]), ("dir2_incremental", [-60, -30, 0, 60, 120]),
+    ("symmetric", [-120, -60, 0, 60, 120]), ("skip", [0, 60]), ("dir2_skip", [-90, -45, 0, 120])])
+def test_circular_pattern_directions(r, mode, expected):
+    """3 instances 60 degrees apart (incremental) of the R2 hole at R20 about the centre hole; hole
+    angles in degrees. A second direction of 3 instances with the seed over 90 degrees (equal) or
+    30 degrees apart (incremental: the count includes the seed here too), a symmetric mirror of the
+    first direction, and skipped first-direction instances."""
+    call = {"plain": "", "reverse": ",reverse=True", "dir2_equal": ",count2=3,angle2=math.pi/2",
+            "dir2_incremental": ",count2=3,angle2=math.pi/6,equal_spacing2=False", "symmetric": ",symmetric=True",
+            "skip": ",skip=[2]", "dir2_skip": ",count2=3,angle2=math.pi/2,skip=[1]"}[mode]
+    r(based("pp", PATTERN_PLATE) +
+      f"f=pp.circular_pattern(seed(),axis(),3,math.pi/3,equal_spacing=False{call})\nang=angles()")
+    assert r("ang") == pytest.approx(expected, abs=1e-2)
+    assert r("pp.doc.ForceRebuild3(False)") is True

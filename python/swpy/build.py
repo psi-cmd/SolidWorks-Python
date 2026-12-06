@@ -1850,25 +1850,56 @@ def mirror(model, features, plane, merge=True, geometry=False):
     return _check(doc.FeatureManager.InsertMirrorFeature2(False, geometry, merge, False, 0), "mirror")
 
 
+def _skip_indices(skip, count, count2=1):
+    """Native SkippedItemArray indices: 0-based, the seed is 0, instance (i, j) of a two-direction
+    pattern is i * count2 + j (verified). Accepts ints or (i, j) pairs; SOLIDWORKS drops the seed and
+    out-of-range indices silently, so they are refused here."""
+    if skip is None:
+        return None
+    out = []
+    for item in _as_list(skip) if not isinstance(skip, tuple) else [skip]:
+        if isinstance(item, tuple):
+            if len(item) != 2 or not all(isinstance(v, int) for v in item) or not (
+                    0 <= item[0] < count and 0 <= item[1] < count2):
+                raise ValueError(f"skip pair {item!r} is outside the {count} x {count2} pattern")
+            item = item[0] * count2 + item[1]
+        if not isinstance(item, int) or not 0 < item < count * count2:
+            raise ValueError(f"skip index {item!r} must be 1..{count * count2 - 1} (0 is the seed)")
+        out.append(item)
+    if not out or len(set(out)) != len(out):
+        raise ValueError("skip needs distinct instances")
+    return sorted(out)
+
+
 def _skip_pattern(model, feature, skip):
     if skip is not None:
         from System import Array, Int32
+        feature = _check(feature, "pattern")
         modify_feature(model, feature, lambda data: setattr(data, "SkippedItemArray", Array[Int32](skip)))
+        stored = sorted(feature.GetDefinition().SkippedItemArray or [])
+        if stored != skip:
+            raise FeatureError(f"pattern kept skipped instances {stored}, not {skip}", what="pattern skip")
     return _check(feature, "pattern")
 
 
 def linear_pattern(model, features, direction, count, spacing, reverse=False, geometry=False,
                    *, direction2=None, count2=1, spacing2=0., reverse2=False, seed_only2=False, skip=None):
-    """One or two direction feature pattern; counts include the seed."""
+    """One or two direction feature pattern; counts include the seed.
+    reverse/reverse2 flip each direction (direction 2 follows its edge's direction, often the
+    opposite of what one expects). skip lists instances to leave out: (i, j) pairs (i along
+    direction 1, j along direction 2, (0, 0) the seed) or native indices i * count2 + j."""
     if not isinstance(count, int) or count < (1 if direction2 is not None else 2) or not (spacing > 0):
         raise ValueError("linear pattern needs count >= 2 (1 with direction2) and positive spacing (a zero spacing stacks the "
                          "copies on the seed, which SOLIDWORKS accepts silently)")
-    doc = model.doc
-    features = _as_list(features)
     if direction2 is None and (count2 != 1 or spacing2 or reverse2 or seed_only2):
         raise ValueError("second direction options require direction2")
-    if direction2 is not None and (count2 < 2 or spacing2 <= 0):
+    if direction2 is not None and (not isinstance(count2, int) or count2 < 2 or spacing2 <= 0):
         raise ValueError("second direction requires count2 >= 2 and positive spacing2")
+    if skip is not None and seed_only2:
+        raise ValueError("skip with seed_only2 is not supported (its instance numbering is not verified)")
+    skip = _skip_indices(skip, count, count2)
+    doc = model.doc
+    features = _as_list(features)
     _marked(doc, direction, 1, False)
     if direction2 is not None:
         _marked(doc, direction2, 2)
@@ -1880,23 +1911,40 @@ def linear_pattern(model, features, direction, count, spacing, reverse=False, ge
     return _skip_pattern(model, feature, skip)
 
 
-def circular_pattern(model, features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, skip=None):
-    """Pattern over total angle, or incremental angle if equal_spacing=False."""
+def circular_pattern(model, features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True,
+                     count2=None, angle2=None, equal_spacing2=True, symmetric=False, skip=None):
+    """Pattern over total angle, or incremental angle if equal_spacing=False; counts include the seed.
+    count2/angle2 add a second direction (the opposite way round; angle2 total, or incremental with
+    equal_spacing2=False). symmetric=True mirrors the first direction instead (SOLIDWORKS copies its
+    count and spacing). skip lists first-direction instances (1..count-1; direction 2 instances
+    cannot be skipped natively)."""
     import math
+    if not isinstance(count, int) or count < 2:
+        raise ValueError("circular pattern needs count >= 2")
     if not equal_spacing and angle is None:
         raise ValueError("incremental spacing requires an explicit angle")
-    if (count2 is None) != (angle2 is None) or (count2 is not None and (count2 < 2 or angle2 <= 0)):
+    if symmetric and (count2 is not None or angle2 is not None or not equal_spacing2):
+        raise ValueError("symmetric mirrors the first direction; it takes no count2/angle2/equal_spacing2")
+    if (count2 is None) != (angle2 is None) or (count2 is not None and (not isinstance(count2, int) or count2 < 2 or angle2 <= 0)):
         raise ValueError("second direction requires count2 >= 2 and positive angle2")
     if count2 is None and not equal_spacing2:
         raise ValueError("equal_spacing2 requires second direction")
+    skip = _skip_indices(skip, count)
     doc = model.doc
     features = _as_list(features)
     if not features or _select(doc, [axis], mark=1) != 1 or _select(doc, features, append=True, mark=4) != len(features):
+        doc.ClearSelection2(True)
         raise FeatureError("circular pattern: selection failed")
+    second = count2 is not None or symmetric
+    total = 2 * math.pi if angle is None else angle
+    if symmetric:      # a full mirror only when direction 2 repeats direction 1's settings (verified)
+        number2, angle2, equal_spacing2 = count, total, equal_spacing
+    else:              # natively an incremental second direction counts instances beside the seed
+        number2 = 0 if count2 is None else count2 if equal_spacing2 else count2 - 1
     feature = _check(doc.FeatureManager.FeatureCircularPattern5(
-        count, 2 * math.pi if angle is None else angle, reverse, "", geometry,
-        equal_spacing, False, False, count2 is not None, False,
-        count2 or 0, angle2 or 0., "", equal_spacing2 if count2 is not None else False), "circular pattern")
+        count, total, reverse, "", geometry,
+        equal_spacing, False, False, second, symmetric,
+        number2, angle2 or 0., "", equal_spacing2 if second else False), "circular pattern")
     return _skip_pattern(model, feature, skip)
 
 

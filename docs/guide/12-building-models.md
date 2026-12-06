@@ -70,7 +70,7 @@ methods.
 | `combine(bodies, operation="add", main=None)` | Native Boolean add, intersect or subtract |
 | `mirror(features, plane, merge=True, geometry=False)` | Feature mirror |
 | `linear_pattern(features, direction, count, spacing, reverse=False, geometry=False, *, direction2=None, count2=1, spacing2=0, reverse2=False, seed_only2=False, skip=None)` | One/two-direction feature pattern |
-| `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, skip=None)` | Circular pattern by total span or increment |
+| `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, symmetric=False, skip=None)` | Circular pattern by total span or increment; second direction or symmetric mirror |
 | `fillet(edges, radius, *, propagate=True)` | Uniform radius or one constant radius per edge |
 | `face_fillet(first, second, radius=None, *, center=None, propagate=True)` | Face fillet or full round with center face set |
 | `chamfer(edges, distance, angle=None, *, distance2=None)` | Distance-angle (45° default) or two distances |
@@ -124,7 +124,12 @@ A draft tapers the whole thin outline, wall thickness included. `cap_ends=t` clo
 of a closed profile with that thickness (inside the depth); `corner_radius=r` rounds an open
 profile's corners with r on the sketch line. Like cut, a thin cut goes against the sketch normal
 by default: from a plane under the part, pass `reverse=True`.
-Cut additionally accepts `end="through_next"` without depth or until. Thin-wall revolve and sweep use thickness in metres; wall="two_side" accepts thickness2. Normal-to-profile loft ends use start_normal/end_normal, and optional positive native tangent weights for boss lofts. Pattern skip accepts native SkippedItemArray indices.
+Cut additionally accepts `end="through_next"` without depth or until. Thin-wall revolve and sweep use thickness in metres; wall="two_side" accepts thickness2. Normal-to-profile loft ends use start_normal/end_normal, and optional positive native tangent weights for boss lofts. Pattern `skip` takes `(i, j)` pairs (i along direction 1, j along direction 2, `(0, 0)` the seed)
+or native indices `i * count2 + j`; the seed, out-of-range indices and, for circular patterns,
+second-direction instances are refused (SOLIDWORKS drops them silently). Every pattern count
+includes the seed, also an incremental circular second direction (natively it does not).
+`circular_pattern(symmetric=True)` mirrors the first direction. Linear "up to reference" spacing is
+not exposed: setting it through the feature data is stored but the instances keep count and spacing.
 
 For subtraction, pass the tool bodies as `bodies` and the retained target as `main`.
 

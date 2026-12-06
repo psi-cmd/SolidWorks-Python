@@ -13,6 +13,18 @@ All notable changes to this project are documented here. The format follows
   SOLIDWORKS quirks (numbers in exponent notation and the literal "No" create broken or rejected
   properties; a failed write never deletes the existing property).
 
+### Changed
+- `circular_pattern`: an incremental second direction (`equal_spacing2=False`) now counts the seed in
+  `count2`, like every other pattern count (SOLIDWORKS counts it only for equal spacing); `count2=2`
+  used to give two extra instances, now one. New `symmetric=True` mirrors the first direction.
+- Pattern `skip` takes `(i, j)` pairs or native indices and refuses the seed, out-of-range and
+  direction-2 circular indices, which SOLIDWORKS dropped silently.
+- `surface_cut(keep_piece=...)` refuses anything but -1: SOLIDWORKS ignores the piece index and keeps
+  every piece.
+- `thin_extrude(sketch, depth=None, thickness=None, ...)`: thickness is required, depth optional (up-to
+  end conditions); `surface_extrude` depth is optional the same way.
+- `revolve` refuses an up-to-body end (`end="body"`); SOLIDWORKS revolved the blind angle instead.
+
 ## [0.2.0] - 2026-10-06 - first public release
 
 ### Security

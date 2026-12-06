@@ -108,8 +108,8 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | F12 P1 | helix / variable_helix | partial | B5 | Other variable-pitch modes, region editing, direction/taper geometry, failure cleanup. |
 | F13 P1 | combine | untouched | — | Disconnected results, multiple tools, invalid body selection. |
 | F14 P1 | mirror | untouched | — | Geometry pattern, merge=False; body mirror, knit, scope. |
-| F15 P0 | linear_pattern | partial | B2 | reverse2, geometry pattern, skip, equal spacing in second direction, offsets/vary, index range/invalid inputs. |
-| F16 P0 | circular_pattern | partial | B5 | Circular skip, reverse2, second direction, variation, invalid inputs. |
+| F15 P0 | linear_pattern | done | B2, B35 | reverse/reverse2, geometry, (i, j) skip with range and readback (B35). Not exposed: up to reference (feature data stored, geometry unchanged), vary instance (P2). |
+| F16 P0 | circular_pattern | done | B5, B35 | Reverse, second direction equal/incremental (seed counted consistently), symmetric, skip range (B35). Not exposed: vary instance (P2). |
 
 ### U — surfaces
 
@@ -854,6 +854,13 @@ drawing finds them.
 | U13 | `thicken(fill_volume=)`: FillVolume on a closed knitted sheet (tube capped at the top + planar bottom + knit) gives the 2000 mm3 solid it encloses (box = the sheet's, thickness unused); as a cut it removes 2000 mm3 from a block around it. Half-cylinder sheet R10 x 20, 2 mm: out 440 pi, in 360 pi, both 800 pi mm3. A sheet on two blocks merges with both, or with bodies=[A] only with A (B stays a 3000 mm3 block). | FaceIndex. |
 | U14 | Curved tool: an R12 cylinder sheet through a 40 x 20 x 20 block keeps the outside as two pieces (16000 - 8327.538 mm3), reversed the inside as one (20 x the circle clipped to abs(y) <= 10). `keep_piece` other than -1 now raises ValueError. | Other multi-region tools. |
 | P1 | InsertCutSurface ignores KeepPieceIndex: -1, 0, 1 and 2 all keep both pieces of the R12 cut. Surface extrude up to body (swEndCondUpToBody) creates no feature with marks 1, 2, 8, 16 or 32. Capping both ends of a closed profile extruded both ways makes a solid body whatever KnitResult is (so it cannot feed fill volume; a knitted closed sheet can). Thicken direction 0 on a knitted closed sheet went inward in the shared test document and outward in a fresh one: side 0/1 follow the sheet's face normals. | |
+
+### Batch 35 — rt55 (P0 backlog: linear and circular patterns)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F15 | linear_pattern_directions: a 3 x 2 grid (20 mm X, 30 mm Y) of an R2 hole; reverse flips the X offsets, reverse2 the Y offsets, all four combinations exact. Direction 2 follows its edge (on the test plate -Y by default). linear_pattern_skip_pairs: SkippedItemArray is 0-based with the seed at 0 and instance (i, j) at i * count2 + j (each of the five instances checked one at a time); skip takes (i, j) pairs or ints, refuses the seed, out-of-range indices (SOLIDWORKS drops them silently: they read back empty), duplicates and skip with seed_only2 (numbering unverified), and reads the array back. geometry=True reads back GeometryPattern. | Up to reference (D1EndCondition=1 with D1EndReference/offset/UseSpacing is stored through the feature data, but the instances keep count and spacing even after rebuild), vary instance. |
+| F16 | circular_pattern_directions (3 instances 60 degrees apart, hole angles): reverse -120/-60/0; second direction equal 3 over 90 degrees adds -45/-90; incremental 30 degrees with count2=3 adds -30/-60 (natively Number2 counts the seed only with equal spacing: incremental 3 gave -30/-60/-90, so swpy passes count2 - 1); symmetric=True mirrors the first direction (-60/-120) - only when direction 2 repeats direction 1's count, angle and spacing type (equal spacing 2 with incremental 1 gave only -120), so swpy passes those; skip [2] and with a second direction skip [1]. Direction-2 instances cannot be skipped (indices past count read back empty): refused. circular_second_direction updated to count2=3 for its five holes. | Vary instance. |
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
