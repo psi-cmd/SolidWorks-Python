@@ -162,7 +162,7 @@ normalized 0..1 domain. Surface intersections concern underlying surfaces, not t
 
 | Method | Creates |
 |---|---|
-| `surface_extrude(sketch, depth, *, reverse=False, both=False, depth2=None, direction=None, start=None, start_offset=0)` | Sheet from open or closed curves |
+| `surface_extrude(sketch, depth=None, *, reverse=False, both=False, depth2=None, direction=None, start=None, start_offset=0, draft=0, draft2=None, until=None, offset=0, translate=False, end="surface", until2=None, cap_ends=False)` | Sheet from open or closed curves, with extrude's end conditions |
 | `surface_revolve(sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None)` | Revolved sheet |
 | `surface_sweep(profile, path, *, guides=None, twist=0, keep_normal=False)` | Swept sheet |
 | `surface_loft(profiles, *, guides=None, closed=False, start_normal=False, end_normal=False)` | Lofted sheet |
@@ -170,15 +170,27 @@ normalized 0..1 domain. Surface intersections concern underlying surfaces, not t
 | `fill_surface(boundaries, *, resolution=2, continuity=None, faces=None, constraints=None, optimize=False, merge=False, solid=False)` | Filled sheet; explicit continuity uses boundary edges |
 | `surface_offset(surfaces, distance, *, reverse=False)` | Normal-offset sheet |
 | `surface_extend(edges, distance=None, *, linear=False, until=None)` | Extend sheet edges by distance or to point |
-| `surface_cut(surface, *, reverse=False, keep_piece=-1, bodies=None)` | Cut solids using a sheet or plane |
+| `surface_cut(surface, *, reverse=False, keep_piece=-1, bodies=None)` | Cut solids using a sheet or plane (every piece on the kept side stays) |
 | `surface_trim(tool, keep_points, *, mutual=False, sew=False, view="*Isometric")` | Parametric trim; model-space interior points (m) identify visible regions to retain; view=None uses the current view |
 | `surface_untrim(entities, *, face_edges="internal", edge_mode="extend", distance=0, merge=True, trim_opposite=False)` | Restore surface boundaries or fill holes |
 | `ruled_surface(edges, length, *, mode="normal", direction=None, reverse=False, alternate_face=False, sew=False)` | Tangent, normal, or vector-swept ruled sheet |
 | `knit(surfaces, *, solid=False, merge=True, tolerance=1e-5)` | Knit selected sheets |
-| `thicken(surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None)` | Solid or cut thickening of sheets |
+| `thicken(surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None, fill_volume=False)` | Solid or cut thickening of sheets; `fill_volume` fills a closed sheet |
 
-Thicken direction uses the native 0/1/2 side setting. On a planar sheet the
-two-sided mode (2) uses the supplied thickness on each side. Explicit fill
+Thicken direction uses the native 0/1/2 side setting. Which side 0 and 1 take follows the sheet's
+face normals (on a knitted closed sheet it can be inside); the two-sided mode (2) uses the supplied
+thickness on each side. `fill_volume=True` turns a closed (knitted) sheet into the solid it
+encloses, ignoring the thickness; with `cut=True` it removes that volume.
+
+`surface_extrude` takes extrude's end conditions (`until` with `end="surface"`/`"vertex"` and
+`offset`, `"next"`, `"through_all"`, `until2`, draft, `direction`, `start`; `start_offset` may be
+negative). It has no up to body: SOLIDWORKS creates no feature, so swpy refuses it. `cap_ends=True`
+closes the far end of a closed profile; extruding both ways with `depth2` or `until2` caps both ends,
+and the closed result is a solid body, not a sheet.
+
+`surface_cut` keeps every piece on the retained side (`reverse` picks the side). SOLIDWORKS ignores
+the native piece index, so `keep_piece` accepts only -1; remove unwanted pieces with
+`delete_bodies`. Explicit fill
 continuity accepts "contact", "tangent", or "curvature", either globally or
 per edge. See the completeness audit for validated cases and remaining modes.
 

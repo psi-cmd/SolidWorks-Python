@@ -832,14 +832,21 @@ class Model:
         from swpy import build
         return build.modify_feature(self, feature, edit)
 
-    def surface_extrude(self, sketch, depth, *, reverse=False, both=False,
-                        depth2=None, direction=None, start=None, start_offset=0.) -> "IFeature":
+    def surface_extrude(self, sketch, depth=None, *, reverse=False, both=False,
+                        depth2=None, direction=None, start=None, start_offset=0., draft=0.0, draft2=None,
+                        until=None, offset=0.0, translate=False,
+                        end: Literal["surface", "vertex", "next", "through_all"] = "surface", until2=None,
+                        cap_ends: bool = False) -> "IFeature":
         """Extrude open or closed sketch curves into a sheet; depth in metres.
         reverse flips direction; both splits total depth equally unless depth2 is supplied.
-        direction/start/start_offset follow extrude semantics."""
+        End conditions, draft, direction and start follow extrude (no up to body; start_offset is
+        signed). cap_ends closes the far end of a closed profile; both ways with depth2/until2 it
+        caps both ends and the result is a solid body."""
         from swpy import build
-        return build.surface_extrude(self, sketch, depth, reverse=reverse, both=both,
-                                     depth2=depth2, direction=direction, start=start, start_offset=start_offset)
+        return build.surface_extrude(self, sketch, depth, reverse=reverse, both=both, depth2=depth2,
+                                     direction=direction, start=start, start_offset=start_offset, draft=draft,
+                                     draft2=draft2, until=until, offset=offset, translate=translate, end=end,
+                                     until2=until2, cap_ends=cap_ends)
 
     def surface_revolve(self, sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None) -> "IFeature":
         """Revolve sketch curves around a centerline; radians, full turn if angle=None.
@@ -847,12 +854,15 @@ class Model:
         from swpy import build
         return build.surface_revolve(self, sketch, angle, reverse=reverse, both=both, angle2=angle2, axis=axis)
 
-    def thicken(self, surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None) -> "IFeature":
+    def thicken(self, surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None,
+                fill_volume: bool = False) -> "IFeature":
         """Thicken sheet bodies/faces; thickness in metres.
         direction: 0=side 1, 1=side 2, 2=both sides.
-        cut=True removes material; bodies selects explicit feature scope."""
+        cut=True removes material; bodies selects explicit feature scope.
+        fill_volume makes the solid a closed (knitted) sheet encloses (cut: removes it)."""
         from swpy import build
-        return build.thicken(self, surfaces, thickness, direction=direction, merge=merge, cut=cut, bodies=bodies)
+        return build.thicken(self, surfaces, thickness, direction=direction, merge=merge, cut=cut, bodies=bodies,
+                             fill_volume=fill_volume)
 
     def surface_sweep(self, profile, path, *, guides=None, twist=0.0, keep_normal=False,circular_diameter=None) -> "IFeature":
         """Sweep open/closed profile curves along a sketch or edge path.
@@ -891,7 +901,8 @@ class Model:
 
     def surface_cut(self, surface, *, reverse=False, keep_piece=-1, bodies=None) -> "IFeature":
         """Cut solids with a surface or plane; reverse flips the retained side.
-        keep_piece=-1 for an unambiguous cut, otherwise a zero-based result index. bodies restricts affected solids."""
+        Every piece on the retained side stays: SOLIDWORKS ignores a piece index, so keep_piece accepts
+        only -1 (use delete_bodies afterwards). bodies restricts affected solids."""
         from swpy import build
         return build.surface_cut(self, surface, reverse=reverse, keep_piece=keep_piece, bodies=bodies)
 

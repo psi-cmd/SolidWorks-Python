@@ -3480,3 +3480,122 @@ def test_thin_extrude_end_conditions(r, mode, added, bodies):
         assert r(f"[[b.GetBodyBox()[2]/mm, b.GetBodyBox()[5]/mm] for b in ends.bodies()"
                  f" if {low}*mm-1e-9 <= b.GetBodyBox()[2] and b.GetBodyBox()[5] < 29*mm]") == [pytest.approx(box, abs=1e-6)]
     assert r("ends.doc.ForceRebuild3(False)") is True
+
+
+# --- surface extrude end conditions (U01), thicken options (U13), curved surface cut (U14) ---------
+
+SURFACE_ENDS = (NEW_PART.format(name="se") + "opened.append(se)\n"
+                "p10=se.offset_plane(se.planes.front,10*mm)\np40=se.offset_plane(se.planes.front,40*mm)\n"
+                "p20=se.offset_plane(se.planes.front,20*mm)\n"
+                "with se.sketch(p20) as s0:\n    s0.rect((0,0),60*mm,60*mm)\nse.extrude(s0,10*mm)\nv0=se.mass['volume']\n"
+                "corner=lambda: next(v for e in se.edges for v in (e.GetStartVertex(),e.GetEndVertex()) if v is not None\n"
+                "                    and max(abs(a-b) for a,b in zip(v.GetPoint(),(.03,.03,.03)))<1e-9)\n"
+                "def sheets():\n    bs=se.bodies(False)\n"
+                "    return [len(bs), sum(f.GetArea() for b in bs for f in b.GetFaces())/mm**2,\n"
+                "            min(b.GetBodyBox()[2] for b in bs)/mm if bs else None, max(b.GetBodyBox()[5] for b in bs)/mm if bs else None]\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("mode,area,z", [
+    ("surface", 800, [0, 40]), ("offset", 700, [0, 35]), ("vertex", 600, [0, 30]), ("next", 400, [0, 20]),
+    ("through_all", 600, [0, 30]), ("until2", 800, [0, 40]), ("negative_start", 200, [-5, 5]),
+    ("draft", None, [0, 10]), ("cap_ends", 800, [0, 10]), ("cap_both", None, None)])
+def test_surface_extrude_end_conditions(r, mode, area, z):
+    """A block z 20..30 (60 x 60) and planes at z 10 and 40. A 20 mm line on the front plane as a sheet:
+    up to the z 40 plane, 5 mm short of it, up to the block's top corner (vertex), up to the next face
+    (the block's bottom), through all (the block's top); from z 10 up to z 40 and down to the front
+    plane (until2); 10 mm starting 5 mm behind the sketch. A 20 x 10 rectangle: 10 mm with a 10 degree
+    draft (four trapezoids), with the far end capped (five faces), and 5 mm each way with both ends
+    capped, which closes it into a 2000 mm3 solid."""
+    profile = "    s.rect((0,0),20*mm,10*mm)\n" if mode in ("draft", "cap_ends", "cap_both") else "    s.line((-10*mm,0),(10*mm,0))\n"
+    call = {"surface": "until=p40", "offset": "until=p40,offset=5*mm", "vertex": "until=corner(),end='vertex'",
+            "next": "end='next'", "through_all": "end='through_all'", "until2": "both=True,until=p40,until2=se.planes.front",
+            "negative_start": "10*mm,start_offset=-5*mm", "draft": "10*mm,draft=math.radians(10)",
+            "cap_ends": "10*mm,cap_ends=True", "cap_both": "5*mm,both=True,depth2=5*mm,cap_ends=True"}[mode]
+    r(based("se", SURFACE_ENDS) + f"with se.sketch({'p10' if mode == 'until2' else 'se.planes.front'}) as s:\n" + profile +
+      f"f=se.surface_extrude(s,{call})")
+    assert r("f.GetTypeName2()") == "ExtruRefSurface"
+    if mode == "cap_both":
+        assert r("sheets()[0]") == 0
+        assert r("[len(se.bodies()), (se.mass['volume']-v0)/mm**3]") == pytest.approx([2, 2000])
+    else:
+        t = math.tan(math.radians(10))
+        expected = (60 + 60 - 8 * 10 * t) / 2 * 10 / math.cos(math.radians(10)) if area is None else area
+        assert r("sheets()") == pytest.approx([1, expected] + z, abs=1e-4)
+        if mode == "cap_ends":
+            assert r("len(se.bodies(False)[0].GetFaces())") == 5
+    assert r("se.doc.ForceRebuild3(False)") is True
+
+
+THICKEN_BASES = {
+    # a closed sheet: a 20 x 10 x 10 tube capped at the top, a planar bottom, knitted (not a solid)
+    "closed": ("with tk.sketch(tk.planes.front) as s0:\n    s0.rect((0,0),20*mm,10*mm)\ntk.surface_extrude(s0,10*mm,cap_ends=True)\n"
+               "with tk.sketch(tk.planes.front) as s1:\n    s1.rect((0,0),20*mm,10*mm)\ntk.planar_surface(s1)\n"
+               "tk.knit(tk.bodies(False))\n"),
+    # the same closed sheet inside a 30 x 20 x 20 block (z -5..15)
+    "enclosed": ("pm5=tk.offset_plane(tk.planes.front,-5*mm)\nwith tk.sketch(pm5) as b0:\n    b0.rect((0,0),30*mm,20*mm)\n"
+                 "tk.extrude(b0,20*mm)\n"
+                 "with tk.sketch(tk.planes.front) as s0:\n    s0.rect((0,0),20*mm,10*mm)\ntk.surface_extrude(s0,10*mm,cap_ends=True)\n"
+                 "with tk.sketch(tk.planes.front) as s1:\n    s1.rect((0,0),20*mm,10*mm)\ntk.planar_surface(s1)\n"
+                 "tk.knit(tk.bodies(False))\n"),
+    # a half cylinder sheet R10, 20 long
+    "half": "with tk.sketch(tk.planes.front) as s0:\n    s0.arc((0,0),(10*mm,0),(-10*mm,0))\ntk.surface_extrude(s0,20*mm)\n",
+    # blocks A x -20..-5 and B x 5..20 (y -10..10, z 0..10), a 30 x 10 sheet on their tops at z 10
+    "two": ("with tk.sketch(tk.planes.front) as b0:\n    b0.corner_rect((-20*mm,-10*mm),(-5*mm,10*mm))\n"
+            "    b0.corner_rect((5*mm,-10*mm),(20*mm,10*mm))\ntk.extrude(b0,10*mm)\n"
+            "p10=tk.offset_plane(tk.planes.front,10*mm)\nwith tk.sketch(p10) as s1:\n    s1.rect((0,0),30*mm,10*mm)\n"
+            "tk.planar_surface(s1)\n"),
+}
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("mode,base,expected", [
+    ("fill", "closed", 2000), ("shell", "closed", 2016), ("fill_cut", "enclosed", -2000),
+    ("curved_0", "half", 440 * math.pi), ("curved_1", "half", 360 * math.pi), ("curved_2", "half", 800 * math.pi),
+    ("scoped", "two", None), ("unscoped", "two", None)])
+def test_thicken_options(r, mode, base, expected):
+    """fill_volume turns a closed knitted sheet into the 2000 mm3 solid it encloses (without it, a
+    1 mm wall on each side, direction=2: 22 x 12 x 12 - 18 x 8 x 8; which side directions 0 and 1 take
+    follows the knitted sheet's normals), and as a cut removes that volume from a block around it. A R10 half-cylinder sheet thickened 2 mm out (R10..12), in (R8..10) and both ways (R8..12).
+    A sheet on two blocks merges with both, or only with block A when bodies=[A]."""
+    call = {"fill": "1*mm,fill_volume=True", "shell": "1*mm,direction=2", "fill_cut": "1*mm,cut=True,fill_volume=True",
+            "curved_0": "2*mm,direction=0", "curved_1": "2*mm,direction=1", "curved_2": "2*mm,direction=2",
+            "scoped": "2*mm,bodies=[block_a()]", "unscoped": "2*mm"}[mode]
+    r(based("tk", NEW_PART.format(name="tk") + "opened.append(tk)\n" + THICKEN_BASES[base], key=f"tk_{base}")
+      + "v0=tk.mass['volume'] if tk.bodies() else 0.\n"
+      "block_a=lambda: [b for b in tk.bodies() if b.GetBodyBox()[3] < 0][0]\n"
+      f"f=tk.thicken(tk.bodies(False)[0],{call})\nadded=(tk.mass['volume']-v0)/mm**3")
+    if expected is not None:
+        assert r("added") == pytest.approx(expected, abs=1e-4)
+    if mode == "fill":
+        assert r("[v/mm for v in tk.bodies()[0].GetBodyBox()]") == pytest.approx([-10, -5, 0, 10, 5, 10], abs=1e-6)
+    if base == "two":
+        # scoped: A grows over the gap to x 15 and B stays a separate 15 x 20 x 10 block
+        boxes = r("sorted([round(b.GetBodyBox()[0]/mm,6), round(b.GetBodyBox()[3]/mm,6), round(b.GetMassProperties(1)[3]/mm**3,4)] for b in tk.bodies())")
+        if mode == "scoped":
+            assert [b[:2] for b in boxes] == [[-20, 15], [5, 20]] and boxes[1][2] == pytest.approx(3000)
+        else:
+            assert len(boxes) == 1 and boxes[0][:2] == [-20, 20]
+    assert r("tk.doc.ForceRebuild3(False)") is True
+
+
+def _inside_r12_block_mm3():
+    # cylinder R12 (axis Z) inside the 40 x 20 x 20 block: the circle clipped to |y| <= 10, 20 high
+    cap = 144 * math.acos(10 / 12) - 10 * math.sqrt(44)
+    return 20 * (144 * math.pi - 2 * cap)
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("flip", [False, True])
+def test_surface_cut_curved(r, flip):
+    """A R12 cylindrical sheet (axis Z, beyond the block both ways) cuts a 40 x 20 x 20 block: by
+    default the outside stays, as two separate pieces; reversed, the inside stays as one piece."""
+    r(based("sc", NEW_PART.format(name="sc") + "opened.append(sc)\n"
+            "with sc.sketch(sc.planes.front) as s0:\n    s0.rect((0,0),40*mm,20*mm)\nsc.extrude(s0,20*mm)\n"
+            "pm5=sc.offset_plane(sc.planes.front,-5*mm)\nv0=sc.mass['volume']\n")
+      + "with sc.sketch(pm5) as s:\n    s.circle((0,0),12*mm)\ntool=sc.surface_extrude(s,30*mm)\n"
+      f"f=sc.surface_cut(tool,reverse={flip!r})")
+    inside = _inside_r12_block_mm3()
+    assert r("sc.mass['volume']/mm**3") == pytest.approx(inside if flip else 16000 - inside, abs=1e-4)
+    assert r("len(sc.bodies())") == (1 if flip else 2)
+    assert r("sc.doc.ForceRebuild3(False)") is True

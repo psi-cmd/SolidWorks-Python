@@ -992,21 +992,31 @@ def revolve(model, sketch, angle=None, cut=False, merge=True, reverse=False, bot
                    "revolve", before)
 
 
-def surface_extrude(model, sketch, depth, *, reverse=False, both=False,
-                    depth2=None, direction=None, start=None, start_offset=0.):
-    """Extrude open or closed sketch curves as a sheet, without thickness."""
+def surface_extrude(model, sketch, depth=None, *, reverse=False, both=False,
+                    depth2=None, direction=None, start=None, start_offset=0., draft=0.0, draft2=None,
+                    until=None, offset=0.0, translate=False,
+                    end: Literal["surface", "vertex", "next", "through_all"] = "surface", until2=None,
+                    cap_ends: bool = False):
+    """Extrude open or closed sketch curves as a sheet, without thickness.
+
+    End conditions, draft, direction and start work as in extrude (start_offset is signed: negative
+    starts behind the sketch plane); there is no up to body (SOLIDWORKS creates no feature).
+    cap_ends closes the far end of a closed profile; extruding both ways with independent sides
+    (depth2, until2) caps both ends, which closes the sheet into a solid body.
+    """
+    if end == "body":
+        raise ValueError("surface extrude has no up to body (SOLIDWORKS creates no feature)")
+    single, ends, (t0, _, _) = _extrusion_ends(
+        model, sketch, "surface extrude", depth, both, draft, draft2, until, offset, translate, depth2, end,
+        until2, direction, start, start_offset, None)
     doc = model.doc
-    if depth2 is not None and (not both or depth <= 0 or depth2 <= 0):
-        raise ValueError("depth2 requires both=True and positive depths")
-    t0, _, _ = _extrusion_references(doc, sketch, direction, start, start_offset)
     before = doc.FeatureByPositionReverse(0)
     doc.FeatureManager.FeatureExtruRefSurface3(
-        depth2 is None, reverse, t0, start_offset, 6 if both and depth2 is None else 0, 0, depth, depth2 or 0.,
-        False, False, False, False, 0., 0., False, False, False, False,
-        False, False, False, True)
+        single, reverse, t0, start_offset, *ends, cap_ends, cap_ends and not single, False, True)
     feature = doc.FeatureByPositionReverse(0)
     if feature is None or feature == before or feature.GetTypeName2() != "ExtruRefSurface":
-        raise FeatureError("surface extrude failed")
+        doc.ClearSelection2(True)
+        raise FeatureError("surface extrude failed", what="surface extrude")
     return _check(feature, "surface extrude")
 
 
@@ -1026,8 +1036,11 @@ def surface_revolve(model, sketch, angle=None, *, reverse=False, both=False, ang
         0., 0., 0, 0., 0., False, True, True), "surface revolve")
 
 
-def thicken(model, surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None):
-    """Thicken selected sheet bodies/faces; direction is native 0/1/2."""
+def thicken(model, surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None,
+            fill_volume: bool = False):
+    """Thicken selected sheet bodies/faces; direction is native 0/1/2.
+    fill_volume turns a closed (knitted) sheet into the solid it encloses (thickness is then unused),
+    or with cut=True removes that volume."""
     if cut and not merge:
         raise ValueError("merge=False is only meaningful for a boss")
     if bodies is not None and not cut and not merge:
@@ -1038,9 +1051,9 @@ def thicken(model, surfaces, thickness, *, direction=0, merge=True, cut=False, b
         _marked(doc, bodies, 8)
     if cut:
         return _check(doc.FeatureManager.FeatureCutThicken(
-            thickness, direction, 0, False, True, bodies is None), "thicken cut")
+            thickness, direction, 0, fill_volume, True, bodies is None), "thicken cut")
     return _check(doc.FeatureManager.FeatureBossThicken(
-        thickness, direction, 0, False, merge, True, bodies is None), "thicken")
+        thickness, direction, 0, fill_volume, merge, True, bodies is None), "thicken")
 
 
 def _last_feature(doc, before, what):
@@ -1156,7 +1169,11 @@ def fill_surface(model, boundaries, *, resolution: int = 2, continuity=None,
 
 
 def surface_cut(model, surface, *, reverse=False, keep_piece=-1, bodies=None):
-    """Cut solid material using a selected surface or plane."""
+    """Cut solid material using a selected surface or plane; reverse keeps the other side.
+    Every piece on the kept side stays: SOLIDWORKS ignores KeepPieceIndex, so keep_piece accepts only
+    -1 (remove unwanted pieces afterwards with delete_bodies)."""
+    if keep_piece != -1:
+        raise ValueError("SOLIDWORKS ignores keep_piece (every piece is kept); use delete_bodies afterwards")
     doc = model.doc
     _marked(doc, surface, 0, False)
     from swpy.com import dispatch_array

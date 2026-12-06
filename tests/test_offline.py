@@ -212,6 +212,12 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.thin_extrude(m, object(), .01, .001, corner_radius=-.001),
     lambda m: build.thin_extrude(m, object(), .01, .001, depth2=.01),
     lambda m: build.thin_extrude(m, object(), .01, .001, merge=False, bodies=[object()]),
+    lambda m: build.surface_extrude(m, object(), until=object(), end="body"),     # SW creates no feature
+    lambda m: build.surface_extrude(m, object()),                                 # depth or until
+    lambda m: build.surface_extrude(m, object(), .01, depth2=.01),
+    lambda m: build.surface_extrude(m, object(), .01, end="next"),
+    lambda m: build.surface_extrude(m, object(), .01, until2=object()),
+    lambda m: build.surface_cut(m, object(), keep_piece=0),                       # SW keeps every piece
     lambda m: build.extrude(m, object(), .01, merge=False, bodies=[object()]),      # scope ignored natively
     lambda m: build.thicken(m, [object()], .001, merge=False, bodies=[object()]),
     lambda m: build.base_flange(m, object(), .002, .003, reverse_thickness=True),   # closed: no effect
