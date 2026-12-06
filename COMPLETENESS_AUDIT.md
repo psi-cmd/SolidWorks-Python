@@ -736,6 +736,33 @@ sun gear not held towards the cover, internal gear not held towards the cover, s
 towards the cover; the 0.678 mm3 key-corner overlap of the internal gear in the housing has no fit.
 These are open design-reading questions, not fixed.
 
+### Batch 27 — rt50 (held, captured or free; joints the model does not show)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| A02 | `check`: where its own group leaves a part free along the axis, the other groups' contacts and facing gaps are searched the same way and the finding says "captured by X, gap g" (or "touching") - the part cannot leave, but would run against a part moving differently under an axial load - or nothing stops it; the part closure carries `captured`. `joined=(pattern, pattern, how)` for joints the geometry does not show (riveted, bonded, welded): a touching pair gets a "joined" contact holding both every way; a rule naming no touching pair, or a pair in two groups, is a finding. `accept` now also takes part findings, per free direction by the capturing part ("*" also matches a direction nothing stops). captured_by_another_group_and_accept, joined_parts_hold_each_other (16 offline tests). | Capture is read one contact or facing plane deep: the chain beyond (what holds the capturing group) is the group check's job; a capture by a part on a crossing axis is not looked for. |
+| P1 | End play compared a gap read from the model with float_ exactly: the planet shafts' designed 0.5 mm end play read 0.5000000x mm and was reported free. Gaps now count as end play up to float_ + GAP_TOL (1 nm). end_play_counts_as_a_stop_up_to_float covers a designed 0.2 mm read 1e-13 m long. Found on the gearbox. | |
+
+Gearbox: the six open questions read against the drawings (page 1 technical requirements and question 4,
+the part views) - every one was settled by the drawing:
+- planet shafts: the support's dia 5 H8 planet holes are blind, 4.5 of 6 deep from the carrier side
+  (the plan view of the boss side shows no hole inside the dia 8 bosses), not through as modelled; the
+  GB/T 119.1 pins are now caught between the carrier's and the support's blind holes, 0.5 mm end play;
+- carrier support: riveted to the carrier (technical requirement 1; question 4 asks why rivets, not
+  screws; the riveted pin shape is drawn beside the carrier) - declared `joined`, the flare not modelled;
+- sun gear: clearance spline (8x2 H11 / d11, dia 10 H8 / f7), one circlip groove, on the housing side;
+  captured by the planets' dia 24 collars 0.9 mm away (not by the carrier, 2.3 mm, as first read) -
+  accepted: spur teeth carry no axial load;
+- internal gear: loose on the housing floor, turned by the keys, nothing of the frame drawn over it;
+  captured by the planet stage (touching, its dia 60 lip) - accepted;
+- seal ring: on the cover's outer hub, its outer face free - it seals against the washer tub the reducer
+  is mounted on, not part of the assembly - accepted;
+- key-corner overlap (0.678 mm3): the housing keys' inner ends are drawn round (R1.5) in the plan view,
+  like the internal gear's slot ends; modelled square, their corners stood 0.08 mm out of the slots
+  (8 keys x 3 high x 0.028 mm2). Housing rebuilt with slot-shaped keys (63.6 g, unchanged); the
+  housing/internal gear interference is gone.
+Report: no findings, three accepted with reasons; driving the carrier unchanged (11/3, -3.2, rigid).
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),

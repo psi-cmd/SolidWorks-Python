@@ -295,7 +295,9 @@ groups = {
 }
 report = analysis.check(asm.neighbours(2 * mm, patches=True), groups,
                         interfaces=[("bushing-*", "*", {"journal", "thrust"}), ("@frame", "*", set())],
-                        press=[("bushing-*", "housing-*")], turn_lock=["sun-*"], float_=0.5 * mm)
+                        press=[("bushing-*", "housing-*")], joined=[("carrier-*", "support-*", "riveted")],
+                        turn_lock=["sun-*"], accept=[("sun-*", "planet-*", "spur teeth: no axial load")],
+                        float_=0.5 * mm)
 print(report["findings"]); print(analysis.markdown(report))
 motion = analysis.motion_check(asm, groups, driver="carrier", spin=["circlip-*", "bushing-*"])
 print(motion["groups"]["input"]["ratio"], motion["findings"])
@@ -312,8 +314,17 @@ print(motion["groups"]["input"]["ratio"], motion["findings"])
   plane contacts stop motion along their outward normal, cylinders along their axis hold radially,
   fits hold everything, a part with contacts on both axial sides is clamped (held radially by friction).
   `turn_lock` parts (torque carriers) need a positive lock both ways - flats reaching both sides of the
-  axis, pins, a fit or a mesh. `press` declares line-to-line cylinder contacts that are press fits.
-  `accept` lists known modelling simplifications with a reason, reported apart from the findings.
+  axis, pins, a fit or a mesh. `press` declares line-to-line cylinder contacts that are press fits,
+  `joined` joints the model does not show (`("carrier-*", "support-*", "riveted")`): the pair holds
+  each other every way, and a rule naming no touching pair is itself a finding.
+* **Held, captured or free.** A part its own group does not hold along the axis is reported with what
+  stops it in other groups: `captured by planet-2, gap 0.90 mm` (it cannot leave, but would run
+  against that part under an axial load - fine for spur gears, not for helical ones) or nothing at all.
+  Whether that is the design is the reader's call: `accept` takes it with a reason, per direction by
+  the capturing part (`("sun-*", "planet-*", "spur teeth: no axial load")`; `"*"` also matches a
+  direction nothing stops, e.g. a seal pressed by a mounting outside the assembly). `accept` also lists
+  known modelling simplifications (overlaps, edge contacts). Accepted items are reported apart from the
+  findings, with their reasons.
 * **Motion.** `motion_check` drives the driver group through a temporary angle mate and turns it back:
   frame parts must not move, every group must move as one body (measured against its fixed, anchor or
   fully constrained part) about its axis, relative to the group it rides on. `spin` exempts turned parts

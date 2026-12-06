@@ -88,10 +88,11 @@ housing.cut(s, 10 * M)
 # 5. 8 keys 3 wide (8X3 a11, on dia 69) on the bore wall, standing 3 high on the floor (a = 41..44),
 #    r = 33..38: A-A is cut through two of them (the hatched corner is a key, not a step), the 45-degree
 #    ones show at r*cos45. They pass through the internal gear's slots, which are open in its outer wall.
+#    The plan view draws their inner ends round (R1.5, like the slots' ends, which reach 1 mm further
+#    in): a slot from a cap at r=34.5 to one at r=38 inside the wall (2 thick there) merges into it.
 with housing.sketch(face_at(-Y, 44).largest()) as s:
     for k in range(8):
-        corners_ = [polar(r, 44, 45 * k, t) for r, t in [(33, -1.5), (38, -1.5), (38, 1.5), (33, 1.5)]]
-        s.polyline([s.to_sketch(p)[:2] for p in corners_])
+        s.slot(s.to_sketch(polar(34.5, 44, 45 * k))[:2], s.to_sketch(polar(38, 44, 45 * k))[:2], 3 * M)
 housing.extrude(s, 3 * M)
 
 # 6. Flange ribs 1 thick in pairs at +-11.5 beside each R10 boss (outer faces 24 apart),

@@ -79,6 +79,8 @@ def _rotate(p, axis, angle):
 PARALLEL = 1e-6     # |cos| within this of 1 (or of 0) counts as parallel (or perpendicular)
 ON_LINE = 1e-6      # m: a cylinder axis this close to a group axis is that axis
 LEVER = 1e-6        # m: a contact force with less lever about the axis does not hold against turning
+GAP_TOL = 1e-9      # m: a gap read from the model counts as up to float_ within this (a designed 0.5 mm
+                    #    end play reads 0.5000000x mm)
 
 # ---------------------------------------------------------------------------------------- groups
 
@@ -141,7 +143,7 @@ def _relative_axis(spec, ga, gb):
 
 def _match(name, pattern, member):
     if pattern.startswith("@"):
-        return member[name] == pattern[1:]
+        return member.get(name) == pattern[1:]
     return fnmatch.fnmatchcase(name, pattern)
 
 
@@ -172,14 +174,16 @@ def _kind(fa, fb, axis):
     return "contact"
 
 
-def contacts(rows, groups, *, press=(), overlap_volume=1e-10):
+def contacts(rows, groups, *, press=(), joined=(), overlap_volume=1e-10):
     """Every contact of the rows (neighbours(patches=True)) as {"parts", "groups", "kind", "faces",
     "point", "depth"}: one per face patch (kinds from _kind about the relative axis of the two groups),
     "line" per line contact (meshing flanks, rollers), "fit" per pair of faces pushed into each other
     (an overlap row's fits; also a patch between two parts that `press` pairs, (pattern, pattern), on
     cylinders - a press fit modelled line to line), "overlap" for an overlap row with no fit and more
     than `overlap_volume` (m3) - smaller ones count as touching (tangent flanks read a few um3) - and
-    "edge" for a touching pair with no patch or line (edges or corners only)."""
+    "edge" for a touching pair with no patch or line (edges or corners only). A touching pair that
+    `joined` names, (pattern, pattern, how) - riveted, bonded, welded: a joint the geometry does not
+    show - also gets one "joined" contact (with "how"), which holds both parts every way."""
     names = sorted({n for r in rows for n in r["components"]})
     spec, member = _groups(groups, names)
     out = []
@@ -209,6 +213,10 @@ def contacts(rows, groups, *, press=(), overlap_volume=1e-10):
                               volume=r["volume"]))
         if not items:
             items.append(dict(base, kind="edge", faces=r["faces"], point=r["points"][0], depth=0.0))
+        j = _pair_rule([(x[0], x[1]) for x in joined], a, b, member)[0]
+        if j is not None:
+            items.append(dict(base, kind="joined", how=joined[j][2], faces=(None, None), point=r["points"][0],
+                              depth=0.0, rule=j))
         out += items
     return out
 
@@ -225,7 +233,7 @@ def _holds(own, other, kind, points, axis):
     contact points (the patch outline) push into the neighbour: a flat reaching both sides of the foot
     of the axis (a square, a double flat) both ways, a key side one way."""
     o, u = axis
-    if kind == "fit":
+    if kind in ("fit", "joined"):
         return {"axial+", "axial-", "radial", "turn+", "turn-"}, None
     if kind == "line":
         return {"turn+", "turn-"}, None
@@ -323,16 +331,32 @@ def _closure(body, outside, cts, gap_rows, axis, float_):
             "turned_by": {o: sorted(k) for o, k in sorted(how.items())}}
 
 
+def _free_axial(cl, float_):
+    """Axial directions a closure leaves free (no stop, or only beyond float_)."""
+    out = []
+    for d in ("axial+", "axial-"):
+        f = cl["float"].get(d)
+        if not cl["held"][d] and not (f and f[0] <= float_ + GAP_TOL):
+            out.append(d)
+    return out
+
+
+def _captured(cl, d):
+    """Text for a direction a part's own group leaves free but other groups stop."""
+    by = cl.get("captured", {}).get(d)
+    if not by:
+        return None
+    gap, names = by
+    return f"captured by {', '.join(names)}, " + (f"gap {gap * 1e3:.2f} mm" if gap else "touching")
+
+
 def _missing(cl, float_, need_turn=False):
     """Directions a closure leaves free (beyond float_), as text."""
     out = []
-    for d in ("axial+", "axial-"):
-        if cl["held"][d]:
-            continue
+    for d in _free_axial(cl, float_):
         f = cl["float"].get(d)
-        if f and f[0] <= float_:
-            continue
-        out.append(d + (f" (gap {f[0] * 1e3:.2f} mm to {f[1]})" if f else ""))
+        cap = _captured(cl, d)
+        out.append(d + (f" ({cap})" if cap else f" (gap {f[0] * 1e3:.2f} mm to {f[1]})" if f else ""))
     if not cl["held"]["radial"] and not cl["clamped"]:
         out.append("radial")
     if need_turn and not (cl["held"]["turn+"] and cl["held"]["turn-"]):     # torque needs a positive lock
@@ -340,7 +364,7 @@ def _missing(cl, float_, need_turn=False):
     return out
 
 
-def check(rows, groups, *, interfaces=None, press=(), turn_lock=(), accept=(), float_=0.5e-3,
+def check(rows, groups, *, interfaces=None, press=(), joined=(), turn_lock=(), accept=(), float_=0.5e-3,
           running_gap=None, overlap_volume=1e-10):
     """Check an assembly's contacts (rows: Model.neighbours(within, patches=True)) against declared
     motion groups. Returns {"findings": [text], "accepted": [text], "contacts": [...], "groups":
@@ -358,13 +382,20 @@ def check(rows, groups, *, interfaces=None, press=(), turn_lock=(), accept=(), f
     matching `turn_lock` patterns (torque-carrying) must also be locked both ways against turning in
     their group by flats, pins, a fit or a mesh - clamping does not count.
     A fixed group without an axis, a group of one part and a group's anchor parts are not checked part
-    by part.
+    by part. Where its own group leaves a part free along the axis, the finding says whether parts of
+    other groups stop it ("captured by ..., gap ...": it cannot leave, but it would run against them
+    under an axial load) or nothing does.
+    joined: (pattern, pattern, how) for joints the geometry does not show (riveted, bonded, welded):
+    a touching pair they name holds each other every way; a rule that names no touching pair, or a
+    pair in different groups, is a finding.
     running_gap (m): report gaps under this between groups other than axial end play.
-    accept: (pattern, pattern, reason) for known modelling simplifications (an overlap or edge contact
-    between those parts is listed under "accepted" instead of "findings")."""
+    accept: (pattern, pattern, reason) for known simplifications and design choices: an overlap or edge
+    contact between those parts, or a part held only that way - the part and, for each direction it
+    is not held in, a part that captures it ("*" also matches a direction nothing stops) - is listed
+    under "accepted" instead of "findings"."""
     names = sorted({n for r in rows for n in r["components"]})
     spec, member = _groups(groups, names)
-    cts = contacts(rows, groups, press=press, overlap_volume=overlap_volume)
+    cts = contacts(rows, groups, press=press, joined=joined, overlap_volume=overlap_volume)
     rules = list(interfaces or []) + [("*", "*", {"journal", "thrust", "line"})]
     findings, accepted = [], []
     gap_rows = [r for r in rows if r["kind"] == "gap"]
@@ -377,10 +408,19 @@ def check(rows, groups, *, interfaces=None, press=(), turn_lock=(), accept=(), f
         else:
             findings.append(text)
 
+    used = {c["rule"] for c in cts if c["kind"] == "joined"}
+    for i, rule in enumerate(joined):
+        if i not in used:
+            findings.append(f"joined {rule[0]} / {rule[1]} ({rule[2]}): no touching pair")
     for c in cts:
         a, b = c["parts"]
         ga, gb = c["groups"]
         c["ok"] = True
+        if c["kind"] == "joined":
+            if ga != gb:
+                c["ok"] = False
+                findings.append(f"{a} / {b}: {c['how']} together but in different groups ({ga} / {gb})")
+            continue
         if c["kind"] == "overlap":
             c["ok"] = False
             note(a, b, f"{a} / {b}: overlap {c['volume'] * 1e9:.3f} mm3 that is no fit")
@@ -422,10 +462,32 @@ def check(rows, groups, *, interfaces=None, press=(), turn_lock=(), accept=(), f
             continue
         cl = _closure({n}, lambda o, n=n: o != n and member[o] == member[n], cts, facing_rows, s["axis"], float_)
         part_out[n] = cl
+        free = _free_axial(cl, float_)
+        if free:
+            other = _closure({n}, lambda o, n=n: member[o] != member[n], cts, facing_rows, s["axis"], float_)
+            cl["captured"] = {}
+            for d in free:
+                if other["held"][d]:
+                    cl["captured"][d] = (0.0, other["held"][d])
+                elif d in other["float"]:
+                    cl["captured"][d] = (other["float"][d][0], [other["float"][d][1]])
         lock = any(fnmatch.fnmatchcase(n, p) for p in turn_lock)
         miss = _missing(cl, float_, need_turn=lock)
         if miss:
-            findings.append(f"{n}: not held in group {member[n]}: {', '.join(miss)}")
+            text = f"{n}: not held in group {member[n]}: {', '.join(miss)}"
+            # every free direction needs its own acceptance: by a capturing part, or "*" for none
+            by = [cl.get("captured", {}).get(d, (None, [""]))[1] for d in free]
+            if len(by) < len(miss):
+                by.append([""])                     # radial or turning: nothing captures those
+            hit = None
+            for i, rule in enumerate(accept):
+                if _match(n, rule[0], member) and all(any(_match(p, rule[1], member) for p in ps) for ps in by):
+                    hit = i
+                    break
+            if hit is not None:
+                accepted.append(f"{text} - {accept[hit][2]}")
+            else:
+                findings.append(text)
 
     if running_gap is not None:
         for r in gap_rows:
@@ -444,8 +506,11 @@ def _status(cl, d, float_):
     if cl["held"][d]:
         return ", ".join(cl["held"][d])
     f = cl["float"].get(d)
-    if f and f[0] <= float_:
+    if f and f[0] <= float_ + GAP_TOL:
         return f"float {f[0] * 1e3:.2f} to {f[1]}"
+    cap = _captured(cl, d)
+    if cap:
+        return cap
     return "free" + (f" (gap {f[0] * 1e3:.2f} to {f[1]})" if f else "")
 
 

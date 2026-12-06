@@ -4,7 +4,8 @@
 #      only through the bushings (journal, thrust) and the oil seal; the internal gear (the reaction
 #      member, part of the frame) through its teeth and, for the planets only, its dia 60 lip;
 #   2. every moving group is stopped both ways along its axis and radially; every part is held in its
-#      group, torque-carrying parts also against turning; an axial gap up to 0.5 mm is end play;
+#      group, torque-carrying parts also against turning; an axial gap up to 0.5 mm is end play; parts
+#      that only other groups keep in place are accepted one by one with the drawing's reason;
 #   3. driving the carrier moves the frame not at all and every group as one body about its axis.
 # Assembly Y = h - 40 (h: axial distance from the housing's open end): +Y towards the housing floor and
 # the input pulley, -Y towards the cover and the output shaft.
@@ -49,10 +50,27 @@ INTERFACES = [("11_internal_gear*", "09_planet_gear*", {"line", "thrust"}),
 # the cover's dia 21 bore.
 PRESS = [("04_bushing*", "housing-*"), ("04_bushing*", "02_upper_cover*"), ("06_oil_seal*", "02_upper_cover*")]
 TURN_LOCK = ["13_sun_gear*", "15_pulley*", "05_output_shaft*", "12_carrier_support*"]
+# Technical requirement 1 (page 1): after the planet stage is assembled, carrier and support are riveted
+# together (the carrier's four cast pins, flared into the support's dia 7 counterbores - the riveted
+# shape is drawn beside the carrier; the model keeps the pins as cast).
+JOINED = [("03_planet_carrier*", "12_carrier_support*", "riveted")]
+# Parts that only other groups keep in place, as the drawings design them:
+ACCEPT = [
+    # the sun's spline bore is a clearance fit (8x2 H11 / d11, dia 10 H8 / f7) and the shaft has one
+    # circlip groove, on the housing side: straight spur teeth push it nowhere, and if it drifts the
+    # planets' dia 24 collars, which reach over its end face, stop it
+    ("13_sun_gear*", "09_planet_gear*", "spur teeth: no axial load; the planet collars keep it on the shaft"),
+    # the internal gear lies loose on the housing floor, turned by the 8 keys; nothing of the frame is
+    # drawn over it - its weight (output shaft up) holds it down and lifting it lifts the planet stage
+    ("11_internal_gear*", "09_planet_gear*", "lies on the housing floor; the planet stage stops it lifting"),
+    # the seal ring sits on the cover's outer hub: what it seals against is the washer tub the reducer is
+    # mounted on, which is not part of this assembly
+    ("08_seal_ring*", "*", "sealed against the mounting (washer tub), not part of this assembly"),
+]
 
 rows = asm.neighbours(2 * M, patches=True)
-report = analysis.check(rows, GROUPS, interfaces=INTERFACES, press=PRESS, turn_lock=TURN_LOCK,
-                        float_=0.5 * M, running_gap=0.3 * M)
+report = analysis.check(rows, GROUPS, interfaces=INTERFACES, press=PRESS, joined=JOINED, turn_lock=TURN_LOCK,
+                        accept=ACCEPT, float_=0.5 * M, running_gap=0.3 * M)
 # Turned parts mated only on their axis and a face may spin about it in the model.
 SPIN = ["04_bushing*", "06_oil_seal*", "08_seal_ring*", "18_screw*", "07_circlip*", "10_planet_shaft*", "16_washer*"]
 motion = analysis.motion_check(asm, GROUPS, driver="carrier", spin=SPIN)

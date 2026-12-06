@@ -111,6 +111,10 @@ def test_end_play_counts_as_a_stop_up_to_float():
     assert not any(f.startswith("group shaft") for f in rep["findings"])
     rep = analysis.check(rows, GROUPS, press=PRESS, float_=0.0001)
     assert "group shaft: free axial- (gap 0.20 mm to bush-1)" in rep["findings"]
+    rows[-1]["distance"] = 0.0002 + 1e-13                 # a designed 0.2 mm as the model reads it
+    rep = analysis.check(rows, GROUPS, press=PRESS, float_=0.0002)
+    assert not any(f.startswith("group shaft") for f in rep["findings"])
+    assert "float 0.20 to bush-1" in analysis.markdown(rep, float_=0.0002)
 
 
 def test_play_beside_a_contact_comes_from_the_rows_gaps():
@@ -125,7 +129,8 @@ def test_missing_stop_and_unheld_part():
     rep = analysis.check(base_rows(shaft_stop=False, clip=False), GROUPS, press=PRESS)
     assert "group shaft: free axial+, axial-" in rep["findings"]
     rep = analysis.check(base_rows(), GROUPS)                          # no press rule: the bushing floats
-    assert "bush-1: not held in group frame: axial-" in rep["findings"]
+    # only the shaft's shoulder (another group) stops it
+    assert "bush-1: not held in group frame: axial- (captured by shaft-1, touching)" in rep["findings"]
 
 
 def test_interface_rules_first_match():
@@ -184,6 +189,51 @@ def test_a_flat_across_the_axis_holds_both_ways():
     rep = analysis.check(rows, GROUPS, press=PRESS, turn_lock=["gear-*"])
     assert rep["findings"] == ["gear-1: not held in group shaft: turning"]
     assert rep["parts"]["gear-1"]["held"]["turn+"] == ["shaft-1"] and rep["parts"]["gear-1"]["held"]["turn-"] == []
+
+
+def test_captured_by_another_group_and_accept():
+    """A part its own group leaves free along the axis: the finding names what stops it in other groups
+    (or nothing), and accept takes it per direction by the capturing part."""
+    rows = base_rows()
+    rows[5]["patches"] = []                               # the clip no longer bears on the gear: free +Y
+    rows[4]["patches"].append({"faces": (plane(0, -1, 0), plane(0, 1, 0)), "point": O})   # clip on both groove walls
+    rows.append(row("gear-1", "housing-1", kind="gap", distance=0.002, faces=(plane(0, 1, 0), plane(0, -1, 0))))
+    rep = analysis.check(rows, GROUPS, press=PRESS)
+    assert rep["findings"] == ["gear-1: not held in group shaft: axial+ (captured by housing-1, gap 2.00 mm)"]
+    assert rep["parts"]["gear-1"]["captured"] == {"axial+": (0.002, ["housing-1"])}
+    assert "captured by housing-1, gap 2.00 mm" in analysis.markdown(rep)
+    why = "spur teeth: no axial load"
+    rep = analysis.check(rows, GROUPS, press=PRESS, accept=[("gear-*", "housing-*", why)])
+    assert rep["findings"] == [] and rep["accepted"] == [
+        f"gear-1: not held in group shaft: axial+ (captured by housing-1, gap 2.00 mm) - {why}"]
+    rep = analysis.check(rows, GROUPS, press=PRESS, accept=[("gear-*", "bush-*", why)])   # not the capturer
+    assert len(rep["findings"]) == 1
+    # touching a part of another group is captured too; nothing at all is plain free, accepted by "*" only
+    rows[-1] = row("gear-1", "housing-1", patches=[((plane(0, 1, 0), plane(0, -1, 0)), O)])
+    rep = analysis.check(rows, GROUPS, press=PRESS, interfaces=[("housing-*", "gear-*", {"thrust"})])
+    assert rep["findings"] == ["gear-1: not held in group shaft: axial+ (captured by housing-1, touching)"]
+    rows.pop()
+    rep = analysis.check(rows, GROUPS, press=PRESS)
+    assert rep["findings"] == ["gear-1: not held in group shaft: axial+"]
+    rep = analysis.check(rows, GROUPS, press=PRESS, accept=[("gear-*", "*", "held by the mounting")])
+    assert rep["findings"] == [] and rep["accepted"] == ["gear-1: not held in group shaft: axial+ - held by the mounting"]
+
+
+def test_joined_parts_hold_each_other():
+    """A plate riveted to the gear touches it on one face only: joined, it is held every way."""
+    groups = dict(GROUPS, shaft=dict(GROUPS["shaft"], parts=GROUPS["shaft"]["parts"] + ["plate-*"]))
+    rows = base_rows() + [row("plate-1", "gear-1", patches=[((plane(0, 1, 0), plane(0, -1, 0)), O)])]
+    rep = analysis.check(rows, groups, press=PRESS)
+    assert rep["findings"] == ["plate-1: not held in group shaft: axial-, radial"]
+    rivet = [("gear-*", "plate-*", "riveted")]
+    rep = analysis.check(rows, groups, press=PRESS, joined=rivet)
+    assert rep["findings"] == []
+    assert ("joined" in rep["parts"]["plate-1"]["turned_by"]["gear-1"])
+    assert [c["how"] for c in rep["contacts"] if c["kind"] == "joined"] == ["riveted"]
+    rep = analysis.check(rows, groups, press=PRESS, joined=rivet + [("clip-*", "housing-*", "bonded")])
+    assert rep["findings"] == ["joined clip-* / housing-* (bonded): no touching pair"]
+    rep = analysis.check(rows, groups, press=PRESS, joined=rivet + [("bush-*", "shaft-*", "welded")])
+    assert rep["findings"] == ["bush-1 / shaft-1: welded together but in different groups (frame / shaft)"]
 
 
 def test_running_gap():

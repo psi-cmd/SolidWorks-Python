@@ -130,8 +130,10 @@ with m.sketch(end_face(m, 17)) as s:                  # planet shaft holes dia 5
 m.cut(s, 4 * M)
 finish(m, "03_planet_carrier", "ZL102", 111)
 
-# --- 12 carrier support (PVC, table 58 g): ring dia 58 / 30 x 4, dia 8 bosses (+2) with dia 5 H8 holes on
-#     the axes, dia 5 H9 rivet holes with dia 7 x 2 counterbore at 45 degrees (PCD 44).
+# --- 12 carrier support (PVC, table 58 g): ring dia 58 / 30 x 4, dia 8 bosses (+2) with blind dia 5 H8 x 4.5
+#     holes on the axes from the carrier side (the plan view of the boss side shows no hole inside the
+#     dia 8; A-A gives the depth 4.5 of the 6: the planet shafts are caught between the carrier's blind
+#     holes and these), dia 5 H9 rivet holes with dia 7 x 2 counterbore at 45 degrees (PCD 44).
 m = new_part()
 revolve(m, [(15, 0), (29, 0), (29, 4), (15, 4)])
 with m.sketch(end_face(m, 4)) as s:
@@ -141,6 +143,9 @@ m.extrude(s, 2 * M)
 with m.sketch(end_face(m, 0)) as s:
     for k in range(4):
         s.circle(polar(s, 22, 90 * k, 0), 2.5 * M)
+m.cut(s, 4.5 * M)
+with m.sketch(end_face(m, 0)) as s:
+    for k in range(4):
         s.circle(polar(s, 22, 45 + 90 * k, 0), 2.5 * M)
 m.cut(s)
 with m.sketch(end_face(m, 4)) as s:
