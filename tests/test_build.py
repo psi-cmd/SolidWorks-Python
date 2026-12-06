@@ -25,11 +25,94 @@ def build_chain(swpy, tmp_path_factory):
     swpy.ok(f"_h.reset({session!r})", "build-admin")
 
 
+# Session-side helpers for tests marked `shared_doc`: every case of the test function runs in one
+# session, and `base(name, code)` builds the group's base model once (code must create `name`,
+# usually through NEW_PART, and append it to `opened`). After each case the fixture deletes every
+# feature the case added and checks the base is back to its feature count, body count and volume;
+# a base that does not come back is closed (the teardown reports an error) and rebuilt by the next case.
+SHARED_DOC = """
+_bases = {}
+def _state(m):
+    bodies = m.bodies()
+    return len(m.features()), len(bodies), m.mass['volume'] if bodies else 0.
+def _same(a, b):
+    return a[:2] == b[:2] and abs(a[2] - b[2]) <= 1e-15
+def shared_base(name, code, key=None):
+    # The names the code binds (the model, its planes, face finders) are saved with the base and
+    # bound again on reuse, so two bases with the same names do not see each other's objects.
+    m, state, names = _bases.get(key or name, (None, None, None))
+    if m is None:
+        before = dict(globals())
+        exec(code, globals())
+        names = {k: v for k, v in globals().items() if k not in before or before[k] is not v}
+        m = names[name]
+        _bases[key or name] = (m, _state(m), names)
+    else:
+        sw.ActivateDoc3(m.doc.GetTitle(), False, 0, 0)
+        globals().update(names)
+    return m
+def _restore(m, state):
+    if m.doc.SketchManager.ActiveSketch is not None:
+        m.doc.SketchManager.InsertSketch(True)
+    # Last feature first, one at a time: deleting a whole selection at once can leave an absorbed
+    # sketch behind when its parent (a plane, a sheet-metal flange) goes in the same pass. A feature
+    # that cannot go alone (a sheet-metal flat pattern) goes with an earlier one's children.
+    options = (swconst.swDeleteSelectionOptions_e.swDelete_Absorbed
+               | swconst.swDeleteSelectionOptions_e.swDelete_Children)
+    count = len(m.features())
+    while count > state[0]:
+        for f in reversed(m.features()[state[0]:]):
+            m.doc.ClearSelection2(True)
+            f.Select2(False, 0)
+            m.doc.Extension.DeleteSelection2(options)
+            m.doc.ClearSelection2(True)
+            if len(m.features()) < count:
+                break
+        count, before = len(m.features()), count
+        if count >= before:
+            break
+    return _same(_state(m), state)
+def restore_bases():
+    lost = []
+    for name, (m, state, _) in list(_bases.items()):
+        try:
+            ok = _restore(m, state)
+        except Exception as e:
+            ok = False
+        if not ok:
+            lost.append(name)
+            del _bases[name]
+            opened.remove(m)
+            sw.CloseDoc(m.doc.GetTitle())
+    return lost
+"""
+
+
+@pytest.fixture(scope="module")
+def shared_group(swpy):
+    """The session of the `shared_doc` test function whose cases are running (one at a time)."""
+    state = {"session": None}
+
+    def close():
+        session, state["session"] = state["session"], None
+        if session:
+            try:
+                swpy.ok("for d in reversed(opened):\n    sw.CloseDoc(d.title)", session)
+            finally:
+                swpy.ok(f"_h.reset({session!r})", "build-admin")
+
+    state["close"] = close
+    yield state
+    close()
+
+
 @pytest.fixture
-def r(swpy, build_chain, request):
+def r(swpy, build_chain, shared_group, request):
     # Only the original plate -> pin/assembly/drawing workflow is stateful.
     # All other cases must release documents and Python COM proxies promptly:
     # hundreds of open docs exhaust the native USER/GDI object quota.
+    # Cases of a `shared_doc` test share one session and its base documents (see SHARED_DOC):
+    # creating a document is most of a small test's time.
     shared = request.function.__name__ in {
         "test_sketch_and_extrude", "test_cut_through_all_on_a_face",
         "test_fillet_and_chamfer", "test_feature_errors_are_raised",
@@ -37,21 +120,38 @@ def r(swpy, build_chain, request):
         "test_assembly_components_and_bom", "test_assembly_faces_and_mates",
         "test_drawing_views_and_pdf", "test_type_checks",
     }
-    session = SESSION + "-chain" if shared else SESSION
-    if not shared:
+    grouped = request.node.get_closest_marker("shared_doc") is not None
+    group = f"{SESSION}-{request.function.__name__}" if grouped else None
+    if shared_group["session"] != group:
+        shared_group["close"]()
+    session = SESSION + "-chain" if shared else group or SESSION
+    if grouped and shared_group["session"] is None:
+        swpy.ok(f"_h.reset({session!r})", "build-admin")
+        swpy.ok(f"import os, math\nout = {str(build_chain)!r}\nopened = []\n" + SHARED_DOC, session)
+        shared_group["session"] = session
+    elif not shared and not grouped:
         swpy.ok(f"_h.reset({session!r})", "build-admin")
         swpy.ok(f"import os, math\nout = {str(build_chain)!r}\nopened = []", session)
+
     def run(code):
         res = swpy.run(code, session)
         assert res["ok"], res["error"]
         return res.get("value", res["result"])
 
     yield run
-    if not shared:
+    if grouped:
+        lost = run("restore_bases()")
+        assert not lost, f"base documents not restored after the case (closed, rebuilt next case): {lost}"
+    elif not shared:
         try:
             swpy.ok("for d in reversed(opened):\n    sw.CloseDoc(d.title)", session)
         finally:
             swpy.ok(f"_h.reset({session!r})", "build-admin")
+
+
+def based(name, code, key=None):
+    """Session code binding `name` to the shared base model built by `code` (see SHARED_DOC)."""
+    return f"{name} = shared_base({name!r}, {code!r}, {key!r})\n"
 
 
 def volume_mm3(r, name):
@@ -79,10 +179,11 @@ def test_fillet_and_chamfer(r):
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("depth", [None, 5])
+@pytest.mark.shared_doc
 def test_cut_direction(r, reverse, depth):
-    r(NEW_PART.format(name="cut_part") + "opened.append(cut_part)\n"
-      "with cut_part.sketch(cut_part.planes.top) as sk:\n    sk.rect((0, 0), 40 * mm, 30 * mm)\n"
-      "cut_part.extrude(sk, 10 * mm)\n"
+    r(based("cut_part", NEW_PART.format(name="cut_part") + "opened.append(cut_part)\n"
+            "with cut_part.sketch(cut_part.planes.top) as sk:\n    sk.rect((0, 0), 40 * mm, 30 * mm)\n"
+            "cut_part.extrude(sk, 10 * mm)\n")
       + ("plane = cut_part.planes.top\n" if reverse else
          "plane = cut_part.faces.normal(Y).largest()\n")
       + "with cut_part.sketch(plane) as h:\n    h.circle((0, 0), 3 * mm)\n"
@@ -97,8 +198,9 @@ def test_cut_direction(r, reverse, depth):
     (False, True, -5, 5),
     (True, True, -5, 5),
 ])
+@pytest.mark.shared_doc
 def test_extrude_direction(r, reverse, both, zmin, zmax):
-    r(NEW_PART.format(name="direction_part") + "opened.append(direction_part)\n"
+    r(based("direction_part", NEW_PART.format(name="direction_part") + "opened.append(direction_part)\n") +
       "with direction_part.sketch(direction_part.planes.front) as sk:\n    sk.rect((0, 0), 40 * mm, 30 * mm)\n"
       f"direction_part.extrude(sk, 10 * mm, reverse={reverse!r}, both={both!r})")
     assert volume_mm3(r, "direction_part") == 12000
@@ -108,10 +210,11 @@ def test_extrude_direction(r, reverse, both, zmin, zmax):
 
 @pytest.mark.parametrize("depth", [None, 6])
 @pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.shared_doc
 def test_cut_both_directions(r, depth, reverse):
-    r(NEW_PART.format(name="mid_part") + "opened.append(mid_part)\n"
-      "with mid_part.sketch(mid_part.planes.front) as sk:\n    sk.rect((0, 0), 40 * mm, 30 * mm)\n"
-      "mid_part.extrude(sk, 10 * mm, both=True)\n"
+    r(based("mid_part", NEW_PART.format(name="mid_part") + "opened.append(mid_part)\n"
+            "with mid_part.sketch(mid_part.planes.front) as sk:\n    sk.rect((0, 0), 40 * mm, 30 * mm)\n"
+            "mid_part.extrude(sk, 10 * mm, both=True)\n") +
       "with mid_part.sketch(mid_part.planes.front) as h:\n    h.circle((0, 0), 3 * mm)\n"
       f"mid_part.cut(h, depth={None if depth is None else depth * 0.001!r}, both=True, reverse={reverse!r})")
     assert volume_mm3(r, "mid_part") == round(12000 - math.pi * 3 ** 2 * (10 if depth is None else depth))
@@ -128,8 +231,9 @@ def _draft_volume(radius, length, angle):
     (0.1, True, -0.15, False), (0.1, True, -0.15, True),
     (0.0, True, -0.15, False),
 ])
+@pytest.mark.shared_doc
 def test_extrude_draft(r, draft, both, draft2, reverse):
-    r(NEW_PART.format(name="draft_part") + "opened.append(draft_part)\n"
+    r(based("draft_part", NEW_PART.format(name="draft_part") + "opened.append(draft_part)\n") +
       "with draft_part.sketch(draft_part.planes.front) as s:\n    s.circle((0, 0), 5 * mm)\n"
       f"draft_part.extrude(s, 10 * mm, draft={draft!r}, both={both!r}, draft2={draft2!r}, reverse={reverse!r})")
     length = 5 if both else 10
@@ -150,10 +254,11 @@ def test_extrude_draft(r, draft, both, draft2, reverse):
     (0.1, True, None, None, False), (0.1, True, -0.15, None, True),
     (0.1, True, 0.0, None, False),
 ])
+@pytest.mark.shared_doc
 def test_cut_draft(r, draft, both, draft2, depth, reverse):
-    r(NEW_PART.format(name="draft_cut") + "opened.append(draft_cut)\n"
-      "with draft_cut.sketch(draft_cut.planes.front) as s:\n    s.rect((0, 0), 50 * mm, 50 * mm)\n"
-      "draft_cut.extrude(s, 20 * mm, both=True)\n"
+    r(based("draft_cut", NEW_PART.format(name="draft_cut") + "opened.append(draft_cut)\n"
+            "with draft_cut.sketch(draft_cut.planes.front) as s:\n    s.rect((0, 0), 50 * mm, 50 * mm)\n"
+            "draft_cut.extrude(s, 20 * mm, both=True)\n") +
       "with draft_cut.sketch(draft_cut.planes.front) as h:\n    h.circle((0, 0), 5 * mm)\n"
       f"draft_cut.cut(h, depth={None if depth is None else depth * .001!r}, draft={draft!r}, both={both!r}, draft2={draft2!r}, reverse={reverse!r})")
     length = 10 if depth is None else depth / (2 if both else 1)
@@ -169,8 +274,9 @@ def test_cut_draft(r, draft, both, draft2, depth, reverse):
     (False, True, None, 2250*math.pi, -10*math.sqrt(2), 10*math.sqrt(2)),
     (False, True, math.pi/4, 3375*math.pi, -20, 10*math.sqrt(2)),
 ])
+@pytest.mark.shared_doc
 def test_revolve_directions(r, reverse, both, angle2, expected, zmin, zmax):
-    r(NEW_PART.format(name="rot") + "opened.append(rot)\n"
+    r(based("rot", NEW_PART.format(name="rot") + "opened.append(rot)\n") +
       "with rot.sketch(rot.planes.front) as s:\n    s.centerline((0,0),(0,40*mm))\n    s.corner_rect((10*mm,0),(20*mm,30*mm))\n"
       f"rot.revolve(s, math.pi/2, reverse={reverse!r}, both={both!r}, angle2={angle2!r})")
     assert volume_mm3(r, "rot") == round(expected)
@@ -715,8 +821,9 @@ def test_surface_untrim(r):
 
 
 @pytest.mark.parametrize("mode,reverse", [("tangent",False),("normal",False),("sweep",False),("normal",True),("sweep",True)])
+@pytest.mark.shared_doc
 def test_ruled_surface(r, mode, reverse):
-    r(NEW_PART.format(name="ruled") + "opened.append(ruled)\n"
+    r(based("ruled", NEW_PART.format(name="ruled") + "opened.append(ruled)\n") +
       "from swpy import geometry as geo\n"
       "with ruled.sketch(ruled.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
       "base=ruled.planar_surface(s)\n"
@@ -729,8 +836,9 @@ def test_ruled_surface(r, mode, reverse):
 
 
 @pytest.mark.parametrize("kind", ["horizontal","vertical","radius","diameter"])
+@pytest.mark.shared_doc
 def test_sketch_dimension(r, kind):
-    r(NEW_PART.format(name="dimpart") + "opened.append(dimpart)\n"
+    r(based("dimpart", NEW_PART.format(name="dimpart") + "opened.append(dimpart)\n") +
       "old_pref=sw.GetUserPreferenceToggle(10)\n"
       "with dimpart.sketch(dimpart.planes.top) as s:\n"
       + ("    seg=s.line((0,0),(20*mm,0))\n" if kind=="horizontal" else
@@ -789,8 +897,9 @@ def test_reference_points(r):
 
 
 @pytest.mark.parametrize("mode", ["trim", "extend", "split", "closed_split"])
+@pytest.mark.shared_doc
 def test_sketch_segment_edit(r, mode):
-    r(NEW_PART.format(name="edited") + "opened.append(edited)\n"
+    r(based("edited", NEW_PART.format(name="edited") + "opened.append(edited)\n") +
       "with edited.sketch(edited.planes.top) as s:\n"
       + {
           "trim": "    l=s.line((0,0),(40*mm,0))\n    s.line((15*mm,-10*mm),(15*mm,10*mm))\n    s.trim(l,(30*mm,0))\n",
@@ -1010,6 +1119,7 @@ ENDS = ends_part(False)
 @pytest.mark.parametrize("mode,added", [
     ("next", 180), ("body", 180), ("through_all", 220), ("through_all_both", 220),
     ("until_until2", 180), ("depth_until2", 135), ("cut_body", -90)])
+@pytest.mark.shared_doc
 def test_extrude_end_conditions(r, mode, added):
     """Up to next / up to body / through all (one way, both ways), a second direction ending at a
     surface, and a cut up to a body; a dia 6 cylinder, volumes in pi mm3. For through all, B has a
@@ -1023,7 +1133,9 @@ def test_extrude_end_conditions(r, mode, added):
             "until_until2": "ends.extrude(s,both=True,until=bottom_b(),until2=top())",
             "depth_until2": "ends.extrude(s,5*mm,both=True,until2=top())",
             "cut_body": "ends.cut(s,until=body_b(),end='body')"}[mode]
-    r(ends_part(mode.startswith("through_all")) + f"with ends.sketch({sketch}) as s:\n    s.circle((0,0),3*mm)\nf={call}")
+    hole = mode.startswith("through_all")
+    r(based("ends", ends_part(hole), key=f"ends{hole}") + "v0=ends.mass['volume']\n"
+      f"with ends.sketch({sketch}) as s:\n    s.circle((0,0),3*mm)\nf={call}")
     assert r("(ends.mass['volume']-v0)/mm**3/math.pi") == pytest.approx(added, abs=1e-6)
     assert r("len(ends.bodies())") == (2 if mode in ("cut_body", "depth_until2") else 1)   # a boss reaching B joins it
     assert r("f.GetTypeName2()") in (("Cut", "ICE") if mode == "cut_body" else ("Extrusion", "ICE"))
@@ -1035,16 +1147,18 @@ def test_extrude_end_conditions(r, mode, added):
     "ends.extrude(s,end='body')", "ends.extrude(s,until=body_b(),end='body',offset=mm)",
     "ends.extrude(s,10*mm,until2=top())", "ends.extrude(s,10*mm,both=True,depth2=mm,until2=top())",
     "ends.extrude(s,end='through_all',until2=top(),both=True)", "ends.extrude(s,end='sideways')"])
+@pytest.mark.shared_doc
 def test_extrude_end_conditions_rejected(r, call):
-    r(ENDS + "with ends.sketch(top()) as s:\n    s.circle((0,0),3*mm)\nn=len(ends.features())\n"
+    r(based("ends", ENDS) + "with ends.sketch(top()) as s:\n    s.circle((0,0),3*mm)\nn=len(ends.features())\n"
       f"try:\n    {call}\nexcept ValueError as e:\n    err=str(e)\nelse:\n    err=None\n")
     assert r("err") is not None
     assert r("len(ends.features())") == r("n")
 
 
 @pytest.mark.parametrize("mode", ["dual","start_offset","start_plane","vertex","direction","negative_start"])
+@pytest.mark.shared_doc
 def test_extended_extrude(r, mode):
-    code = NEW_PART.format(name="extended") + "opened.append(extended)\n"
+    code = based("extended", NEW_PART.format(name="extended") + "opened.append(extended)\n")
     if mode == "start_plane":
         code += "pl=extended.offset_plane(extended.planes.front,5*mm)\n"
     elif mode in ("vertex","direction"):
@@ -1348,6 +1462,7 @@ def test_face_set_fillet(r, full):
 
 
 @pytest.mark.parametrize("mode", ["center","center_arc","three_point_arc","clockwise"])
+@pytest.mark.shared_doc
 def test_additional_slot_modes(r,mode):
     args = {
         "center":"(0,0),(15*mm,0),4*mm,mode='center'",
@@ -1355,7 +1470,7 @@ def test_additional_slot_modes(r,mode):
         "three_point_arc":"(20*mm,0),(0,20*mm),4*mm,mode='three_point_arc',third=(20*mm/math.sqrt(2),20*mm/math.sqrt(2))",
         "clockwise":"(0,0),(20*mm,0),4*mm,mode='center_arc',third=(0,20*mm),clockwise=True",
     }[mode]
-    r(NEW_PART.format(name="newslot") + "opened.append(newslot)\n"
+    r(based("newslot", NEW_PART.format(name="newslot") + "opened.append(newslot)\n") +
       "with newslot.sketch(newslot.planes.front) as s:\n"
       f"    s.slot({args})\n"
       "newslot.extrude(s,10*mm)")
@@ -1638,9 +1753,10 @@ def test_surface_sweep_keep_normal(r):
 
 
 @pytest.mark.parametrize("kind", ["face_center","edge_center","projection","intersection","invalid_edge"])
+@pytest.mark.shared_doc
 def test_reference_point_variants(r,kind):
-    code=NEW_PART.format(name="refvariant")+"opened.append(refvariant)\n"
-    code+="with refvariant.sketch(refvariant.planes.front) as s:\n    s.rect((0,0),.02,.03)\nrefvariant.extrude(s,.02)\n"
+    code=based("refvariant", NEW_PART.format(name="refvariant")+"opened.append(refvariant)\n"
+               "with refvariant.sketch(refvariant.planes.front) as s:\n    s.rect((0,0),.02,.03)\nrefvariant.extrude(s,.02)\n")
     if kind=="face_center":
         code+="refs=refvariant.faces.normal(Z).largest()\n"
     elif kind=="edge_center":
@@ -2421,8 +2537,8 @@ DIAG_BLOCK = (NEW_PART + "opened.append({name})\n"
               "{name}.extrude(s, .01)\n")
 
 
-def _failure(r, name, code):
-    r(DIAG_BLOCK.format(name=name) +
+def _failure(r, name, code, shared=False):
+    r((based(name, DIAG_BLOCK.format(name=name)) if shared else DIAG_BLOCK.format(name=name)) +
       "try:\n" + "".join("    " + line + "\n" for line in code.splitlines()) +
       "    err = None\nexcept FeatureError as e:\n    err = dict(text=str(e), native=e.native, what=e.what)")
     return r("err")
@@ -2439,8 +2555,9 @@ def _failure(r, name, code):
      "revolve", "axis is not valid"),
     ("{n}.shell(list({n}.faces), .001)", "shell", "cannot remove all the faces"),
 ])
+@pytest.mark.shared_doc
 def test_feature_errors_carry_native_reasons(r, code, what, reason):
-    err = _failure(r, "diag", code.format(n="diag"))
+    err = _failure(r, "diag", code.format(n="diag"), shared=True)
     assert err["what"] == what and any(reason in t for t in err["native"])
     assert err["text"].startswith(f"{what} failed: ") and reason in err["text"]
     assert "?" not in err["text"].split(":", 1)[1].split(".")[0]          # no guessed hint before the reason
@@ -2904,9 +3021,11 @@ def test_parametric_split_body(r):
 
 @pytest.mark.parametrize("wall,ymin,ymax",[("one_side",-.002,0),("opposite",0,.002),("two_side",-.002,.004)])
 @pytest.mark.parametrize("cut",[False,True])
+@pytest.mark.shared_doc
 def test_thin_wall_modes(r,wall,ymin,ymax,cut):
-    r(NEW_PART.format(name="wallpart")+"opened.append(wallpart)\n"
-      + ("with wallpart.sketch(wallpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\nwallpart.extrude(s,.02)\nref=wallpart.faces.normal(Z).largest()\n" if cut else "ref=wallpart.planes.front\n")
+    r(based("wallpart", NEW_PART.format(name="wallpart")+"opened.append(wallpart)\n"
+            + ("with wallpart.sketch(wallpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\nwallpart.extrude(s,.02)\n" if cut else ""), key=f"wallpart{cut}")
+      + ("ref=wallpart.faces.normal(Z).largest()\n" if cut else "ref=wallpart.planes.front\n")
       + "with wallpart.sketch(ref) as s:\n    s.line((-.005,0),(.005,0))\n"
       + f"f=wallpart.thin_extrude(s,.01,.002,cut={cut!r},wall={wall!r},thickness2={.004 if wall=='two_side' else None!r})")
     removed=.01*.01*(ymax-ymin)
@@ -3160,8 +3279,9 @@ def test_type_checks(r):
     (True, False, [0, 0, -40, 20, 30, 0], 3702.654824574366),
     (True, True, [0, -2, -40, 22, 30, 0], 4022.654824574366),
 ])
+@pytest.mark.shared_doc
 def test_open_base_flange_sides(r, reverse, reverse_thickness, box, volume):
-    r(NEW_PART.format(name="openside") + "opened.append(openside)\n"
+    r(based("openside", NEW_PART.format(name="openside") + "opened.append(openside)\n") +
       "with openside.sketch(openside.planes.front) as s:\n"
       "    s.line((0,0),(20*mm,0))\n    s.line((20*mm,0),(20*mm,30*mm))\n"
       f"f=openside.base_flange(s,2*mm,3*mm,depth=40*mm,reverse={reverse!r},reverse_thickness={reverse_thickness!r})")

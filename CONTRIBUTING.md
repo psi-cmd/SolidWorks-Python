@@ -69,6 +69,17 @@ Notes:
   installed one: `$env:SWPY_ADDIN_DLL = "$env:LOCALAPPDATA\Programs\SwPy\bin\SwPy.AddIn.dll"`.
 * Parts are created from the user's default template; never rely on stock plane names
   (`model.planes`) or on selection state after API calls.
+* Live test time is SOLIDWORKS doing the work: a round trip is about 2 ms, while a new part
+  document is 1-1.5 s and a sketch plus feature another 1-2 s. A SOLIDWORKS process that has been
+  running for hours (tens of GB of memory) makes `NewDocument` take 5 s or more, so restart it before
+  a long run.
+* In `test_build.py`, a parametrized test whose cases build on the same base model should be marked
+  `@pytest.mark.shared_doc` and get its model through `based(name, code)`. Its cases then share one
+  session, and the base is built once. After each case the fixture deletes the features the case
+  added and checks the base is back to its feature count, body count and volume. If it is not, the
+  teardown reports an error and the next case rebuilds the base. That makes such a group about four
+  times faster (2 s per case instead of 8 s). Cases must not change the base's own features. Bases
+  with different contents need their own `key`. `-m shared_doc` runs only these groups.
 
 ## Conventions
 

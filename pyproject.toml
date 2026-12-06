@@ -40,4 +40,5 @@ version = { attr = "swpy.__version__" }
 testpaths = ["tests"]
 markers = [
     "sw: needs a running SOLIDWORKS with the add-in; applied automatically to tests using the swpy fixture",
+    "shared_doc: (tests/test_build.py) all cases of the test function share one session and its base documents, restored after each case",
 ]
