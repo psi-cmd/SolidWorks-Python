@@ -916,13 +916,13 @@ class Model:
 
     def surface_trim(self, tool, keep_points: list[tuple[float, float, float]], *,
                      mutual: bool = False, sew: bool = False,
-                     view: str | None = "*Isometric") -> "IFeature":
-        """Parametric trim; one interior model-space XYZ point (m) per retained region.
-        tool is a sketch or surface, or multiple surfaces when mutual=True.
-        sew=True requests knitting. Points must be visible in the selection view;
+                     view: str | None = "*Isometric", remove: bool = False) -> "IFeature":
+        """Parametric trim; one interior model-space XYZ point (m) per retained region
+        (remove=True: per removed region). tool is a sketch or surface, or multiple surfaces
+        when mutual=True. sew=True requests knitting. The view must not see the sheet edge-on;
         defaults to isometric and zoom-to-fit; view=None uses the current view."""
         from swpy import build
-        return build.surface_trim(self, tool, keep_points, mutual=mutual, sew=sew, view=view)
+        return build.surface_trim(self, tool, keep_points, mutual=mutual, sew=sew, view=view, remove=remove)
 
     def surface_untrim(self, entities, *,
                        face_edges: Literal["all", "internal", "external"] = "internal",

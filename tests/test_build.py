@@ -4147,3 +4147,47 @@ def test_closest_point_on_trimmed_face(r):
     assert out["behind"][0] == pytest.approx([0, 20, 10], abs=1e-6) and out["behind"][1] == pytest.approx([-30 * s, 5 * s, 10])
     assert out["above"][0] == pytest.approx([20 / math.sqrt(2), 20 / math.sqrt(2), 20]) and out["above"][1][2] == pytest.approx(50)
     assert r("bad") == [True, True, True]
+
+
+# --- surface trim: views, occlusion, failed picks, removing the picked region, repeated trims (U09) -
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("args,areas", [
+    ("[(2*mm,2*mm,0)]", [100 * math.pi, 3600]),
+    ("[(2*mm,2*mm,0)],view='*Front'", [100 * math.pi, 3600]),
+    ("[(2*mm,2*mm,0)],view='*Back'", [100 * math.pi, 3600]),
+    ("[(2*mm,2*mm,0)],remove=True", [1600 - 100 * math.pi, 3600]),
+    ("[(15*mm,15*mm,0)],remove=True", [100 * math.pi, 3600]),
+    ("[(2*mm,2*mm,0)],view='*Top'", None),
+    ("[(100*mm,100*mm,0)]", None),
+])
+def test_surface_trim_views_and_picks(r, args, areas):
+    """A 40 x 40 sheet on the front plane, trimmed by an R10 circle sketch, with a 60 x 60 sheet
+    10 mm in front of it (it hides the target in the front view): the 3D pick still trims only the
+    target; remove=True removes the picked region. Edge-on (top view) or off-sheet picks fail with
+    the model unchanged."""
+    r(based("st", NEW_PART.format(name="st") + "opened.append(st)\n"
+            "with st.sketch(st.planes.front) as s0:\n    s0.rect((0,0),40*mm,40*mm)\nst.planar_surface(s0)\n"
+            "with st.sketch(st.offset_plane(st.planes.front,10*mm)) as s1:\n    s1.rect((0,0),60*mm,60*mm)\nst.planar_surface(s1)\n") +
+      "with st.sketch(st.planes.front) as c:\n    c.circle((0,0),10*mm)\n"
+      f"try:\n    st.surface_trim(c,{args})\n    msg=None\nexcept FeatureError as e:\n    msg=str(e)\n"
+      "areas=sorted(sum(x.GetArea() for x in b.GetFaces())/mm**2 for b in st.bodies(False))")
+    if areas is None:
+        assert "surface trim failed" in r("msg")
+        assert r("areas") == pytest.approx([1600, 3600])
+    else:
+        assert r("msg") is None
+        assert r("areas") == pytest.approx(sorted(areas))
+
+
+@pytest.mark.shared_doc
+def test_surface_trim_repeated(r):
+    """Two trims in a row on one sheet: keep the inside of an R15 circle, then remove an R5 circle
+    at its centre - an R15 disc with an R5 hole; both rebuild."""
+    r(based("st2", NEW_PART.format(name="st2") + "opened.append(st2)\n"
+            "with st2.sketch(st2.planes.front) as s0:\n    s0.rect((0,0),40*mm,40*mm)\nst2.planar_surface(s0)\n") +
+      "with st2.sketch(st2.planes.front) as c1:\n    c1.circle((0,0),15*mm)\nst2.surface_trim(c1,[(0,0,0)])\n"
+      "with st2.sketch(st2.planes.front) as c2:\n    c2.circle((0,0),5*mm)\nst2.surface_trim(c2,[(0,0,0)],remove=True)\n"
+      "area=sum(x.GetArea() for b in st2.bodies(False) for x in b.GetFaces())/mm**2\nok=st2.doc.ForceRebuild3(False)")
+    assert r("area") == pytest.approx(225 * math.pi - 25 * math.pi)
+    assert r("ok") is True

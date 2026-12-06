@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows
   properties; a failed write never deletes the existing property).
 - `fillet(distance2=, distance2_face=, conic_rho=, conic_radius=, curvature_continuous=)`: asymmetric,
   conic and curvature-continuous profiles.
+- `surface_trim(remove=True)` removes the picked regions instead of keeping them.
 - `ruled_surface(mode="tapered" | "perpendicular", reference=, angle=)`: rulings at an angle to, or
   perpendicular to, a reference plane, edge or axis.
 

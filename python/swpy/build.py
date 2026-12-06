@@ -1235,14 +1235,16 @@ def surface_cut(model, surface, *, reverse=False, keep_piece=-1, bodies=None):
 
 def surface_trim(model, tool, keep_points: list[tuple[float, float, float]], *,
                  mutual: bool = False, sew: bool = False,
-                 view: str | None = "*Isometric"):
+                 view: str | None = "*Isometric", remove: bool = False):
     """Create a parametric surface trim using interior model-space points (m).
 
-    Supply one point strictly inside each region to retain. The tool is a
-    trimming sketch or surface; mutual=True accepts a sequence of surfaces.
-    sew=True requests knitting. Points must be visible and unambiguous in the
-    selection view. By default switch to isometric and zoom to fit; view=None
-    preserves the caller's current view, or use another named view.
+    Supply one point strictly inside each region to retain (remove=True: to
+    remove). The tool is a trimming sketch or surface; mutual=True accepts a
+    sequence of surfaces. sew=True requests knitting. The 3D points pick the
+    right sheet also behind another one, but the selection view must not see
+    the sheet edge-on, and a point off every region fails (FeatureError, the
+    model unchanged). By default switch to isometric and zoom to fit;
+    view=None preserves the caller's current view, or use another named view.
     """
     points = [tuple(map(float, point)) for point in keep_points]
     if not points or any(len(point) != 3 for point in points):
@@ -1253,7 +1255,7 @@ def surface_trim(model, tool, keep_points: list[tuple[float, float, float]], *,
         doc.ShowNamedView2(view, 7 if view == "*Isometric" else -1)
         doc.ViewZoomtofit2()
     _marked(doc, tool, 0, False)
-    if not fm.PreTrimSurface(mutual, True, False, False):
+    if not fm.PreTrimSurface(mutual, True, False, remove):
         raise FeatureError("surface trim preview failed")
     # Preview picks are consumed by the trim command, even when SelectByID2
     # reports False and the ordinary selection list remains empty (SW 2026 SP4.1).

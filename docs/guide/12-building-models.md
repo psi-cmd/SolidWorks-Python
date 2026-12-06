@@ -179,7 +179,7 @@ face's trimmed boundary, on a surface it does not; non-finite or 2D points raise
 | `surface_offset(surfaces, distance, *, reverse=False)` | Normal-offset sheet |
 | `surface_extend(edges, distance=None, *, linear=False, until=None)` | Extend sheet edges by distance or to point |
 | `surface_cut(surface, *, reverse=False, keep_piece=-1, bodies=None)` | Cut solids using a sheet or plane (every piece on the kept side stays) |
-| `surface_trim(tool, keep_points, *, mutual=False, sew=False, view="*Isometric")` | Parametric trim; model-space interior points (m) identify visible regions to retain; view=None uses the current view |
+| `surface_trim(tool, keep_points, *, mutual=False, sew=False, view="*Isometric", remove=False)` | Parametric trim; model-space interior points (m) identify the regions to retain (`remove=True`: to remove), also behind other sheets; the view must not see the sheet edge-on, `view=None` uses the current view |
 | `surface_untrim(entities, *, face_edges="internal", edge_mode="extend", distance=0, merge=True, trim_opposite=False)` | Restore surface boundaries or fill holes |
 | `ruled_surface(edges, length, *, mode="normal", direction=None, reverse=False, alternate_face=False, sew=False, reference=None, angle=None)` | Tangent, normal, tapered / perpendicular to a reference, or vector-swept ruled sheet |
 | `knit(surfaces, *, solid=False, merge=True, tolerance=1e-5)` | Knit selected sheets |
