@@ -17,6 +17,11 @@ All notable changes to this project are documented here. The format follows
 - `surface_trim(remove=True)` removes the picked regions instead of keeping them.
 - `ruled_surface(mode="tapered" | "perpendicular", reference=, angle=)`: rulings at an angle to, or
   perpendicular to, a reference plane, edge or axis.
+- Second-direction ends: `extrude` / `thin_extrude(end2="vertex" | "body" | "next", offset2=,
+  translate2=)`, `cut(end2="vertex" | "through_next", until2=)`, `revolve(end2="vertex", offset2=)`.
+- `revolve(bodies=)` feature scope.
+- `surface_extrude(face, delete_face=, knit=)` extrudes a face's outline, optionally removing the face
+  and knitting the walls to the remaining sheet.
 
 ### Fixed
 - `Sketch.trim`, `extend`, `split` and `trim_picks(mode="entity_point")` passed model coordinates
@@ -27,6 +32,9 @@ All notable changes to this project are documented here. The format follows
   a degenerate or off-surface curve; it now checks sample rays first. `curve_surface_intersections`
   raises for a curve lying on the surface instead of reporting its end points as crossings;
   `closest_point` refuses non-finite and 2D points.
+- `surface_extrude` of a model face always knitted, which made SOLIDWORKS delete the face's solid; it
+  now knits only with `delete_face=True`.
+- `thicken` refuses several sheets at once: SOLIDWORKS thickened one of them and removed the others.
 - `Sketch.dimension` no longer leaves a driven dimension behind when a driving one would
   over-define the sketch: it is removed and FeatureError raised.
 

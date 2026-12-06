@@ -27,6 +27,14 @@ class _Segment:
     interfaces = ("ISketchSegment",)
 
 
+class _SketchPoint:
+    interfaces = ("ISketchPoint",)
+
+
+class _Face:
+    interfaces = ("IFace2",)
+
+
 class Untouchable:
     """Model stand-in that fails the test if a function reaches for the document or the application:
     validation must reject bad arguments before any native call."""
@@ -213,6 +221,13 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.revolve(m, object(), until2=object()),                        # needs both
     lambda m: build.revolve(m, object(), both=True, angle2=1., until2=object()),
     lambda m: build.revolve(m, object(), both=True, until=object(), offset=.001),
+    lambda m: build.revolve(m, object(), both=True, end2="vertex"),               # end2 needs until2
+    lambda m: build.revolve(m, object(), both=True, offset2=.001),
+    lambda m: build.revolve(m, object(), both=True, until2=object(), end2="vertex", offset2=.001),
+    lambda m: build.revolve(m, object(), both=True, until2=object(), end2="body"),
+    lambda m: build.revolve(m, object(), until=_SketchPoint(), end="vertex"),     # SW creates no feature
+    lambda m: build.revolve(m, object(), both=True, until2=_SketchPoint(), end2="vertex"),
+    lambda m: build.revolve(m, object(), merge=False, bodies=[object()]),
     lambda m: build.thin_extrude(m, object(), .01),                                # thickness required
     lambda m: build.thin_extrude(m, object(), thickness=.001),                     # depth or until
     lambda m: build.thin_extrude(m, object(), .01, .001, end="through_all"),
@@ -222,6 +237,9 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.thin_extrude(m, object(), .01, .001, merge=False, bodies=[object()]),
     lambda m: build.surface_extrude(m, object(), until=object(), end="body"),     # SW creates no feature
     lambda m: build.surface_extrude(m, object()),                                 # depth or until
+    lambda m: build.surface_extrude(m, object(), .01, delete_face=True),          # face input only
+    lambda m: build.surface_extrude(m, _Face(), .01, knit=True),                  # SW deletes the solid
+    lambda m: build.thicken(m, [object(), object()], .002),                       # one sheet at a time
     lambda m: build.surface_extrude(m, object(), .01, depth2=.01),
     lambda m: build.surface_extrude(m, object(), .01, end="next"),
     lambda m: build.surface_extrude(m, object(), .01, until2=object()),
@@ -243,6 +261,17 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.circular_pattern(m, [object()], object(), 3, skip=[3]),          # direction 2 not skippable
     lambda m: build.circular_pattern(m, [object()], object(), 3, symmetric=True, count2=2, angle2=1.),
     lambda m: build.fillet(m, [object()], 0.),
+    lambda m: build.cut(m, object(), .01, both=True, end2="surface", until2=object()),  # refused natively
+    lambda m: build.cut(m, object(), .01, end2="through_next"),                        # needs both
+    lambda m: build.cut(m, object(), both=True, end2="through_next"),                  # needs depth
+    lambda m: build.cut(m, object(), .01, both=True, end2="vertex"),                   # needs until2
+    lambda m: build.cut(m, object(), .01, both=True, end2="through_next", until2=object()),
+    lambda m: build.extrude(m, object(), .01, both=True, end2="next", until2=object()),
+    lambda m: build.extrude(m, object(), .01, both=True, end2="vertex"),               # needs until2
+    lambda m: build.extrude(m, object(), .01, end2="next"),                            # needs both
+    lambda m: build.extrude(m, object(), .01, both=True, end2="next", offset2=.001),
+    lambda m: build.extrude(m, object(), .01, both=True, until2=object(), translate2=True),
+    lambda m: build.extrude(m, object(), .01, both=True, end2="side"),
     lambda m: build.fill_surface(m, [_Edge()], continuity="curvature"),              # built as tangent
     lambda m: build.ruled_surface(m, object(), .01, mode="tapered", angle=.5),         # reference needed
     lambda m: build.ruled_surface(m, object(), .01, mode="tapered", reference=object()),  # angle needed

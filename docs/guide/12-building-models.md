@@ -58,9 +58,9 @@ methods.
 
 | Method | Creates |
 |---|---|
-| `extrude(sketch, depth=None, reverse=False, both=False, merge=True, draft=0, draft2=None, *, until=None, offset=0, translate=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None, until2=None)` | Boss-extrude; `end`: `"surface"`, `"vertex"`, `"body"`, `"next"`, `"through_all"` |
-| `cut(sketch, depth=None, reverse=None, both=False, draft=0, draft2=None, *, until=None, offset=0, translate=False, flip=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None)` | Cut-extrude; default through all; `end`: `"surface"`, `"vertex"`, `"body"`, `"through_next"`. `reverse=None` (single direction) tries the sketch normal, then the opposite direction if the first fails (a sketch beside the part, an `until` target on the other side); `True`/`False` force it |
-| `revolve(sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center", until=None, end="surface", offset=0., until2=None)` | Revolve around sketch centerline or explicit axis, by angle or up to a surface/vertex |
+| `extrude(sketch, depth=None, reverse=False, both=False, merge=True, draft=0, draft2=None, *, until=None, offset=0, translate=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None, until2=None, end2="surface", offset2=0, translate2=False)` | Boss-extrude; `end`: `"surface"`, `"vertex"`, `"body"`, `"next"`, `"through_all"` |
+| `cut(sketch, depth=None, reverse=None, both=False, draft=0, draft2=None, *, until=None, offset=0, translate=False, flip=False, depth2=None, end="surface", direction=None, start=None, start_offset=0, bodies=None, until2=None, end2=None)` | Cut-extrude; default through all; `end`: `"surface"`, `"vertex"`, `"body"`, `"through_next"`. `reverse=None` (single direction) tries the sketch normal, then the opposite direction if the first fails (a sketch beside the part, an `until` target on the other side); `True`/`False` force it |
+| `revolve(sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *, axis=None, thickness=None, thickness2=None, wall="center", until=None, end="surface", offset=0., until2=None, end2="surface", offset2=0., bodies=None)` | Revolve around sketch centerline or explicit axis, by angle or up to a surface/vertex |
 | `offset_plane(reference, distance)` | Signed normal offset reference plane |
 | `reference_plane(references)` | One to three (entity, native constraint, SI value) tuples |
 | `sweep(profile, path, *, cut=False, merge=True, guides=None, twist=0, thickness=None, thickness2=None, wall="center", keep_normal=False)` | Solid sweep or sweep cut |
@@ -75,7 +75,7 @@ methods.
 | `face_fillet(first, second, radius=None, *, center=None, propagate=True)` | Face fillet or full round with center face set |
 | `chamfer(edges, distance, angle=None, *, distance2=None)` | Distance-angle (45° default) or two distances |
 | `shell(faces, thickness, outward=False)` | Hollow the part, removing the given faces |
-| `thin_extrude(sketch, depth=None, thickness=None, *, cut=False, reverse=False, merge=True, wall="center", thickness2=None, both, depth2, draft, draft2, until, offset, translate, end, until2, direction, start, start_offset, bodies, cap_ends=None, corner_radius=None)` | Thin-wall boss/cut with extrude's end conditions; end caps for closed profiles, rounded corners for open ones |
+| `thin_extrude(sketch, depth=None, thickness=None, *, cut=False, reverse=False, merge=True, wall="center", thickness2=None, both, depth2, draft, draft2, until, offset, translate, end, until2, direction, start, start_offset, bodies, cap_ends=None, corner_radius=None, end2, offset2, translate2)` | Thin-wall boss/cut with extrude's end conditions; end caps for closed profiles, rounded corners for open ones |
 | `base_flange(sketch, thickness, bend_radius, *, k_factor=0.5, symmetric=False, reverse=False, depth=None, bend_allowance=None, bend_deduction=None, reverse_thickness=False)` | Sheet metal base. Closed profile: `reverse` flips the thickness side. Open profile (needs `depth`): `reverse` flips the extension, `reverse_thickness` the material side |
 
 `edges` and `faces` can be a single entity, a list or a [query](04-model-api.md#faces-and-edges)
@@ -102,7 +102,12 @@ the next face the whole profile meets, and `end="through_all"`, which goes throu
 (both ways with `both=True`). Neither takes `until` or depth. Up to next and up to body need the
 whole profile to end on the target: a profile partly over a hole in the target fails. With
 `both=True`, `until2=face_or_plane` ends the second direction at a surface; the first direction
-then takes `depth` (its full length) or `until`. A negative `start_offset` starts behind the
+then takes `depth` (its full length) or `until`. The second direction takes `offset2` and
+`translate2` like `offset` / `translate`, `end2="vertex"` (`until2` a vertex), `end2="body"`
+(`until2` a body) or `end2="next"` (no `until2`). A cut's second direction ends only with
+`end2="vertex"` (`until2` a vertex) or `end2="through_next"`, after a blind first direction:
+SOLIDWORKS refuses every surface end there ("The end face cannot terminate the extrusion"). For
+cuts, `"through_next"` is also SOLIDWORKS' "up to next" (the same result). A negative `start_offset` starts behind the
 sketch plane. Some extrusions report the type name `"ICE"` rather than `"Extrusion"` or `"Cut"`
 (seen with sketches away from the part and with start offsets). Offset and
 translate are for surface termination only. Merge is a boss-only setting;
@@ -113,13 +118,15 @@ two angles are independent. Angles are in radians. Pattern counts include the se
 Instead of an angle, `until=face_or_plane` ends a revolve at a surface (each radius stops where it
 meets it; `offset` in metres, positive stops short, negative goes past), and `until=vertex,
 end="vertex"` at a model vertex (sketch points are refused by SOLIDWORKS). With `both=True`,
-`until` alone ends both directions there and `until2` ends the second direction. Revolve has no up to
-body: SOLIDWORKS accepts it and revolves the blind angle, so swpy refuses it. Thin revolve walls:
+`until` alone ends both directions there and `until2` ends the second direction (`offset2` as
+`offset`, `end2="vertex"` at a model vertex). `bodies` limits a revolve to those bodies (feature
+scope). Revolve has no up to body: SOLIDWORKS accepts it and revolves the blind angle, so swpy refuses it. Thin revolve walls:
 `"center"`, `"one_side"`/`"opposite"` (the whole wall on one side of the profile), `"two_side"`
 (`thickness` and `thickness2`).
 
 `thin_extrude` takes the same end conditions as `extrude` (depth, `both`/`depth2`, `until` with
-`end` and `offset`, `"next"`, `"through_all"`, `until2`, `start_offset`, `direction`, `bodies`).
+`end`, `offset` and `translate`, `"next"`, `"through_all"`, `until2` with `end2` / `offset2`,
+`start_offset`, `direction`, `bodies`); a sketch with several contours walls each of them.
 A draft tapers the whole thin outline, wall thickness included. `cap_ends=t` closes both ends
 of a closed profile with that thickness (inside the depth); `corner_radius=r` rounds an open
 profile's corners with r on the sketch line. Like cut, a thin cut goes against the sketch normal
@@ -170,7 +177,7 @@ face's trimmed boundary, on a surface it does not; non-finite or 2D points raise
 
 | Method | Creates |
 |---|---|
-| `surface_extrude(sketch, depth=None, *, reverse=False, both=False, depth2=None, direction=None, start=None, start_offset=0, draft=0, draft2=None, until=None, offset=0, translate=False, end="surface", until2=None, cap_ends=False)` | Sheet from open or closed curves, with extrude's end conditions |
+| `surface_extrude(sketch, depth=None, *, reverse=False, both=False, depth2=None, direction=None, start=None, start_offset=0, draft=0, draft2=None, until=None, offset=0, translate=False, end="surface", until2=None, cap_ends=False, delete_face=False, knit=None)` | Sheet from open or closed curves or a face's outline, with extrude's end conditions |
 | `surface_revolve(sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None)` | Revolved sheet |
 | `surface_sweep(profile, path, *, guides=None, twist=0, keep_normal=False)` | Swept sheet |
 | `surface_loft(profiles, *, guides=None, closed=False, start_normal=False, end_normal=False)` | Lofted sheet |
@@ -188,13 +195,18 @@ face's trimmed boundary, on a surface it does not; non-finite or 2D points raise
 Thicken direction uses the native 0/1/2 side setting. Which side 0 and 1 take follows the sheet's
 face normals (on a knitted closed sheet it can be inside); the two-sided mode (2) uses the supplied
 thickness on each side. `fill_volume=True` turns a closed (knitted) sheet into the solid it
-encloses, ignoring the thickness; with `cut=True` it removes that volume.
+encloses, ignoring the thickness; with `cut=True` it removes that volume. `surfaces` is one
+sheet (a body, its feature or faces of one sheet): given several sheets SOLIDWORKS thickens one
+(its FaceIndex picks which) and removes the others, so swpy refuses them; thicken each separately.
 
 `surface_extrude` takes extrude's end conditions (`until` with `end="surface"`/`"vertex"` and
 `offset`, `"next"`, `"through_all"`, `until2`, draft, `direction`, `start`; `start_offset` may be
 negative). It has no up to body: SOLIDWORKS creates no feature, so swpy refuses it. `cap_ends=True`
 closes the far end of a closed profile; extruding both ways with `depth2` or `until2` caps both ends,
-and the closed result is a solid body, not a sheet.
+and the closed result is a solid body, not a sheet. Given a model face, it extrudes the face's
+outline (side walls, no cap). `delete_face=True` removes the face from its body, so a solid becomes
+an open sheet, and `knit` (default: `delete_face`) joins the walls to it. Knitting while keeping
+the face is refused: SOLIDWORKS then deletes the whole solid.
 
 `surface_cut` keeps every piece on the retained side (`reverse` picks the side). SOLIDWORKS ignores
 the native piece index, so `keep_piece` accepts only -1; remove unwanted pieces with

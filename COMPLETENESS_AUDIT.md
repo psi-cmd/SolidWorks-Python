@@ -94,16 +94,16 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 
 | ID | API | Status | Last | Remaining |
 | --- | --- | --- | --- | --- |
-| F01 P0 | extrude | partial | B1, B32 | Up to next/body, through all (one way and both), second direction up to surface and negative start offset done (B32). Left: second-direction offset/vertex/body ends, selected contours, assembly options. |
-| F02 P0 | cut | partial | B2, B22, B32 | Direction auto-found when one side fails, also with until (B22, B32); up to body and negative start offset (B32). Left: up to next, second-direction surface ends, multilayer next-boundary, assembly options. |
-| F03 P0 | revolve | partial | B2, B33 | Up to surface/vertex, offset, until2, both directions to one target; all thin walls as boss and cut; external-axis cuts (B33). Left: second-direction vertex/offset ends, feature scope, up to a sketch point. |
+| F01 P0 | extrude | done | B1, B32, B40 | Up to next/body, through all (one way and both), second direction up to surface and negative start offset (B32); second-direction offset/translate, vertex, body and next (B40). Not exposed: selected contours, assembly options (P2). |
+| F02 P0 | cut | done | B2, B22, B32, B40 | Direction auto-found (B22, B32); up to body, negative start offset (B32); second direction to a vertex or through next (B40). Up to next = through next for cuts; second-direction surface ends refused natively (B40). Not exposed: assembly options (P2). |
+| F03 P0 | revolve | done | B2, B33, B40 | Up to surface/vertex, offset, until2, both to one target, thin walls, external-axis cuts (B33); second direction to a vertex or offset surface, feature scope (B40). Sketch points refused natively (B40). |
 | F04 P1 | sweep | partial | B16 | Wall modes, thin cut, path/end alignment, guide/twist, circular profile reverse/bidirectional, complex paths, scope. |
 | F05 P1 | loft | partial | B16 | One-end/asymmetric weights, cut combinations, curvature/vector/guide constraints, analytical weight semantics, exact profile fidelity. |
 | F06 P1 | rib | partial | B13, B19 | Material side auto-picked (B19); draft and other rib modes. |
 | F07 P0 | fillet / variable_fillet / face_fillet | done | B15, B36 | Asymmetric with face choice, conic rho/radius, curvature continuous (B36). Not exposed: variable radius on curved edges or with several controls, partial-edge fillets, overflow/corner options (P2). |
 | F08 P1 | chamfer | untouched | — | Non-45 angle, unequal orientation, multiple edges; options, tangent propagation, vertex chamfer, flip. |
 | F09 P1 | shell | partial | B14 | Editing multi-thickness assignments (native index contract unclear), alternate thickness on closed/outward/curved shells, failure recovery. |
-| F10 P0 | thin_extrude | partial | B14, B33 | Extrude's end conditions, draft, start offset, cap ends, corner radius, thin cuts through all/next/body (B33). Left: scope regression, translate, complex sketches. |
+| F10 P0 | thin_extrude | done | B14, B33, B40 | Extrude's end conditions, draft, start offset, cap ends, corner radius, thin cuts (B33); translate, scope, second-direction offset/vertex, two contours (B40). |
 | F11 P1 | draft_faces | untouched | — | Reverse, curved faces; EdgeDraft, PropType, step/body draft, parting line. |
 | F12 P1 | helix / variable_helix | partial | B5 | Other variable-pitch modes, region editing, direction/taper geometry, failure cleanup. |
 | F13 P1 | combine | untouched | — | Disconnected results, multiple tools, invalid body selection. |
@@ -115,7 +115,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 
 | ID | API | Status | Last | Remaining |
 | --- | --- | --- | --- | --- |
-| U01 P0 | surface_extrude | partial | B2, B34 | Extrude's end conditions, draft, negative start offset, cap ends (B34). Left: DeleteOriginalFace/KnitResult for face input, direction regression. |
+| U01 P0 | surface_extrude | done | B2, B34, B40 | Extrude's end conditions, draft, negative start offset, cap ends (B34); face input with DeleteOriginalFace/KnitResult, custom direction (B40). |
 | U02 P1 | surface_revolve | partial | B2 | Further direction/end modes. |
 | U03 P1 | surface_sweep | partial | B16 | Twist, guides, alignment/end matching, circular profile reverse/bidirectional, scope. |
 | U04 P1 | surface_loft | partial | B2 | Nondefault weights, one-end combinations, curvature/vector/guide constraints. |
@@ -127,8 +127,8 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | U10 P1 | surface_untrim | untouched | — | face_edges all/external, connect/extend, distance, merge=False, trim_opposite. |
 | U11 P0 | ruled_surface | done | B6, B36 | Tangent/normal/sweep; tapered and perpendicular to a reference with angle and flip (B36). Not exposed: connect surfaces (no geometric effect found), sweep by reference (P2). |
 | U12 P1 | knit | untouched | — | solid=True, merge=False, tolerance sensitivity, gaps; gap filters. |
-| U13 P0 | thicken | partial | B18, B34 | Fill volume (boss and cut), curved sheet all directions, scoped boss (B34). Left: FaceIndex. |
-| U14 P0 | surface_cut | partial | B2, B34 | Curved tool with two retained pieces and reversed side (B34); native keep_piece ignored, refused. Left: more multi-region tools. |
+| U13 P0 | thicken | done | B18, B34, B40 | Fill volume, curved sheet all directions, scoped boss (B34); FaceIndex only picks among several selected sheets (the rest are removed): several sheets refused (B40). |
+| U14 P0 | surface_cut | done | B2, B34, B40 | Curved tool with two pieces, reversed side (B34); square-wave tool, five strips alternating sides (B40). Native keep_piece ignored, refused. |
 
 ### D — reference, direct editing, sheet metal
 
@@ -884,7 +884,7 @@ drawing finds them.
 | S08 | sketch_dimension_angle_and_overdefined (top plane): auto dimension on two lines is angular (type 1), 45 degrees drives the lines to 45.000; a second horizontal driving dimension on a dimensioned line: SOLIDWORKS adds it driven (DrivenState 1) and SetSystemValue3 returns 3 - now removed (annotation Select3 + EditDelete) and FeatureError raised, the line keeps 25 mm and only angle, length and the driven dimension remain; driven=True measures 25. sketch_dimension_configurations (3 configurations, right plane): default value only in the active one (others keep the drawn 10 mm), configurations="all" everywhere, ["Alt"] only there (SetSystemValue3 options 1/2/3). | Dimensions between sketch and model geometry. |
 | S11 | Found: SketchTrim, SketchExtend, SplitOpenSegment / SplitClosedSegment take the pick in sketch coordinates; swpy passed model coordinates, identical on the front plane only. On the top plane the circle trim removed the whole circle, on the right plane the line trim removed the middle instead of the end. Fixed (trim, extend, split, trim_picks entity_point); SelectByID2 picks stay in model coordinates. sketch_trim_on_planes x front/top/right: R10 circle and a 40 mm line - trim the upper half (semicircle 10 pi), the line outside (30), extend 10 -> 20, split 30 -> 10 + 20; a pick 30/30 mm off any segment and a pick on the arc for the line are refused with the sketch unchanged (a far pick used to delete the whole arc: SketchTrim uses the preselected segment). | Closest-trim fallback when two segments overlap at the pick (C09). |
 
-### Batch 39 — rt55 (P0 backlog: projection, closest point, intersections)
+### Batch 39 — rt55 (P0 backlog: projection, closest point, intersections, surface trim)
 
 | ID | Implemented / verified | Remaining |
 | --- | --- | --- |
@@ -892,6 +892,18 @@ drawing finds them.
 | G12 | closest_point_on_trimmed_face: right half of an R20 cylinder: outside point - face and surface agree (20/sqrt(925) (30, 5)); behind it the face gives its boundary line (0, 20, 10), the surface the far side; above it the face's top edge (14.14, 14.14, 20), the surface stays at z 50. NaN / inf / 2D points: natively "closest point failed" or a TypeError, now ValueError before the call. | |
 | U09, C08 | surface_trim_views_and_picks: a 40 x 40 sheet on the front plane, an R10 circle tool, and a 60 x 60 sheet 10 mm in front (it hides the target in the front view): isometric, front and back views keep the 100 pi disc and leave the front sheet whole (the 3D pick finds the hidden sheet, no other-body selection); remove=True (BRemovePickedIn) with the pick inside leaves 1600 - 100 pi, with the pick outside the disc. The top view (sheet edge-on) and a pick 100 mm off the sheet fail ("Selection Failed") with both sheets unchanged. surface_trim_repeated: keep an R15 disc, then remove an R5 centre - 200 pi, rebuild passes. Probe: BSplitSystemIn / BSplitLinearIn False/True changed nothing here; a pick exactly on the circle kept the inside. | Meaning of the split flags. |
 | G14 | surface_intersection_branches: cylinders R20 about Z and R10 about X (offset 10 mm): two closed loops, one each side (x > 0, x < 0), on both surfaces to 1e-12; sphere R30 and the R20 cylinder: circles at z = +-sqrt(500) mm; a plane tangent to the cylinder: the one contact line. curve_on_surface_is_refused: a line in a plane and a cylinder generator came back as their end points with UV (-1, -1); now FeatureError ("lies on the surface"), a crossing line still gives its single hit. | Native failure not provoked. |
+
+### Batch 40 — rt55 (P0 backlog: second-direction ends, revolve scope, face extrude, thicken, surface cut)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F01 | FeatureExtrusion3 second direction: UpToSurface ignores D2, an offset needs OffsetFromSurface (5) with OffsetReverse2 / TranslateSurface2; vertex, body and next work with until2 at mark 2. extrude_second_direction_ends (ENDS, sketch at z 20, 5 mm up): down to A's top 2 mm short (z 12), 2 mm past (z 8), translated (z 12), to A's corner and to body A (z 10). Offline: end2/offset2/translate2 combinations refused. | Selected contours; assembly options (P2). |
+| F02 | FeatureCut4: UpToNext and ThroughNext give the same cut. A dual cut with any up-to-surface second end returns None; ModifyDefinition reports "The end face cannot terminate the extrusion", so swpy refuses it; vertex2 and through-next2 work. cut_second_direction_ends (40 mm block, sketch at z 20): 10 mm up plus through next / to the bottom vertex, removed lengths 30, 30, 15, 10. | Assembly options (P2). |
+| F03 | FeatureRevolve2 Dir2Type UpToVertex and OffsetFromSurface (OffsetDistance2 / OffsetReverse2, mark 64); UpToSurface ignores the offset. revolve_end_conditions: 30 degrees then to the block corner 152.005 (30 + 360 - 238.0), to the right plane 5 mm short / past 30 + 70.47 / 30 + 109.53 (Simpson), right plane then corner 212.005. Feature scope takes mark 1 (8, 4, 128, 256 are ignored for a boss and fail a cut): revolve_feature_scope - a full ring through two blocks joins / splits only the chosen block (1200 + 9424.778 - 600; 300 + 300, other block 1200). A sketch point (Select4 or SelectByID2 EXTSKETCHPOINT, marks 0..128) is never accepted as the up-to-vertex target: refused. | |
+| F10 | thin_extrude passes end2/offset2/translate2 to _extrusion_ends. thin_extrude_end_conditions: translated 5 mm short of B 300, scoped to A from z 20 to B and A 400 (B stays separate), from z 20 5 up and down to 2 mm above A 260 (3 bodies) or to A's corner 300, a 10 mm square with a R2 circle 800 + 80 pi (both walled). | |
+| U01 | FeatureExtruRefSurface3's last two arguments are DeleteOriginalFace and KnitResult. A face extrudes its outline (four walls, 400 mm2 for a 20 x 20 face 5 mm). Kept face + knit: SOLIDWORKS deletes the whole solid (volume 0) - swpy knitted always, now only with delete_face; knit=True without it is refused. surface_extrude_face: kept (solid 1600 + walls 400), deleted and knitted (one 5-face sheet 1600, z 0..15), deleted unknitted (sheets 1200 and 400). surface_extrude_end_conditions[direction]: 10 mm along a 45 degree 3D sketch line, 141.421 mm2, z 0..7.071. | |
+| U13 | FaceIndex (0, 1, 2, -1) changes nothing on a planar or L-shaped sheet. With two sheets selected (bodies or faces) it picks the one that is thickened and the other is removed. thicken_one_sheet: two sheets refused with nothing changed; both faces of an L sheet thicken it once (x to 62, y to -2). | |
+| U14 | surface_cut_square_wave: a square-wave sheet (x -15, -5, 5, 15) cuts the 40 x 20 x 20 block into five strips: the default keeps the two 10 mm strips (4000 each), reverse the 5, 10, 5 mm strips (2000, 4000, 2000). | |
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
@@ -905,6 +917,9 @@ configuration creation/management. Native availability and valid call protocols
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 ## 9. Execution order and acceptance
+
+Status after Batch 40: every P0 row is done; options deliberately not exposed are named in
+the row with the native reason (assembly-context options are P2).
 
 1. Reproduce C01/C04/C05/C06 and audit direction/selection semantics first.
    Isolate C02/C03 and do not block all other completion on them.

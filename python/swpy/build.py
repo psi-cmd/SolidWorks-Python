@@ -829,7 +829,7 @@ def _extrusion_end(doc, until, depth, both, offset, translate, end):
 
 
 def _extrusion_ends(model, sketch, what, depth, both, draft, draft2, until, offset, translate, depth2, end,
-                    until2, direction, start, start_offset, bodies):
+                    until2, direction, start, start_offset, bodies, end2="surface", offset2=0., translate2=False):
     """Check and select the end conditions shared by extrude and thin_extrude (boss or cut). Returns
     (single direction, the 14 native arguments T1..TranslateSurface2, (T0, StartOffset, FlipStartOffset))."""
     if (draft2 is not None or depth2 is not None) and not both:
@@ -845,8 +845,19 @@ def _extrusion_ends(model, sketch, what, depth, both, draft, draft2, until, offs
         raise ValueError(f"end={end!r} takes no until, depth, offset or until2")
     if end in ("next", "body") and both:
         raise ValueError(f"end={end!r} is a single-direction end condition")
-    if until2 is not None and (not both or depth2 is not None or end not in ("surface",)):
-        raise ValueError("until2 requires both=True, a blind or up-to-surface first direction, and no depth2")
+    if end2 not in ("surface", "vertex", "body", "next"):
+        raise ValueError("end2 must be 'surface', 'vertex', 'body' or 'next'")
+    second_end = until2 is not None or end2 == "next"
+    if second_end and (not both or depth2 is not None or end not in ("surface",)):
+        raise ValueError("until2 / end2 require both=True, a blind or up-to-surface first direction, and no depth2")
+    if end2 in ("vertex", "body") and until2 is None:
+        raise ValueError(f"end2={end2!r} requires until2")
+    if end2 == "next" and until2 is not None:
+        raise ValueError("end2='next' takes no until2")
+    if (offset2 or translate2) and (until2 is None or end2 != "surface"):
+        raise ValueError("offset2/translate2 require until2 with end2='surface'")
+    if translate2 and not offset2:
+        raise ValueError("translate2 requires a nonzero offset2")
     if translate and not offset:
         raise ValueError("translate requires a nonzero offset")
     if until is None and end == "surface" and (depth is None or offset or translate):
@@ -854,30 +865,35 @@ def _extrusion_ends(model, sketch, what, depth, both, draft, draft2, until, offs
     doc = model.doc
     starts = _extrusion_references(doc, sketch, direction, start, start_offset, bodies)
     e = _c.swEndConditions_e
-    dual = both and (draft2 is not None or depth2 is not None or until2 is not None or end == "through_all")
+    dual = both and (draft2 is not None or depth2 is not None or second_end or end == "through_all")
     second = draft if draft2 is None else draft2
     end_type = e.swEndCondMidPlane if both and not dual else e.swEndCondBlind
-    end2 = e.swEndCondBlind
     if end in ("next", "through_all"):
         end_type = e.swEndCondUpToNext if end == "next" else e.swEndCondThroughAll
-        end2 = e.swEndCondThroughAll if both else e.swEndCondBlind
         depth = 0.
     elif until is not None:
         end_type = _extrusion_end(doc, until, depth, both and until2 is None, offset, translate, end)
         depth = abs(offset)
+    type2 = e.swEndCondBlind if end_type != e.swEndCondThroughAll or not both else e.swEndCondThroughAll
     if until2 is not None:
-        _marked(doc, until2, 2)
-        end2 = e.swEndCondUpToSurface
-    d1 = depth if depth2 is not None or until2 is not None or not dual else depth / 2
-    d2 = depth2 if depth2 is not None else depth / 2 if dual and until2 is None else 0.
-    return not dual, (end_type, end2, d1, d2, draft != 0, dual and second != 0, draft < 0, dual and second < 0,
-                      abs(draft), abs(second) if dual else 0, offset < 0, False, translate, False), starts
+        _marked(doc, until2, 2)   # mark 2 serves surfaces, vertices and bodies alike (verified)
+    if second_end:
+        type2 = {"vertex": e.swEndCondUpToVertex, "body": e.swEndCondUpToBody, "next": e.swEndCondUpToNext,
+                 # UpToSurface ignores D2: an offset needs OffsetFromSurface (verified)
+                 "surface": e.swEndCondOffsetFromSurface if offset2 else e.swEndCondUpToSurface}[end2]
+    d1 = depth if depth2 is not None or second_end or not dual else depth / 2
+    d2 = (depth2 if depth2 is not None else abs(offset2) if second_end
+          else depth / 2 if dual else 0.)
+    return not dual, (end_type, type2, d1, d2, draft != 0, dual and second != 0, draft < 0, dual and second < 0,
+                      abs(draft), abs(second) if dual else 0, offset < 0, offset2 < 0, translate, translate2), starts
 
 
 def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
             *, until=None, offset=0.0, translate=False, depth2=None,
             end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface", direction=None,
-            start=None, start_offset: float = 0., bodies=None, until2=None):
+            start=None, start_offset: float = 0., bodies=None, until2=None,
+            end2: Literal["surface", "vertex", "body", "next"] = "surface", offset2: float = 0.,
+            translate2: bool = False):
     """Boss-extrude; signed draft in radians (positive narrows, negative widens).
 
     both=True uses total depth, split equally. draft2 optionally overrides the opposite side.
@@ -885,14 +901,15 @@ def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, dr
     negative offset extends past the surface. translate=True translates instead of offsetting it.
     end="vertex" (until=a vertex or point), "body" (until=a body: up to body), "next" (up to the next
     face the whole profile meets, no until), "through_all" (through all geometry; both=True both ways).
-    until2 ends the second direction (both=True) at a face or plane; the first direction then takes
-    depth (blind, full length) or until.
+    until2 ends the second direction (both=True) at a face or plane, offset2 / translate2 as offset /
+    translate; end2="vertex" / "body" take until2 = a vertex / body, end2="next" none. The first
+    direction then takes depth (blind, full length) or until.
     """
     if bodies is not None and not merge:
         raise ValueError("bodies (feature scope) only applies when merging; merge=False ignores it")
     single, ends, starts = _extrusion_ends(
         model, sketch, "extrude", depth, both, draft, draft2, until, offset, translate, depth2, end, until2,
-        direction, start, start_offset, bodies)
+        direction, start, start_offset, bodies, end2, offset2, translate2)
     before = _body_count(model) if merge else None
     feature = model.doc.FeatureManager.FeatureExtrusion3(
         single, False, reverse, *ends, merge, True, bodies is None, *starts)
@@ -911,7 +928,8 @@ def _surface_end(doc, until, depth, both, offset):
 def cut(model, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=None,
         *, until=None, offset=0.0, translate=False, flip=False, depth2=None,
         end: Literal["surface", "vertex", "through_next", "body"] = "surface", direction=None,
-        start=None, start_offset: float = 0., bodies=None):
+        start=None, start_offset: float = 0., bodies=None, until2=None,
+        end2: Literal["vertex", "through_next"] | None = None):
     """Cut-extrude, through all or by total depth; signed draft controls the removed profile.
 
     Positive draft narrows, negative widens (radians). draft2 overrides the opposite side.
@@ -919,7 +937,17 @@ def cut(model, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=N
     without); flip removes material outside the profile.
     reverse=None tries the sketch normal, then the opposite direction when the first one fails (a
     sketch on a plane beside the part, or an until target on the other side); True/False force one.
+    With both=True and depth (the first direction, blind), end2="vertex" (until2 = a vertex) or
+    "through_next" ends the second direction. "through_next" is also SOLIDWORKS' "up to next" for
+    cuts (the same result). Second-direction surface ends are not possible: SOLIDWORKS refuses
+    them for cuts ("The end face cannot terminate the extrusion").
     """
+    if end2 not in (None, "vertex", "through_next"):
+        raise ValueError("end2 must be 'vertex' or 'through_next' (cuts cannot end the second direction at a surface)")
+    if end2 is not None and (not both or depth is None or depth2 is not None or until is not None or draft2 is not None):
+        raise ValueError("end2 requires both=True and depth (blind first direction), no depth2, until or draft2")
+    if (end2 == "vertex") != (until2 is not None):
+        raise ValueError("until2 (a vertex) goes with end2='vertex'")
     if (draft2 is not None or depth2 is not None) and not both:
         raise ValueError("draft2/depth2 require both=True")
     if depth2 is not None and (depth is None or depth <= 0 or depth2 <= 0):
@@ -932,14 +960,15 @@ def cut(model, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=N
         raise ValueError("translate requires a nonzero offset")
     doc = model.doc
     e = _c.swEndConditions_e
-    dual = both and (depth is None or draft2 is not None or depth2 is not None)
+    dual = both and (depth is None or draft2 is not None or depth2 is not None or end2 is not None)
     second = draft if draft2 is None else draft2
     if depth is None:
         end_type = e.swEndCondThroughNext if end == "through_next" else e.swEndCondThroughAll
     else:
         end_type = e.swEndCondMidPlane if both and not dual else e.swEndCondBlind
-    d1 = (depth or 0.0) / 2 if dual and depth2 is None else depth or 0.0
-    d2 = depth2 if depth2 is not None else d1 if dual else 0.
+    d1 = (depth or 0.0) / 2 if dual and depth2 is None and end2 is None else depth or 0.0
+    d2 = depth2 if depth2 is not None else 0. if end2 is not None else d1 if dual else 0.
+    type2 = (e.swEndCondUpToVertex if end2 == "vertex" else e.swEndCondThroughNext if end2 else None)
     if until is None and (offset or translate):
         raise ValueError("offset/translate require until")
     directions = [bool(reverse)] if reverse is not None or both else [False, True]
@@ -948,8 +977,10 @@ def cut(model, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=N
         if until is not None:
             end_type = _extrusion_end(doc, until, depth, both, offset, translate, end)
             d1 = abs(offset)
+        if until2 is not None:
+            _marked(doc, until2, 2)
         feature = doc.FeatureManager.FeatureCut4(
-            not dual, flip, rev, end_type, end_type if dual else 0,
+            not dual, flip, rev, end_type, type2 if type2 is not None else end_type if dual else 0,
             d1, d2, draft != 0, dual and second != 0,
             draft < 0, dual and second < 0, abs(draft), abs(second) if dual else 0,
             offset < 0, False, translate, False, False, True, bodies is None, True, True, False, t0, start_value, start_flip, False)
@@ -974,14 +1005,28 @@ def _thin_wall(thickness, thickness2, wall):
 
 def revolve(model, sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *,
             axis=None, thickness=None, thickness2=None, wall="center", until=None,
-            end: Literal["surface", "vertex"] = "surface", offset: float = 0., until2=None):
+            end: Literal["surface", "vertex"] = "surface", offset: float = 0., until2=None,
+            end2: Literal["surface", "vertex"] = "surface", offset2: float = 0., bodies=None):
     """Revolve a sketch around its centerline (radians, default full turn).
     both=True uses a symmetric total angle, unless angle2 specifies an independent second side.
     until ends the first direction at a face/plane (end="surface"; offset in m, positive stops short)
     or at a model vertex (end="vertex") instead of an angle; with both=True and no angle2/until2 both
-    directions end there. until2 ends the second direction (both=True) at a face or plane.
+    directions end there. until2 ends the second direction (both=True) at a face or plane, offset2
+    as offset, or at a model vertex (end2="vertex"). Sketch points are not vertices here (SOLIDWORKS
+    creates no feature). bodies limits the feature to these bodies (feature scope).
     Revolve has no up-to-body end (SOLIDWORKS ignores it and revolves the blind angle).
     """
+    if end2 not in ("surface", "vertex"):
+        raise ValueError("end2 must be 'surface' or 'vertex'")
+    if until2 is None and (end2 != "surface" or offset2):
+        raise ValueError(f"end2={end2!r} and offset2 require until2")
+    if offset2 and end2 != "surface":
+        raise ValueError("offset2 applies to an up-to-surface end")
+    for target in (until, until2):
+        if target is not None and "ISketchPoint" in getattr(target, "interfaces", ()):
+            raise ValueError("revolve cannot end at a sketch point (SOLIDWORKS creates no feature); use a model vertex")
+    if bodies is not None and not merge:
+        raise ValueError("bodies (feature scope) only applies when merging; merge=False ignores it")
     import math
     thin, thin_type, t1, t2 = _thin_wall(thickness, thickness2, wall)
     if end not in ("surface", "vertex"):
@@ -1012,15 +1057,18 @@ def revolve(model, sketch, angle=None, cut=False, merge=True, reverse=False, bot
         _marked(doc, until, 32)
         end1 = (e.swEndCondUpToVertex if end == "vertex" else
                 e.swEndCondOffsetFromSurface if offset else e.swEndCondUpToSurface)
-    end2 = end1 if same else e.swEndCondBlind
+    type2 = end1 if same else e.swEndCondBlind
     if until2 is not None:
         _marked(doc, until2, 64)
-        end2 = e.swEndCondUpToSurface
+        type2 = (e.swEndCondUpToVertex if end2 == "vertex" else   # UpToSurface ignores D2 (verified)
+                 e.swEndCondOffsetFromSurface if offset2 else e.swEndCondUpToSurface)
+    if bodies is not None:
+        _marked(doc, bodies, 1)       # revolve scope takes mark 1 (verified; extrude's 8 is ignored)
     before = _body_count(model) if merge and not cut else None
     feature = doc.FeatureManager.FeatureRevolve2(
-        not dual, True, thin, cut, reverse, same, end1, end2,
+        not dual, True, thin, cut, reverse, same, end1, type2,
         angle if angle is not None else 2 * math.pi, angle2 if angle2 is not None else 0,
-        offset < 0, False, abs(offset), 0, thin_type, t1, t2, merge, True, True)
+        offset < 0, offset2 < 0, abs(offset), abs(offset2), thin_type, t1, t2, merge, True, bodies is None)
     return _merged(model, _check(feature, "revolve", "the sketch needs exactly one centerline and a closed profile on one side"),
                    "revolve", before)
 
@@ -1029,14 +1077,24 @@ def surface_extrude(model, sketch, depth=None, *, reverse=False, both=False,
                     depth2=None, direction=None, start=None, start_offset=0., draft=0.0, draft2=None,
                     until=None, offset=0.0, translate=False,
                     end: Literal["surface", "vertex", "next", "through_all"] = "surface", until2=None,
-                    cap_ends: bool = False):
-    """Extrude open or closed sketch curves as a sheet, without thickness.
+                    cap_ends: bool = False, delete_face: bool = False, knit: bool | None = None):
+    """Extrude open or closed sketch curves, or a model face's outline, as a sheet, without thickness.
 
     End conditions, draft, direction and start work as in extrude (start_offset is signed: negative
     starts behind the sketch plane); there is no up to body (SOLIDWORKS creates no feature).
     cap_ends closes the far end of a closed profile; extruding both ways with independent sides
     (depth2, until2) caps both ends, which closes the sheet into a solid body.
+    With a face, delete_face removes it from its body (a solid becomes an open sheet) and knit
+    (default: delete_face) joins the extruded walls to that sheet. Knitting while keeping the face
+    is refused: SOLIDWORKS then deletes the whole solid.
     """
+    is_face = "IFace2" in getattr(sketch, "interfaces", ())
+    if (delete_face or knit) and not is_face:
+        raise ValueError("delete_face and knit apply to face input")
+    if knit is None:
+        knit = delete_face
+    if knit and not delete_face:
+        raise ValueError("knit requires delete_face=True (SOLIDWORKS deletes the solid otherwise)")
     if end == "body":
         raise ValueError("surface extrude has no up to body (SOLIDWORKS creates no feature)")
     single, ends, (t0, _, _) = _extrusion_ends(
@@ -1045,7 +1103,8 @@ def surface_extrude(model, sketch, depth=None, *, reverse=False, both=False,
     doc = model.doc
     before = doc.FeatureByPositionReverse(0)
     doc.FeatureManager.FeatureExtruRefSurface3(
-        single, reverse, t0, start_offset, *ends, cap_ends, cap_ends and not single, False, True)
+        single, reverse, t0, start_offset, *ends, cap_ends, cap_ends and not single, delete_face,
+        knit or not is_face)
     feature = doc.FeatureByPositionReverse(0)
     if feature is None or feature == before or feature.GetTypeName2() != "ExtruRefSurface":
         doc.ClearSelection2(True)
@@ -1073,13 +1132,20 @@ def thicken(model, surfaces, thickness, *, direction=0, merge=True, cut=False, b
             fill_volume: bool = False):
     """Thicken selected sheet bodies/faces; direction is native 0/1/2.
     fill_volume turns a closed (knitted) sheet into the solid it encloses (thickness is then unused),
-    or with cut=True removes that volume."""
+    or with cut=True removes that volume.
+    surfaces is one sheet: a sheet body, its feature, or faces of one sheet. Several sheets are
+    refused: SOLIDWORKS thickens only one of them (its FaceIndex picks which) and removes the rest."""
     if cut and not merge:
         raise ValueError("merge=False is only meaningful for a boss")
     if bodies is not None and not cut and not merge:
         raise ValueError("bodies (feature scope) only applies when merging; merge=False ignores it")
+    items = _as_list(surfaces)
+    if len(items) > 1 and (any("IFace2" not in getattr(f, "interfaces", ()) for f in items)
+                           or any(f.GetBody() != items[0].GetBody() for f in items[1:])):
+        raise ValueError("thicken takes one sheet (a body, its feature or faces of one sheet); "
+                         "SOLIDWORKS thickens only one of several and removes the others - thicken each separately")
     doc = model.doc
-    _marked(doc, surfaces, 1, False)
+    _marked(doc, items, 1, False)
     if bodies is not None:
         _marked(doc, bodies, 8)
     if cut:
@@ -1598,14 +1664,16 @@ def thin_extrude(model, sketch, depth: float | None = None, thickness: float | N
                  translate: bool = False,
                  end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface",
                  until2=None, direction=None, start=None, start_offset: float = 0., bodies=None,
-                 cap_ends: float | None = None, corner_radius: float | None = None):
+                 cap_ends: float | None = None, corner_radius: float | None = None,
+                 end2: Literal["surface", "vertex", "body", "next"] = "surface", offset2: float = 0.,
+                 translate2: bool = False):
     """Thin-wall extrusion or cut; depth and total wall thickness (m).
 
     center is symmetric about the sketch contour; one_side/opposite put the whole wall on one side
     (the native orientations); two_side takes thickness on one side and thickness2 on the other.
     End conditions work as in extrude: depth (both=True splits it, depth2 sets the second side),
-    until (end "surface", "vertex", "body") with offset/translate, end "next" or "through_all", until2,
-    a signed draft (radians, positive narrows: the whole thin outline tapers), direction, start or
+    until (end "surface", "vertex", "body") with offset/translate, end "next" or "through_all", until2
+    with end2/offset2/translate2, a signed draft (radians, positive narrows: the whole thin outline tapers), direction, start or
     start_offset, and bodies (feature scope). reverse flips the direction; like cut, a thin cut goes
     against the sketch normal by default (into a part the sketch lies on).
     cap_ends closes both ends of a closed profile with that thickness (inside the depth);
@@ -1625,7 +1693,7 @@ def thin_extrude(model, sketch, depth: float | None = None, thickness: float | N
     what = "thin cut" if cut else "thin extrusion"
     single, ends, starts = _extrusion_ends(
         model, sketch, what, depth, both, draft, draft2, until, offset, translate, depth2, end, until2,
-        direction, start, start_offset, bodies)
+        direction, start, start_offset, bodies, end2, offset2, translate2)
     thin = (thickness, thickness2 or 0., cap_ends or 0., mode, int(cap_ends is not None),
             corner_radius is not None, corner_radius or 0., True, bodies is None, *starts)
     fm = model.doc.FeatureManager

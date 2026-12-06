@@ -623,12 +623,15 @@ class Model:
     def extrude(self, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
                 *, until=None, offset=0.0, translate=False, depth2=None,
                 end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface", direction=None,
-                start=None, start_offset: float = 0., bodies=None, until2=None) -> "IFeature":
+                start=None, start_offset: float = 0., bodies=None, until2=None,
+                end2: Literal["surface", "vertex", "body", "next"] = "surface", offset2: float = 0.,
+                translate2: bool = False) -> "IFeature":
         """Boss-extrude by total depth; signed draft (radians): positive narrows, negative widens.
         both=True splits depth equally; draft2 optionally overrides the opposite-side draft.
         until=face_or_plane replaces depth; positive offset stops short, negative extends past.
         end="vertex" accepts a point as until, end="body" a body; end="next" (up to next) and
-        "through_all" take no until. until2 ends the second direction (both=True) at a face or plane.
+        "through_all" take no until. until2 ends the second direction (both=True) at a face or plane,
+        with offset2/translate2, or (end2) at a vertex or body; end2="next" up to the next face.
         With both=True and depth2 supplied,
         depth/depth2 are independent depths (m), not total depth. direction is a
         linear reference, start a face/plane, start_offset a signed offset (m).
@@ -637,35 +640,41 @@ class Model:
         return build.extrude(self, sketch, depth, reverse, both, merge, draft, draft2,
                              until=until, offset=offset, translate=translate, depth2=depth2,
                              end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies,
-                             until2=until2)
+                             until2=until2, end2=end2, offset2=offset2, translate2=translate2)
 
     def cut(self, sketch, depth=None, reverse=None, both=False, draft=0.0, draft2=None,
             *, until=None, offset=0.0, translate=False, flip=False, depth2=None,
             end: Literal["surface", "vertex", "through_next", "body"] = "surface", direction=None,
-            start=None, start_offset: float = 0., bodies=None) -> "IFeature":
+            start=None, start_offset: float = 0., bodies=None, until2=None,
+            end2: Literal["vertex", "through_next"] | None = None) -> "IFeature":
         """Cut-extrude through all or by total depth; positive draft narrows the removed profile.
         Angles are radians; both=True enables an optional opposite-side draft2.
         until/offset select a surface end condition; flip cuts outside the profile.
         end="through_next" stops at the next boundary, end="body" at until=body. reverse=None (single direction, no until)
         retries the opposite direction when the sketch normal removes nothing; True/False force it.
-        depth2, end, direction, start, start_offset and bodies follow extrude semantics."""
+        depth2, end, direction, start, start_offset and bodies follow extrude semantics.
+        With both=True and depth, end2="vertex" (until2) or "through_next" ends the second direction."""
         from swpy import build
         return build.cut(self, sketch, depth, reverse, both, draft, draft2,
                          until=until, offset=offset, translate=translate, flip=flip, depth2=depth2,
-                         end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies)
+                         end=end, direction=direction, start=start, start_offset=start_offset, bodies=bodies,
+                         until2=until2, end2=end2)
 
     def revolve(self, sketch, angle=None, cut=False, merge=True, reverse=False, both=False, angle2=None, *,
                 axis=None, thickness=None, thickness2=None, wall="center", until=None,
-                end: Literal["surface", "vertex"] = "surface", offset: float = 0., until2=None) -> "IFeature":
+                end: Literal["surface", "vertex"] = "surface", offset: float = 0., until2=None,
+                end2: Literal["surface", "vertex"] = "surface", offset2: float = 0., bodies=None) -> "IFeature":
         """Revolve around the centerline (radians, full turn by default).
         both=True is symmetric unless angle2 specifies an independent second angle.
         axis overrides the sketch centerline. thickness enables thin-wall revolve (m);
         wall="one_side"/"opposite" put the wall on one side, "two_side" adds thickness2.
         until ends at a face/plane (offset m, positive stops short) or a vertex (end="vertex");
-        both=True with until alone ends both directions there; until2 ends the second direction."""
+        both=True with until alone ends both directions there; until2 ends the second direction
+        (end2 / offset2 as end / offset). bodies limits the feature to these bodies (feature scope)."""
         from swpy import build
         return build.revolve(self, sketch, angle, cut, merge, reverse, both, angle2, axis=axis, thickness=thickness,
-                             thickness2=thickness2, wall=wall, until=until, end=end, offset=offset, until2=until2)
+                             thickness2=thickness2, wall=wall, until=until, end=end, offset=offset, until2=until2,
+                             end2=end2, offset2=offset2, bodies=bodies)
 
     def fillet(self, edges, radius, *, propagate=True, distance2=None, distance2_face=None,
                conic_rho=None, conic_radius=None, curvature_continuous=False) -> "IFeature":
@@ -782,10 +791,12 @@ class Model:
                      translate: bool = False,
                      end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface",
                      until2=None, direction=None, start=None, start_offset: float = 0., bodies=None,
-                     cap_ends: float | None = None, corner_radius: float | None = None) -> "IFeature":
+                     cap_ends: float | None = None, corner_radius: float | None = None,
+                     end2: Literal["surface", "vertex", "body", "next"] = "surface", offset2: float = 0.,
+                     translate2: bool = False) -> "IFeature":
         """Thin-wall extrusion/cut; depth and total wall thickness (m), thickness required.
         center is symmetric; two_side uses separate thickness/thickness2 on each side.
-        End conditions, draft, start and scope work as in extrude; a thin cut goes against the
+        End conditions (also end2 / offset2 / translate2), draft, start and scope work as in extrude; a thin cut goes against the
         sketch normal unless reverse. cap_ends closes a closed profile's ends with that thickness;
         corner_radius rounds an open profile's corners. merge=False is boss-only."""
         from swpy import build
@@ -793,7 +804,8 @@ class Model:
                                   wall=wall, thickness2=thickness2, both=both, depth2=depth2, draft=draft,
                                   draft2=draft2, until=until, offset=offset, translate=translate, end=end,
                                   until2=until2, direction=direction, start=start, start_offset=start_offset,
-                                  bodies=bodies, cap_ends=cap_ends, corner_radius=corner_radius)
+                                  bodies=bodies, cap_ends=cap_ends, corner_radius=corner_radius,
+                                  end2=end2, offset2=offset2, translate2=translate2)
 
     def base_flange(self, sketch, thickness: float, bend_radius: float, *,
                     k_factor: float = 0.5, symmetric: bool = False, reverse: bool = False,
@@ -843,17 +855,18 @@ class Model:
                         depth2=None, direction=None, start=None, start_offset=0., draft=0.0, draft2=None,
                         until=None, offset=0.0, translate=False,
                         end: Literal["surface", "vertex", "next", "through_all"] = "surface", until2=None,
-                        cap_ends: bool = False) -> "IFeature":
-        """Extrude open or closed sketch curves into a sheet; depth in metres.
+                        cap_ends: bool = False, delete_face: bool = False, knit: bool | None = None) -> "IFeature":
+        """Extrude open or closed sketch curves (or a face's outline) into a sheet; depth in metres.
         reverse flips direction; both splits total depth equally unless depth2 is supplied.
         End conditions, draft, direction and start follow extrude (no up to body; start_offset is
         signed). cap_ends closes the far end of a closed profile; both ways with depth2/until2 it
-        caps both ends and the result is a solid body."""
+        caps both ends and the result is a solid body. For a face, delete_face removes it from its body
+        and knit (default delete_face) joins the walls to the remaining sheet."""
         from swpy import build
         return build.surface_extrude(self, sketch, depth, reverse=reverse, both=both, depth2=depth2,
                                      direction=direction, start=start, start_offset=start_offset, draft=draft,
                                      draft2=draft2, until=until, offset=offset, translate=translate, end=end,
-                                     until2=until2, cap_ends=cap_ends)
+                                     until2=until2, cap_ends=cap_ends, delete_face=delete_face, knit=knit)
 
     def surface_revolve(self, sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None) -> "IFeature":
         """Revolve sketch curves around a centerline; radians, full turn if angle=None.
