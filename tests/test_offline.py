@@ -240,6 +240,10 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.surface_extrude(m, object(), .01, delete_face=True),          # face input only
     lambda m: build.surface_extrude(m, _Face(), .01, knit=True),                  # SW deletes the solid
     lambda m: build.thicken(m, [object(), object()], .002),                       # one sheet at a time
+    lambda m: build.Sketch(m, None).project([object()], chain=True),             # SW ignores chain
+    lambda m: build.Sketch(m, None).offset([object()], 0.),                       # duplicates
+    lambda m: build.Sketch(m, None).offset([object()], .001, cap_ends="arc"),     # caps need both
+    lambda m: build.Sketch(m, None).offset([object()], .001, both=True, cap_ends="round"),
     lambda m: build.surface_extrude(m, object(), .01, depth2=.01),
     lambda m: build.surface_extrude(m, object(), .01, end="next"),
     lambda m: build.surface_extrude(m, object(), .01, until2=object()),

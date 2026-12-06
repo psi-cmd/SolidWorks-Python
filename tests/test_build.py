@@ -4231,6 +4231,85 @@ def test_sketch_curved_extend_split(r, plane):
     assert len(r("msgs")) == 3 and r("unchanged") == [20]
 
 
+PROJECT_BASE = (NEW_PART.format(name="pj") + "opened.append(pj)\n"
+                "with pj.sketch(pj.planes.front) as s0:\n    s0.corner_rect((-20*mm,-20*mm),(20*mm,20*mm))\npj.extrude(s0,20*mm)\n"
+                "top=lambda: [f for f in pj.faces if abs(f.Normal[2]-1)<1e-9][0]\n"
+                "with pj.sketch(top()) as s1:\n    s1.circle((0,0),5*mm)\npj.cut(s1)\n"
+                "pj.fillet([e for e in pj.edges if e.GetCurve().IsLine() and abs(e.GetCurve().LineParams[5])>.99\n"
+                "           and e.GetStartVertex().GetPoint()[0]>0 and e.GetStartVertex().GetPoint()[1]>0],4*mm)\n"
+                "p30=pj.offset_plane(pj.planes.front,30*mm)\n"
+                "C=swconst.swRefPlaneReferenceConstraints_e\nax=pj.reference_axis([pj.planes.front,pj.planes.right])\n"
+                "incl30=pj.reference_plane([(pj.planes.front,C.swRefPlaneReferenceConstraint_Angle,math.radians(30)),\n"
+                "                           (ax,C.swRefPlaneReferenceConstraint_Coincident,0.)])\n"
+                "edge36=lambda: next(e for e in top().GetEdges() if e.GetCurve().IsLine()\n"
+                "                    and abs(math.dist(e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint())-36*mm)<1e-9)\n"
+                "lens=lambda segs: sorted([x.GetType(),round(x.GetLength()/mm,4)] for x in segs)\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("plane,call,expected", [
+    ("p30", "top()", [[0, 36], [0, 36], [0, 40], [0, 40], [1, 6.2832]]),
+    ("p30", "top(),inner_loops=True", [[1, 31.4159]]),
+    ("p30", "edge36()", [[0, 36]]),
+    ("p30", "[e for e in top().GetEdges() if e.GetCurve().IsLine()]", [[0, 36], [0, 36], [0, 40], [0, 40]]),
+    ("incl30", "top()", [[0, 31.1769], [0, 34.641], [0, 36], [0, 40], [2, 5.8698]]),
+    ("pj.planes.top", "top()", None)])
+def test_sketch_project(r, plane, call, expected):
+    """The top face of a 40 x 40 x 20 block with a R5 hole and one R4 vertical edge fillet, converted
+    onto a plane 10 mm above it: the outer loop (36, 36, 40, 40 and the quarter arc); inner_loops=True
+    only the hole; one edge; the four line edges. Onto a plane at 30 degrees about Y: X edges shrink by
+    cos 30 and the arc becomes an ellipse. Onto the top plane (edge-on) nothing converts: FeatureError,
+    the sketch stays empty."""
+    r(based("pj", PROJECT_BASE) + f"err=None\nwith pj.sketch({plane}) as s:\n"
+      f"    try:\n        new=lens(s.project({call}))\n    except FeatureError as e:\n        err=str(e)\n"
+      "    left=lens(s._sketch.GetSketchSegments() or [])")
+    if expected is None:
+        assert "created nothing" in r("err") and r("left") == []
+    else:
+        flat = lambda rows: [v for row in rows for v in row]
+        assert flat(r("new")) == pytest.approx(flat(expected)) and flat(r("left")) == pytest.approx(flat(expected))
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("plane", ["front", "right"])
+@pytest.mark.parametrize("mode,new,construction", [
+    ("out", [24, 24, 14, 14], None), ("in", [16, 16, 6, 6], None), ("both", [24, 24, 14, 14, 16, 16, 6, 6], None),
+    ("one", [20], None), ("cap_arc", [8, 8, 10, 10, 12, 12, "a", "a"], None), ("cap_line", [4, 4, 8, 8, 10, 10, 12, 12], None),
+    ("construction", [24, 24, 14, 14], "new"), ("base", [24, 24, 14, 14], "base"), ("dims", [24, 24, 14, 14], None),
+    ("too_far", None, None)])
+def test_sketch_offset(r, plane, mode, new, construction):
+    """A 20 x 10 rectangle offset from one picked side (chain): 2 mm out (24 x 14), in (16 x 6), both;
+    without chain only that side. An open three-line chain (10, 10, 10, a step) offset 2 mm both ways
+    with arc caps (two R2 semicircles) or line caps (4 mm). construction / base_construction make the
+    new / original segments construction geometry; dimensions=True adds the 2 mm offset dimension. 6 mm inward does not fit: FeatureError, unchanged."""
+    shape = ("    segs=[s.line((0,0),(10*mm,0)),s.line((10*mm,0),(10*mm,10*mm)),s.line((10*mm,10*mm),(20*mm,10*mm))]\n"
+             if mode.startswith("cap") else "    segs=s.corner_rect((0,0),(20*mm,10*mm))\n")
+    call = {"out": "2*mm,chain=True", "in": "-2*mm,chain=True", "both": "2*mm,both=True,chain=True",
+            "one": "2*mm", "cap_arc": "2*mm,both=True,chain=True,cap_ends='arc'",
+            "cap_line": "2*mm,both=True,chain=True,cap_ends='line'",
+            "construction": "2*mm,chain=True,construction=True", "base": "2*mm,chain=True,base_construction=True", "dims": "2*mm,chain=True,dimensions=True",
+            "too_far": "-6*mm,chain=True"}[mode]
+    r(based("os", NEW_PART.format(name="os") + "opened.append(os)\n") + f"err=None\nwith os.sketch(os.planes.{plane}) as s:\n" + shape +
+      "    old=list(s._sketch.GetSketchSegments())\n"
+      f"    try:\n        out=s.offset(segs[:1],{call})\n    except FeatureError as e:\n        err=str(e)\n        out=[]\n"
+      "    allsegs=list(s._sketch.GetSketchSegments())\n"
+      "    fresh=sorted(round(x.GetLength()/mm,4) for x in out if x.GetType()==0)+['a' for x in out if x.GetType()==1]\n"
+      "    flags=[sorted({bool(x.ConstructionGeometry) for x in out}), sorted({bool(x.ConstructionGeometry) for x in old})]\n"
+      "    same=len(allsegs)==len(old)+len(out)\n"
+      "d=s.feature.GetFirstDisplayDimension()\ndims=[]\nwhile d is not None:\n"
+      "    dims.append(round(d.GetDimension2(0).SystemValue/mm,6))\n    d=s.feature.GetNextDisplayDimension(d)")
+    assert r("dims") == ([2] if mode == "dims" else [])
+    if new is None:
+        assert r("err") is not None and r("len(allsegs)") == 4
+        return
+    numbers = sorted(v for v in new if v != "a") + [v for v in new if v == "a"]
+    fresh, arcs = r("fresh"), new.count("a")
+    assert len(fresh) == len(new) and fresh[len(new) - arcs:] == ["a"] * arcs
+    assert fresh[:len(new) - arcs] == pytest.approx(sorted(v for v in new if v != "a"))
+    assert r("same") is True
+    assert r("flags") == {None: [[False], [False]], "new": [[True], [False]], "base": [[False], [True]]}[construction]
+
+
 # --- geometry: closed and missing projections, branches, overlap, closest point on faces (G10, G12, G14)
 
 def test_projection_closed_and_missing(r):

@@ -429,6 +429,9 @@ class Sketch:
             if not operation():
                 raise FeatureError(f"{what} failed")
             new = [x for x in self._sketch.GetSketchSegments() or [] if x not in before]
+            if not new:
+                raise FeatureError(f"{what} created nothing (is the geometry edge-on to the sketch plane, "
+                                   "or a face without inner loops?)")
             self.segments.extend(new)
             return new
         finally:
@@ -436,8 +439,16 @@ class Sketch:
             doc.ClearSelection2(True)
 
     def project(self, items, chain=False, inner_loops=False):
-        """Convert/project model edges, faces or sketch entities onto this sketch."""
-        return self._derived(items, lambda: self._sm.SketchUseEdge3(chain, inner_loops), "project")
+        """Convert/project model edges, faces or sketch entities onto this sketch.
+
+        A face gives its outer loop; inner_loops=True gives only its inner loops (holes) instead -
+        project twice for both. chain is not supported: SOLIDWORKS ignores it (only the selected
+        entities are converted), so pass every edge, the face or the sketch feature. Geometry edge-on
+        to the sketch plane converts to nothing and raises FeatureError.
+        """
+        if chain:
+            raise ValueError("SOLIDWORKS ignores chain for convert entities; pass all edges, the face or the sketch")
+        return self._derived(items, lambda: self._sm.SketchUseEdge3(False, inner_loops), "project")
 
     def constrain(self, items, kind):
         """Add a geometric relation by native enum value or name, e.g. 'tangent'."""
@@ -722,12 +733,26 @@ class Sketch:
             _sw.SetUserPreferenceToggle(pref, old_input)
             doc.ClearSelection2(True)
 
-    def offset(self, items, distance, both=False, chain=False, construction=False, dimensions=False):
-        """Native sketch offset; signed distance uses SOLIDWORKS offset orientation.
-        construction=True makes the new offset entities construction geometry.
+    def offset(self, items, distance, both=False, chain=False, construction=False, dimensions=False, *,
+               cap_ends: Literal["arc", "line"] | None = None, base_construction: bool = False):
+        """Native sketch offset; returns the new segments.
+
+        The signed distance follows SOLIDWORKS' orientation (a closed profile: positive outward,
+        negative inward; a negative distance too large for the profile raises FeatureError). chain
+        offsets every segment connected to the selected ones. both offsets to both sides; cap_ends
+        then closes the ends of an open chain with arcs or lines. construction=True makes the new
+        segments construction geometry, base_construction=True the original ones.
         """
+        if not distance:
+            raise ValueError("offset distance must be nonzero (zero duplicates the segments)")
+        if cap_ends not in (None, "arc", "line"):
+            raise ValueError("cap_ends must be None, 'arc' or 'line'")
+        if cap_ends is not None and not both:
+            raise ValueError("cap_ends closes an offset to both sides (both=True)")
+        caps = {None: 0, "arc": 1, "line": 2}[cap_ends]
+        make = (2 if construction else 0) | (1 if base_construction else 0)
         return self._derived(items, lambda: self._sm.SketchOffset2(
-            distance, both, chain, 0, 2 if construction else 0, dimensions), "offset")
+            distance, both, chain, caps, make, dimensions), "offset")
 
 
 class Sketch3D(Sketch):

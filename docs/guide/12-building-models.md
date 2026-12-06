@@ -46,9 +46,9 @@ coordinates** `(x, y)` in metres; entities are placed exactly (no snapping).
 | `s.ellipse(center, major, minor)` | Ellipse by axis endpoints |
 | `s.polygon(center, vertex, sides, inscribed=True)` | Regular polygon; `vertex` lies on the defining circle: a corner when `inscribed=True` (across corners = 2r), the middle of a flat when `False` (across flats = 2r, e.g. a hex nut) |
 | `s.gear(center, module, teeth, *, pressure_angle=20°, addendum=1.0, dedendum=1.25, rotation=0, points=8)` | Closed involute spur gear outline (flank splines, tip and root arcs; no undercut). Internal gear: cut `addendum=1.25, dedendum=1.0` from a ring. The pure outline is `swpy.build.gear_outline` |
-| `s.project(items, chain=False, inner_loops=False)` | Native Convert Entities projection |
+| `s.project(items, chain=False, inner_loops=False)` | Native Convert Entities projection: a face gives its outer loop, `inner_loops=True` only its holes; `chain=True` is refused (SOLIDWORKS ignores it); nothing converted (edge-on) raises |
 | `s.constrain(items, kind)` | Geometric sketch relation by native enum or name (e.g. horizontal, tangent, coincident) |
-| `s.offset(items, distance, both=False, chain=False, construction=False, dimensions=False)` | Native sketch offset; returns new segments |
+| `s.offset(items, distance, both=False, chain=False, construction=False, dimensions=False, *, cap_ends=None, base_construction=False)` | Native sketch offset; returns new segments. Closed profiles: positive outward; `chain` follows connected segments; `cap_ends` `"arc"`/`"line"` closes an open chain offset both ways; zero distance refused |
 | `s.to_sketch(point)` / `s.to_model(point)` | Convert between model and sketch coordinates |
 
 After the block, `s.feature` is the sketch feature; pass `s` (or any sketch feature) to the feature

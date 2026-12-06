@@ -79,8 +79,8 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | S02 P1 | spline, ellipse, polygon, equation_curve, gear | partial | B16, B20, B22 | Gear: undercut, profile shift, helical; other equation expressions, equation editing, error recovery, reference/global expressions, changed document units. |
 | S03 P1 | Sketch3D | untouched | — | Spatial spline, constraints, construction, transforms; spatial arc/circle; 3D dimensions. |
 | S04 P1 | to_sketch / to_model | done | B41 | Standard, offset, 30 degree inclined planes and block faces: axis-verified, inverse, normal sign (B41). |
-| S05 P1 | project (SketchUseEdge3) | untouched | — | chain=True, face with holes, multiple selections, transformed sketches. |
-| S06 P1 | offset (SketchOffset2) | untouched | — | both/chain/dimensions, negative distance; CapEnds fixed 0, construction policies. |
+| S05 P1 | project (SketchUseEdge3) | done | B41 | Face outer loop / inner loops, edges, inclined plane, edge-on refused; native Chain ignored, chain=True refused (B41). |
+| S06 P1 | offset (SketchOffset2) | done | B41 | Out/in/both, chain, cap ends arc/line, construction new/base, dimensions, too far, zero refused, front and right planes (B41). |
 | S07 P1 | constrain (AddRelation) | untouched | — | Tangent/parallel/perpendicular/coincident/concentric/equal/pierce/fixed, invalid combinations, 3D. |
 | S08 P0 | dimension | done | B4, B38 | Angular, over-defining refused (driven measures), configuration scope (B38). |
 | S09 P1 | sketch fillet | untouched | — | Delete/stop, selected vertex, existing constraints, curved edges. |
@@ -911,6 +911,8 @@ drawing finds them.
 | --- | --- | --- |
 | S04 | No bug. sketch_transforms: a R1 circle at sketch (7, 3) mm on front/top/right, a plane at 30 degrees about Y, a plane 15 mm above top, the block's z 20 and x 40 faces, extruded 1 mm: to_model lies on the cylinder axis (distance 0) at (7,3,0) / (7,0,-3) / (0,3,-7) / (3 cos 30, -7, 1.5) / (7,15,-3) / (7,3,20) / (40,3,-7) mm; to_sketch inverts it; 2 mm along X x Y maps to sketch z 2. | |
 | S12 | No bug. sketch_curved_extend_split x front/top/right: quarter arc R10 extended to x = -6 (22.143 = 10 x 126.87 deg), then from the other end round to the same line (44.286); half arc split at 60 deg 10 pi/3 + 20 pi/3 with a coradial relation (28); circle split at 0/90 deg 5 pi + 15 pi; horizontal line split 5 + 15, horizontal plus collinear (27); split 5 mm off the line, beyond its end, and extending a lone line refused, sketch unchanged. | |
+| S05 | Found: SketchUseEdge3's Chain does nothing (model edges and sketch segments, also SketchUseEdge2 / SketchUseEdge: only the selected entity converts) - chain=True now refused. InnerLoops=True converts only the inner loops, not outer plus inner (documented). Geometry edge-on to the sketch plane converted to nothing and project returned [] - now FeatureError. sketch_project: top face of a 40 x 40 x 20 block with a R5 hole and a R4 edge fillet onto a plane 10 mm above: outer loop 36, 36, 40, 40 + quarter arc 6.283; inner_loops only the hole 31.416; one edge 36; four edges; onto a 30 degree plane X edges x cos 30 (34.641, 31.177), the arc an ellipse 5.870; onto the top plane FeatureError, sketch empty. | |
+| S06 | Found: CapEnds was fixed at 0 (now cap_ends arc/line), a zero distance silently duplicated the segments (now refused). MakeConstruction 1/2/3 = base / new / both (construction=True already 2; base_construction added). sketch_offset x front/right: 20 x 10 rectangle from one side with chain 2 mm out 24 x 14, in 16 x 6, both 8 segments, no chain only that side (20); open step chain both ways with arc caps (two R2 semicircles) or line caps (4 mm); construction flags on new / original only; dimensions=True adds one 2 mm display dimension; 6 mm inward fails (FeatureError, 4 segments left). | |
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

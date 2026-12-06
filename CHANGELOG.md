@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows
 - Second-direction ends: `extrude` / `thin_extrude(end2="vertex" | "body" | "next", offset2=,
   translate2=)`, `cut(end2="vertex" | "through_next", until2=)`, `revolve(end2="vertex", offset2=)`.
 - `revolve(bodies=)` feature scope.
+- `Sketch.offset(cap_ends="arc" | "line", base_construction=)`.
 - `surface_extrude(face, delete_face=, knit=)` extrudes a face's outline, optionally removing the face
   and knitting the walls to the remaining sheet.
 
@@ -34,6 +35,9 @@ All notable changes to this project are documented here. The format follows
   `closest_point` refuses non-finite and 2D points.
 - `surface_extrude` of a model face always knitted, which made SOLIDWORKS delete the face's solid; it
   now knits only with `delete_face=True`.
+- `Sketch.project` returned an empty list when nothing converted (geometry edge-on to the sketch
+  plane); it now raises FeatureError. `chain=True` is refused: SOLIDWORKS ignores it. A zero
+  `Sketch.offset` distance (which duplicated the segments) is refused.
 - `thicken` refuses several sheets at once: SOLIDWORKS thickened one of them and removed the others.
 - `Sketch.dimension` no longer leaves a driven dimension behind when a driving one would
   over-define the sketch: it is removed and FeatureError raised.
