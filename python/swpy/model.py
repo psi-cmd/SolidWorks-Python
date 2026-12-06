@@ -1031,12 +1031,16 @@ class Model:
         from swpy import assembly
         return assembly.interference(self, coincident=coincident)
 
-    def neighbours(self, within=2e-3, *, contact=1e-6, patches=False) -> list:
+    def neighbours(self, within=2e-3, *, contact=1e-6, patches=False, fit_depth=1e-3, facing=1e-3) -> list:
         """Component pairs within `within` (m): kind overlap/contact/gap, closest distance, points and
         the face types there (plane normal / cylinder axis, assembly space), nearest first.
-        patches=True lists every pair of faces lying on each other for touching pairs."""
+        patches=True lists, for touching pairs, every pair of faces lying on each other ("patches"),
+        curved faces touching along a line ("lines"), and on overlaps the faces pushed into each other
+        by up to fit_depth ("fits": press fits, modelled threads, squeezed seals); on every row the faces
+        facing each other across up to `facing` ("gaps": end play, shaft/bore clearance)."""
         from swpy import assembly
-        return assembly.neighbours(self, within, contact=contact, patches=patches)
+        return assembly.neighbours(self, within, contact=contact, patches=patches, fit_depth=fit_depth,
+                                   facing=facing)
 
     def transform_component(self, component, transform):
         """Apply an absolute assembly-space native IMathTransform and solve mates."""

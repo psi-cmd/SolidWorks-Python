@@ -194,6 +194,30 @@ def _outward_normal(face, point, t, mu):
     return mu.CreateVector([sign * v for v in ev[:3]]).MultiplyTransform(t).Normalise().ArrayData
 
 
+def _normal_near(face, point, t, mu):
+    """Outward normal at the point of the face nearest to an assembly-space point (a point in a
+    tangent plane lies off a curved face, where ISurface.EvaluateAtPoint answers None)."""
+    q = mu.CreatePoint(list(point)).MultiplyTransform(t.Inverse()).ArrayData
+    c = face.GetClosestPointOn(*q)
+    if c is None:
+        return None
+    return _outward_normal(face, mu.CreatePoint(list(c[:3])).MultiplyTransform(t).ArrayData, t, mu)
+
+
+def _outline(f1, t1, f2, t2, mu, tol):
+    """Points outlining where two planar faces lie on each other, assembly space: the tessellation
+    vertices of each face that lie on the other (the corners of the shared region, except where two
+    edges cross)."""
+    out = []
+    for f, t, g, tg in ((f1, t1, f2, t2), (f2, t2, f1, t1)):
+        v = f.GetTessTriangles(True) or []
+        for k in range(0, len(v) - 2, 3):
+            q = tuple(mu.CreatePoint([v[k], v[k + 1], v[k + 2]]).MultiplyTransform(t).ArrayData)
+            if _on_face(g, q, tg, mu, tol) and not any(math.dist(q, x) < 1e-7 for x in out):
+                out.append(q)
+    return out
+
+
 def _on_face(face, point, t, mu, tol):
     q = mu.CreatePoint(list(point)).MultiplyTransform(t.Inverse()).ArrayData
     c = face.GetClosestPointOn(*q)
@@ -213,39 +237,110 @@ def _inside_both(f1, t1, f2, t2, p, n, mu, step=1e-5, tol=1e-7):
     def at(c, r, k):
         ang = math.pi * k / 4
         return tuple(c[i] + r * (math.cos(ang) * u[i] + math.sin(ang) * v[i]) for i in range(3))
+    curved = not (f1.GetSurface().IsPlane() and f2.GetSurface().IsPlane())
     for c in [tuple(p)] + [at(p, step, k) for k in range(8)]:
         ring = [at(c, step / 4, k) for k in range(0, 8, 2)]
         if all(_on_face(f, q, t, mu, tol) for f, t in ((f1, t1), (f2, t2)) for q in ring):
+            # Curved faces touching along a line stay within nanometres of each other a few um off the
+            # line (two R5 cylinders: 1.3 nm at 2.5 um), so distance alone cannot tell; their normals
+            # part, though: at `step` from the line by step * (sum of curvatures) - 4e-3 rad for the
+            # cylinders - while faces lying on each other keep them opposite.
+            if curved and any(n1 is None or n2 is None or _dot(n1, n2) > -1 + 5e-9 for n1, n2 in (
+                    (_normal_near(f1, q, t1, mu), _normal_near(f2, q, t2, mu))
+                    for q in (at(c, step, k) for k in range(0, 8, 2)))):
+                continue
             return True
     return False
 
 
-def _patches(model, a, b, mu, contact):
-    """Face pairs of two touching components that lie on each other: within `contact`, with opposite
-    outward normals at the closest point, and sharing an interior point. Faces that only meet along an
-    edge line read distance 0 too, and flush faces (level, facing the same way) are parallel without
-    touching."""
-    fa = _face_boxes(a, mu, b.GetBox(False, False), contact)
-    fb = _face_boxes(b, mu, a.GetBox(False, False), contact)
-    ta, tb, out = a.Transform2, b.Transform2, []
+LINE_ANGLE = math.radians(10.0)  # involute flanks overlapping by a few um3 cross at about 4 degrees
+
+
+def _dot(u, v):
+    return sum(x * y for x, y in zip(u, v))
+
+
+def _sub(u, v):
+    return tuple(x - y for x, y in zip(u, v))
+
+
+def _facing(d1, n1, p1, d2, n2, p2, d):
+    """("gap", m) or ("fit", m) for two faces that face each other across distance d > 0, else None.
+    Two planes with opposite outward normals whose closest points lie on their common normal: a gap
+    when face 2 is in front of face 1, a fit when it lies inside the material behind it (the faces are
+    pushed into each other). A shaft cylinder and a bore on one axis: a gap (radial clearance) when the
+    bore is larger, a fit when it is smaller (a press fit, or a thread modelled at nominal diameter)."""
+    if d <= 0 or n1 is None or n2 is None or _dot(n1, n2) > -1 + 1e-6:
+        return None
+    if d1["type"] == d2["type"] == "plane":
+        v = _sub(p2, p1)
+        along = _dot(v, n1)
+        if math.sqrt(max(_dot(v, v) - along * along, 0.0)) >= 1e-7:
+            return None
+        return ("gap" if along > 0 else "fit"), d
+    if d1["type"] == d2["type"] == "cylinder" and abs(abs(_dot(d1["axis"], d2["axis"])) - 1) < 1e-9:
+        u, o = d1["axis"], d1["origin"]
+        w = _sub(d2["origin"], o)
+        if _dot(w, w) - _dot(w, u) ** 2 > 1e-14:            # axes not on one line
+            return None
+        r1 = _sub(p1, tuple(o[k] + _dot(_sub(p1, o), u) * u[k] for k in range(3)))
+        shaft1 = _dot(n1, r1) > 0                            # outward away from the axis: a shaft
+        rs, rb = (d1["radius"], d2["radius"]) if shaft1 else (d2["radius"], d1["radius"])
+        if abs(abs(rs - rb) - d) >= 1e-7:
+            return None
+        return ("fit" if rs > rb else "gap"), d
+    return None
+
+
+def _patches(model, a, b, mu, contact, fit_depth=0.0, facing=0.0):
+    """Face pairs of two components near each other, as (patches, lines, fits, gaps).
+    patches: faces lying on each other - within `contact`, opposite outward normals at the closest
+    point, and sharing an interior point. Faces that only meet along an edge line read distance 0 too,
+    and flush faces (level, facing the same way) are parallel without touching.
+    lines: a curved face touching another face along a line or at a point - within `contact`, outward
+    normals opposite to within LINE_ANGLE, no shared interior point (meshing gear flanks, a roller on a
+    plane). Two planes are never a line contact (facing planes that meet only at an edge are not).
+    fits: faces pushed into each other by up to fit_depth; gaps: faces facing each other across up to
+    `facing` (see _facing)."""
+    reach = max(contact, fit_depth, facing)
+    fa = _face_boxes(a, mu, b.GetBox(False, False), reach)
+    fb = _face_boxes(b, mu, a.GetBox(False, False), reach)
+    ta, tb = a.Transform2, b.Transform2
+    patches, lines, fits, gaps = [], [], [], []
     for f1, b1 in fa:
         e1 = a.GetCorresponding(f1)
         for f2, b2 in fb:
-            if _apart(b1, b2, contact):
+            if _apart(b1, b2, reach):
                 continue
             d, p1, p2 = model.doc.ClosestDistance(e1, b.GetCorresponding(f2))
-            if d < 0 or d > contact:
+            if d < 0 or d > reach:
                 continue
             n1, n2 = _outward_normal(f1, p1, ta, mu), _outward_normal(f2, p2, tb, mu)
-            if n1 is None or n2 is None or sum(x * y for x, y in zip(n1, n2)) > -1 + 1e-6:
+            if n1 is None or n2 is None:
                 continue
-            if not _inside_both(f1, ta, f2, tb, p1, n1, mu, tol=max(contact, 1e-7)):
+            if d > contact:
+                d1, d2 = _describe_face(f1, ta, mu), _describe_face(f2, tb, mu)
+                kind = _facing(d1, n1, p1, d2, n2, p2, d)
+                if kind and kind[0] == "fit" and d <= fit_depth:
+                    fits.append({"faces": (d1, d2), "depth": d, "point": tuple(p1)})
+                elif kind and kind[0] == "gap" and d <= facing:
+                    gaps.append({"faces": (d1, d2), "distance": d, "point": tuple(p1)})
                 continue
-            out.append({"faces": (_describe_face(f1, ta, mu), _describe_face(f2, tb, mu)), "point": tuple(p1)})
-    return out
+            dot = _dot(n1, n2)
+            if dot <= -1 + 1e-6 and _inside_both(f1, ta, f2, tb, p1, n1, mu, tol=max(contact, 1e-7)):
+                patch = {"faces": (_describe_face(f1, ta, mu), _describe_face(f2, tb, mu)), "point": tuple(p1)}
+                if patch["faces"][0]["type"] == patch["faces"][1]["type"] == "plane":
+                    patch["outline"] = _outline(f1, ta, f2, tb, mu, max(contact, 1e-7))
+                patches.append(patch)
+                continue
+            if dot <= -math.cos(LINE_ANGLE):
+                d1, d2 = _describe_face(f1, ta, mu), _describe_face(f2, tb, mu)
+                if not (d1["type"] == d2["type"] == "plane"):
+                    lines.append({"faces": (d1, d2), "point": tuple(p1)})
+    return patches, lines, fits, gaps
 
 
-def neighbours(model, within=2e-3, *, contact=1e-6, patches=False):
+def neighbours(model, within=2e-3, *, contact=1e-6, patches=False, fit_depth=1e-3, facing=1e-3):
     """Every pair of visible top-level components whose bodies come within `within` (m) of each other,
     with the native closest distance: {"components": (a, b), "kind": "overlap" | "contact" | "gap",
     "distance": m, "volume": m3 (interference volume, overlaps only), "points": (pa, pb),
@@ -257,7 +352,16 @@ def neighbours(model, within=2e-3, *, contact=1e-6, patches=False):
     second contact between the same two components is not in "faces"; patches=True adds to every
     contact and overlap row "patches": [{"faces": (face_a, face_b), "point"}], one per pair of faces
     lying on each other (within `contact`, opposite outward normals), e.g. a shaft in a bushing reads
-    the bore cylinder and the flange face separately."""
+    the bore cylinder and the flange face separately (plane pairs also give "outline", points around
+    the shared region: which side of an axis the contact reaches); "lines": [{"faces", "point"}], a curved face on
+    another along a line or at a point (meshing gear flanks, see _patches); and on overlap rows
+    "fits": [{"faces", "depth", "point"}], faces pushed into each other by up to `fit_depth` (m) without
+    cutting: a shaft cylinder in a smaller coaxial bore (a press fit, or a thread modelled at its
+    nominal diameter) with the radius difference, or two facing planes with their distance (a
+    squeezed seal). Modelled overlaps that are neither (cut faces, misplaced parts) have no fits.
+    patches=True also adds to every row "gaps": [{"faces", "distance", "point"}], faces facing each
+    other across up to `facing` (m) - planes on a common normal (end play, also beside a contact, such
+    as a circlip's play in its groove) and coaxial shaft/bore clearances."""
     from swpy import _host
     _assembly(model)
     mu = _host._sw.GetMathUtility()
@@ -282,8 +386,13 @@ def neighbours(model, within=2e-3, *, contact=1e-6, patches=False):
             pa, pb = tuple(pa), tuple(pb)
             row = {"components": (a.Name2, b.Name2), "kind": kind, "distance": d, "volume": volume,
                    "points": (pa, pb), "faces": (_face_at(a, pa, mu), _face_at(b, pb, mu))}
-            if patches and kind != "gap":
-                row["patches"] = _patches(model, a, b, mu, contact)
+            if patches:
+                found = _patches(model, a, b, mu, contact, fit_depth if kind == "overlap" else 0.0, facing)
+                if kind != "gap":
+                    row["patches"], row["lines"] = found[0], found[1]
+                if kind == "overlap":
+                    row["fits"] = found[2]
+                row["gaps"] = found[3]
             out.append(row)
     return sorted(out, key=lambda row: (row["distance"], -row["volume"]))
 

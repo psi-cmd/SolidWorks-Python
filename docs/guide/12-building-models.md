@@ -265,7 +265,7 @@ print([m.GetTypeName2() for m in asm.mates()])
 | `component_planes(component)` | The component's Front/Top/Right planes, for plane mates |
 | `bom(top_level=True)` | `[{"path", "name", "config", "quantity"}]`, suppressed components excluded |
 | `interference(coincident=False)` | Native interference detection over the assembly (hidden bodies ignored): `[{"components": (name, name), "volume": m3}]`, largest first, one row per interfering region. `coincident=True` also reports touching faces (volume 0); tangent contact such as meshing gear flanks can appear as volume 0 either way. A volume-0 row does not prove a clean fit: at an exactly symmetric pose a real overlap can read 0, so recheck at a slightly moved position |
-| `neighbours(within=2e-3, *, contact=1e-6, patches=False)` | Every pair of visible top-level components whose bodies come within `within` (m), from the native closest distance (`IModelDoc2.ClosestDistance`): `[{"components": (a, b), "kind": "overlap" \| "contact" \| "gap", "distance": m, "volume": m3, "points": (pa, pb), "faces": (fa, fb)}]`, nearest first. Overlaps take their volume from interference detection; "contact" is a distance up to `contact`. Each face is described at its closest point in assembly space: `{"type": "plane", "normal"}`, `{"type": "cylinder", "radius", "axis", "origin"}`, `{"type": "cone", "axis"}` or `{"type": "other"}` (plane-plane pairs are axial stops, cylinder-cylinder pairs radial fits). `faces` describes one closest point per pair; `patches=True` adds to every contact and overlap row `"patches": [{"faces": (fa, fb), "point"}]`, one per pair of faces lying on each other: within `contact`, opposite outward normals, and a common interior point (faces that only meet along an edge, and flush faces facing the same way, are left out), so a shaft in a bushing lists the bore and the flange face separately. It costs about 0.4 s per touching pair. See `examples/competition/neighbours.py` for a closure check built on it. Use it to test an assumed design intent: designed stops should read contact, designed clearances their gap, and gaps inside a tolerance band (a few tenths) point at a misread or stacked dimension |
+| `neighbours(within=2e-3, *, contact=1e-6, patches=False, fit_depth=1e-3, facing=1e-3)` | Every pair of visible top-level components whose bodies come within `within` (m), from the native closest distance (`IModelDoc2.ClosestDistance`): `[{"components": (a, b), "kind": "overlap" \| "contact" \| "gap", "distance": m, "volume": m3, "points": (pa, pb), "faces": (fa, fb)}]`, nearest first. Overlaps take their volume from interference detection; "contact" is a distance up to `contact`. Each face is described at its closest point in assembly space: `{"type": "plane", "normal"}`, `{"type": "cylinder", "radius", "axis", "origin"}`, `{"type": "cone", "axis"}` or `{"type": "other"}`. `faces` describes one closest point per pair; `patches=True` adds the facts per face pair: `"patches"` (contact and overlap rows) `[{"faces", "point"}]`, faces lying on each other - within `contact`, opposite outward normals, a common interior point, and on curved faces normals still opposite 10 um away (faces meeting along an edge, flush faces and curved faces touching along a line are left out) - with `"outline"` points around the shared region for plane pairs; `"lines"` `[{"faces", "point"}]`, a curved face touching another along a line or at a point (meshing gear flanks, parallel pins; normals opposite within 10 degrees); `"fits"` (overlap rows) `[{"faces", "depth", "point"}]`, faces pushed into each other without cutting - a shaft cylinder in a smaller coaxial bore (press fit, or a thread modelled at nominal diameter) or two facing planes (a squeezed seal), up to `fit_depth`; and `"gaps"` (every row) `[{"faces", "distance", "point"}]`, planes facing each other on a common normal and coaxial shaft/bore clearances up to `facing`, also beside a contact (a circlip's play in its groove). A shaft in a bushing lists the bore and the flange face separately. About 0.5 s per pair. `swpy.analysis` builds design checks on it (below) |
 
 **Gear mates.** `mate(face_a, face_b, "gear", ratio=(teeth_a, teeth_b))` takes cylindrical faces (or
 circular edges) of two gears: b turns teeth_a/teeth_b times as far as a, in the opposite sense about the
@@ -277,6 +277,51 @@ planet-ring gear mates plus a free carrier give the planetary ratio (examples/co
 gear chain locks. To move a geared mechanism, drive an angle mate's dimension in small steps
 (`model.dims["D1@Angle1"] = ...`, rebuild each step): a position set with `transform_component` is not
 propagated through gear mates, and one large step can leave the solve unconverged.
+
+### Checking a design reading
+
+`swpy.analysis` tests an assumed design intent by what touches what. The motion groups (the rigid
+bodies of the design) and the rules are declared - by reading the drawings, not guessed from the model;
+the geometry only says whether the assembly agrees:
+
+```python
+from swpy import analysis
+AXIS = ((0, 0, 0), (0, 1, 0))
+groups = {
+    "frame": {"parts": ["housing-*", "cover-*", "bushing-*"], "fixed": True, "axis": AXIS, "anchor": ["housing-*"]},
+    "input": {"parts": ["shaft-*", "sun-*", "circlip-*"], "axis": AXIS, "anchor": ["shaft-*"]},
+    "planet 1": {"parts": ["planet-1"], "axis": ((0.022, 0, 0), (0, 1, 0)), "on": "carrier"},
+    # ...
+}
+report = analysis.check(asm.neighbours(2 * mm, patches=True), groups,
+                        interfaces=[("bushing-*", "*", {"journal", "thrust"}), ("@frame", "*", set())],
+                        press=[("bushing-*", "housing-*")], turn_lock=["sun-*"], float_=0.5 * mm)
+print(report["findings"]); print(analysis.markdown(report))
+motion = analysis.motion_check(asm, groups, driver="carrier", spin=["circlip-*", "bushing-*"])
+print(motion["groups"]["input"]["ratio"], motion["findings"])
+```
+
+* **Interfaces.** A contact between two groups (parts moving against each other) must be a running
+  interface. Contact kinds are named about the axis of the relative turning: `journal` (cylinders on
+  it), `thrust` (planes square to it), `flat` (planes along it: keys, flats, squares), `pin` (cylinders
+  parallel to it, off it), `line` (gear mesh), `fit`, `overlap` (no fit), `edge` (edges only). The
+  `interfaces` rules are tried in order, `"@group"` matches a group's parts; unmatched pairs may run on
+  journals, thrust faces and lines. A fit or overlap between groups is always a finding.
+* **Closure.** Each moving group must be stopped both ways along its axis and radially by the others; a
+  facing gap up to `float_` counts as end play. Each part must be held the same way by its own group:
+  plane contacts stop motion along their outward normal, cylinders along their axis hold radially,
+  fits hold everything, a part with contacts on both axial sides is clamped (held radially by friction).
+  `turn_lock` parts (torque carriers) need a positive lock both ways - flats reaching both sides of the
+  axis, pins, a fit or a mesh. `press` declares line-to-line cylinder contacts that are press fits.
+  `accept` lists known modelling simplifications with a reason, reported apart from the findings.
+* **Motion.** `motion_check` drives the driver group through a temporary angle mate and turns it back:
+  frame parts must not move, every group must move as one body (measured against its fixed, anchor or
+  fully constrained part) about its axis, relative to the group it rides on. `spin` exempts turned parts
+  mated only on their axis (circlips, pins, screws, seals) from turning about their own axis.
+* What it does not check: strength, tolerance stacks beyond the nominal model, tilt about axes square
+  to the group axis, and whether the declaration itself is right. No findings means the model agrees
+  with the declared reading, not that the design is correct. examples/competition/neighbours.py is the
+  full check of a planetary gearbox.
 
 In assemblies, `model.faces` / `model.edges` cover **all components**, in assembly context: filter them
 with the usual queries and `face.GetComponent()`, then mate or select them. Their geometry (normals,

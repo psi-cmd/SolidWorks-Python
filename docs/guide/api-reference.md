@@ -68,7 +68,7 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `mate(a, b, kind, align, flip, distance, angle, ratio=None)`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`) |
 | `bom(top_level=True)` | Bill of materials |
 | `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
-| `neighbours(within=2e-3, *, contact=1e-6, patches=False)` | Component pairs within `within` (m): kind overlap/contact/gap, closest distance, points, face type at each point (plane normal / cylinder axis and origin), nearest first; `patches=True` lists every pair of faces lying on each other for touching pairs |
+| `neighbours(within=2e-3, *, contact=1e-6, patches=False, fit_depth=1e-3, facing=1e-3)` | Component pairs within `within` (m): kind overlap/contact/gap, closest distance, points, face type at each point (plane normal / cylinder axis and origin), nearest first; `patches=True` lists for touching pairs the faces lying on each other ("patches", planes with an "outline"), curved faces touching along a line ("lines"), on overlaps the faces pushed into each other by up to `fit_depth` ("fits"), and on every row the faces facing each other across up to `facing` ("gaps") |
 | `create_drawing(template=None, views="standard")`, `add_view(...)`, `sheets()`, `views()` | Drawings |
 | `save(path=None)`, `export(path, all_sheets=True)` | Save / save a copy in another format |
 | `batch(rebuild=True)` | Context manager: freeze graphics and the feature tree, rebuild once at the end (if anything changed and `rebuild` is true). Nestable |
@@ -85,7 +85,7 @@ Predefined in scripts.
 ### Modules `swpy.build`, `swpy.assembly`, `swpy.drawing`
 The implementations behind the `Model` methods above, as functions taking the model first
 (`build.extrude(model, ...)`); constants `assembly.MATES` and `assembly.ALIGN` list the mate kinds and
-alignments.
+alignments, `assembly.LINE_ANGLE` is how far from opposite (rad) the normals of a line contact may be.
 
 ### `class Dims`
 Returned by `model.dims`.
@@ -308,6 +308,22 @@ Predefined in scripts as `ui`. See [Script buttons and user interaction](11-scri
 | `save_file(filter, title, name, folder)` | File-save dialog -> path or `None` |
 | `folder(title, start)` | Folder picker -> path or `None` |
 | `status(text)` | Text in the SOLIDWORKS status bar |
+
+---
+
+## swpy.analysis
+
+Design checks on an assembly, kept apart from the API layer: the caller declares the motion groups and
+rules, the geometry says whether the assembly agrees (guide: [Building models](12-building-models.md#checking-a-design-reading)).
+A group is `{"parts": [patterns], "axis": (origin, direction), "fixed": bool, "on": group, "anchor": [patterns]}`.
+
+| Function | Description |
+|---|---|
+| `check(rows, groups, *, interfaces=None, press=(), turn_lock=(), accept=(), float_=0.5e-3, running_gap=None, overlap_volume=1e-10)` | From `Model.neighbours(within, patches=True)` rows (no SOLIDWORKS call): contacts between groups must be allowed interfaces (`interfaces`: `(pattern, pattern, kinds)`, first match decides; default journal, thrust, line); each moving group must be stopped both ways along its axis and radially (a facing gap up to `float_` is end play); each part held in its group, `turn_lock` parts also against turning. Returns `{"findings", "accepted", "contacts", "groups", "parts", "member"}` |
+| `contacts(rows, groups, *, press=(), overlap_volume=1e-10)` | The rows' contacts with kinds about the relative axis of the two groups: `thrust`, `flat`, `plane`, `journal`, `pin`, `cylinder`, `cone`, `contact`, `line`, `fit`, `overlap`, `edge` |
+| `markdown(report, title="Assembly check", float_=0.5e-3)` | A `check()` report as Markdown tables |
+| `motion_check(model, groups, driver, *, angle=radians(2), step=radians(0.5), tol=1e-6, spin=())` | Turn the driver group with a temporary angle mate and compare every group's motion with the declaration (frame still, groups rigid, turning about their axes); `spin` patterns may also turn about their own cylinder axes. Returns `{"turned", "groups": {g: {"turn", "ratio", "rigid", "axis", "ref"}}, "findings", "mate_errors", "restored", "driven_by"}` |
+| `PARALLEL`, `ON_LINE`, `LEVER` | Tolerances: cosine to 1 (or 0) for parallel (square), m from an axis line, m of lever against turning |
 
 ---
 

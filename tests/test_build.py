@@ -1916,6 +1916,7 @@ def test_assembly_neighbours_gap_contact_overlap(r):
       "    return [[{n:(f['type'],f.get('normal')) for n,f in zip(x['components'],p['faces'])} for p in x['patches']]\n"
       "            for x in nbasm.neighbours(2*mm,patches=True)]\n"
       "shift(.0205)\ngap=rows()\nshift(.02)\ntouch=rows()\ntouch_patches=patches()\n"
+      "touch_outline=sorted(tuple(round(v/mm,6) for v in q) for q in nbasm.neighbours(2*mm,patches=True)[0]['patches'][0]['outline'])\n"
       "shift(.02,.03)\nedge=rows()\nedge_patches=patches()\n"
       "shift(.01)\noverlap=rows()\nshift(.03)\nfar=rows()")
     names = ["nbpart-1", "nbpart-2"]
@@ -1925,12 +1926,85 @@ def test_assembly_neighbours_gap_contact_overlap(r):
     assert r("[x[:4] for x in touch]") == [[names, "contact", 0.0, 0.0]]
     # the faces lying on each other: a's +X on b's -X, nothing else
     assert r("touch_patches") == [[{"nbpart-1": ["plane", [1.0, 0.0, 0.0]], "nbpart-2": ["plane", [-1.0, 0.0, 0.0]]}]]
+    # the shared region of the two equal 30 x 40 end faces (x = 10) is outlined by their four corners
+    assert sorted(tuple(round(v, 3) for v in q) for q in r("touch_outline")) == [
+        (10.0, -15.0, -20.0), (10.0, -15.0, 20.0), (10.0, 15.0, -20.0), (10.0, 15.0, 20.0)]
     # corner to corner the blocks touch along one edge only: distance 0, no face pair lies on another
     # (the +X face meets the -Y face, and level faces facing the same way are flush, not in contact)
     assert r("[x[:3] for x in edge]") == [[names, "contact", 0.0]]
     assert r("edge_patches") == [[]]
     assert r("[x[:4] for x in overlap]") == [[names, "overlap", 0.0, 12000.0]]
     assert r("far") == []
+
+
+def test_assembly_neighbours_lines_fits_gaps(r):
+    """A pin through a ring 0.1 mm undersize is a fit (not a stray overlap), two parallel pins side by
+    side touch along a line (no face patch), a pin in a ring 0.2 mm oversize faces it across a radial
+    clearance."""
+    r(NEW_PART.format(name="fpin")+"opened.append(fpin)\n"
+      "with fpin.sketch(fpin.planes.top) as s:\n    s.circle((0,0),.005)\n"
+      "fpin.extrude(s,.02)\npinpath=fpin.save(os.path.join(out,'fpin.SLDPRT'))\n"
+      "ringpaths={}\n"
+      "for tag,ri in [('tight',.0049),('loose',.0052)]:\n"
+      +"\n".join("    " + line for line in NEW_PART.format(name="fring").strip().splitlines())+"\n"
+      "    opened.append(fring)\n"
+      "    with fring.sketch(fring.planes.top) as s:\n        s.circle((0,0),.015)\n        s.circle((0,0),ri)\n"
+      "    fring.extrude(s,.005)\n    ringpaths[tag]=fring.save(os.path.join(out,'fring_'+tag+'.SLDPRT'))\n"
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "fasm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(fasm)\n"
+      "fasm.add_component(pinpath)\nfasm.add_component(ringpaths['tight'],at=(0,.005,0))\n"
+      "fasm.add_component(pinpath,at=(.1,0,0))\nfasm.add_component(pinpath,at=(.11,0,0))\n"
+      "fasm.add_component(pinpath,at=(.2,0,0))\nfasm.add_component(ringpaths['loose'],at=(.2,.005,0))\n"
+      "rows={tuple(sorted(x['components'])):x for x in fasm.neighbours(2*mm,patches=True)}")
+    assert r("sorted(rows)") == [["fpin-1", "fring_tight-1"], ["fpin-2", "fpin-3"], ["fpin-4", "fring_loose-1"]]
+    fit = r("[(x['faces'][0]['type'],x['faces'][1]['type'],round(x['depth']/mm,6)) for x in rows[('fpin-1','fring_tight-1')]['fits']]")
+    assert r("rows[('fpin-1','fring_tight-1')]['kind']") == "overlap"
+    assert fit and all(f == ["cylinder", "cylinder", 0.1] for f in fit)
+    line = r("rows[('fpin-2','fpin-3')]")
+    assert line["kind"] == "contact" and line["patches"] == [] and line["lines"]
+    assert all([f["type"] for f in x["faces"]] == ["cylinder", "cylinder"] for x in line["lines"])
+    gap = r("[(x['faces'][0]['type'],round(x['distance']/mm,6)) for x in rows[('fpin-4','fring_loose-1')]['gaps']]")
+    assert r("rows[('fpin-4','fring_loose-1')]['kind']") == "gap"
+    assert gap and all(g == ["cylinder", 0.2] for g in gap)
+
+
+def test_motion_check_rigid_groups_and_spin(r):
+    """Drive a shaft turning in a fixed ring: a collar locked to it moves with it, a ring mated only on
+    the axis and a face stays behind - a finding unless it is declared free to spin."""
+    r(NEW_PART.format(name="mpin")+"opened.append(mpin)\n"
+      "with mpin.sketch(mpin.planes.top) as s:\n    s.circle((0,0),.005)\n"
+      "mpin.extrude(s,.03)\npinpath=mpin.save(os.path.join(out,'mshaft.SLDPRT'))\n"
+      +NEW_PART.format(name="mring")+"opened.append(mring)\n"
+      "with mring.sketch(mring.planes.top) as s:\n    s.circle((0,0),.015)\n    s.circle((0,0),.005)\n"
+      "mring.extrude(s,.005)\nringpath=mring.save(os.path.join(out,'mring.SLDPRT'))\n"
+      "tpl=sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "masm=Model(sw.NewDocument(tpl,0,0,0))\nopened.append(masm)\n"
+      "base=masm.add_component(ringpath)\nshaft=masm.add_component(pinpath,at=(0,.05,0))\n"
+      "collar=masm.add_component(ringpath,at=(0,.1,0))\nloose=masm.add_component(ringpath,at=(0,.15,0))\n"
+      "def bore(c):\n"
+      "    return [f for f in masm.faces.radius(.005) if f.GetComponent()==c][0]\n"
+      "P=masm.component_planes\n"
+      "for c in (shaft,collar,loose):\n"
+      "    masm.mate(bore(c),bore(base),'concentric')\n    masm.mate(P(c).top,P(base).top,'coincident')\n"
+      "masm.mate(P(collar).right,P(shaft).right,'parallel')\n"
+      "masm.mate(P(shaft).right,P(base).right,'angle',angle=math.radians(40),positioning_only=True)\n"
+      "from swpy import analysis\n"
+      "Y=((0,0,0),(0,1,0))\n"
+      "groups={'frame':{'parts':['mring-1'],'fixed':True,'axis':Y},\n"
+      "        'shaft':{'parts':['mshaft-1','mring-2','mring-3'],'axis':Y,'anchor':['mshaft-1']}}\n"
+      "mates_before=len(masm.mates())\n"
+      "plain=analysis.motion_check(masm,groups,'shaft')\n"
+      "spun=analysis.motion_check(masm,groups,'shaft',spin=['mring-3'])\n"
+      "mates_after=len(masm.mates())")
+    assert r("base.IsFixed()") is True
+    assert r("plain['findings']") == ["group shaft does not move as one body: mring-3 move against mshaft-1"]
+    assert r("spun['findings']") == []
+    assert abs(r("spun['turned']")) == pytest.approx(math.radians(2), abs=1e-9)
+    assert r("spun['groups']['shaft']['ratio']") == pytest.approx(1.0, abs=1e-9)
+    assert r("spun['groups']['frame']['moved']") < 1e-9
+    assert r("spun['restored']") < 1e-6
+    assert r("spun['driven_by']") == ["mshaft-1", "mring-1"]
+    assert r("mates_after") == r("mates_before")
 
 
 def test_clearance_manager_cast_and_component_array(r):
