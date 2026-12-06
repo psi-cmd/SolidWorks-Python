@@ -3679,3 +3679,80 @@ def test_circular_pattern_directions(r, mode, expected):
       f"f=pp.circular_pattern(seed(),axis(),3,math.pi/3,equal_spacing=False{call})\nang=angles()")
     assert r("ang") == pytest.approx(expected, abs=1e-2)
     assert r("pp.doc.ForceRebuild3(False)") is True
+
+
+# --- fillet profiles: asymmetric, conic, curvature continuous (F07) ---------------------------------
+
+FILLET_BLOCK = (NEW_PART.format(name="fb") + "opened.append(fb)\n"
+                "with fb.sketch(fb.planes.front) as s0:\n    s0.rect((0,0),20*mm,30*mm)\nfb.extrude(s0,20*mm)\n"
+                "corner=lambda: next(e for e in fb.edges.parallel(Z)\n"
+                "                    if e.GetCurve().LineParams[0]>9*mm and e.GetCurve().LineParams[1]>14*mm)\n"
+                "side=lambda n: fb.faces.normal(n).largest()\n"
+                "def ends(f):   # where the fillet meets the side faces, at z = 0 (mm)\n"
+                "    return sorted({(round(v.GetPoint()[0]/mm,4),round(v.GetPoint()[1]/mm,4)) for x in f.GetFaces()\n"
+                "                   for e in x.GetEdges() for v in (e.GetStartVertex(),e.GetEndVertex())\n"
+                "                   if v is not None and abs(v.GetPoint()[2])<1e-9})\n"
+                "def curvature(f, p):   # largest principal curvature of the fillet face nearest p (1/m)\n"
+                "    s=f.GetFaces()[0].GetSurface(); q=s.GetClosestPointOn(*p); ev=s.EvaluateAtPoint(q[0],q[1],q[2])\n"
+                "    return max(abs(ev[9]),abs(ev[10]))\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("call,removed,rel,ends", [
+    ("3*mm", (1 - math.pi / 4) * 9, 1e-6, [(7, 15), (10, 12)]),
+    ("3*mm,distance2=5*mm,distance2_face=side(Y)", (1 - math.pi / 4) * 15, 1e-3, [(5, 15), (10, 12)]),
+    ("3*mm,distance2=5*mm,distance2_face=side(X)", (1 - math.pi / 4) * 15, 1e-3, [(7, 15), (10, 10)]),
+    ("3*mm,conic_rho=.5", 1.5, 1e-2, [(7, 15), (10, 12)]),
+    ("3*mm,distance2=5*mm,distance2_face=side(Y),conic_rho=.5", 2.5, 1e-3, [(5, 15), (10, 12)]),
+    ("3*mm,conic_radius=2*mm", 1.4299, 1e-2, [(7, 15), (10, 12)]),
+])
+def test_fillet_profiles(r, call, removed, rel, ends):
+    """Fillet of the 20 mm vertical corner edge at (10, 15) of a 20 x 30 x 20 block: the section
+    area removed (mm2) and where the fillet meets the side faces. Circular r: (1 - pi/4) r^2;
+    asymmetric (elliptical) 3 / 5 mm: (1 - pi/4) 3 * 5, the 5 mm on distance2_face; a conic
+    with rho 0.5 is a parabola, a third of the corner triangle; a conic radius of 2 mm at the
+    shoulder is the rational quadratic of weight 1.0607 (rho 0.515), 1.4299 mm2 by integration.
+    SOLIDWORKS approximates the symmetric conics within 0.5 %."""
+    r(based("fb", FILLET_BLOCK) + f"v0=fb.mass['volume']\nf=fb.fillet(corner(),{call})\n"
+      "removed=(v0-fb.mass['volume'])/mm**3/20\nat=ends(f)\nd=f.GetDefinition()\n"
+      "data=[d.AsymmetricFillet,d.DefaultDistance/mm,d.ConicTypeForCrossSectionProfile,d.DefaultConicRhoOrRadius]")
+    assert r("removed") == pytest.approx(removed, rel=rel)
+    assert [tuple(p) for p in r("at")] == [tuple(map(float, p)) for p in ends]
+    asym, dist, conic, rho = r("data")
+    assert asym == ("distance2" in call)
+    assert conic == (1 if "conic_rho" in call else 2 if "conic_radius" in call else 0)
+    assert rho == pytest.approx(.5 if "conic_rho" in call else .002 if "conic_radius" in call else 0)
+    assert r("fb.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.shared_doc
+def test_fillet_curvature_continuous(r):
+    """Curvature continuous meets the side faces where the circular fillet does (3 mm from the
+    corner) but with zero curvature there; the circular one has 1/3 mm all over."""
+    r(based("fb", FILLET_BLOCK) +
+      "out={}\nfor cc in (False,True):\n"
+      "    f=fb.fillet(corner(),3*mm,curvature_continuous=cc)\n"
+      "    out[cc]=(ends(f),curvature(f,(10*mm,12*mm,10*mm)),f.GetDefinition().CurvatureContinuous)\n"
+      "    fb.doc.ClearSelection2(True); f.Select2(False,0); fb.doc.Extension.DeleteSelection2(0)\n"
+      "out=[out[False],out[True]]")
+    (circ_at, circ_k, circ_flag), (cc_at, cc_k, cc_flag) = r("out")
+    assert circ_at == cc_at == [[7.0, 15.0], [10.0, 12.0]]
+    assert circ_k == pytest.approx(1 / .003, rel=1e-6)
+    assert cc_k < 1 and (circ_flag, cc_flag) == (False, True)
+
+
+@pytest.mark.shared_doc
+def test_fillet_distance2_face_mixed(r):
+    """distance2_face must border every edge on the same side: the +Y face is the first face of
+    the edge at (10, 15) and the second of the one at (-10, 15) - refused; native per-edge
+    arrays would drop distance2."""
+    r(based("fb", FILLET_BLOCK) +
+      "other=next(e for e in fb.edges.parallel(Z) if e.GetCurve().LineParams[0]<-9*mm and e.GetCurve().LineParams[1]>14*mm)\n"
+      "order=[[round(c,3) for c in x.Normal] for e in (corner(),other) for x in e.GetTwoAdjacentFaces2()]\n"
+      "try:\n    fb.fillet([corner(),other],3*mm,distance2=5*mm,distance2_face=side(Y))\n    msg=None\n"
+      "except ValueError as e:\n    msg=str(e)\n"
+      "n=len(fb.features())")
+    order = r("order")
+    assert [tuple(o) for o in order] == [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0)]
+    assert "separately" in r("msg")
+    assert r("n") == r("len(fb.features())")

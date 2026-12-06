@@ -2011,31 +2011,87 @@ def variable_fillet(model, edge, start_radius, end_radius, *, middle_radius, vie
         doc.ClearSelection2(True)
 
 
-def fillet(model, items, radius, *, propagate=True):
-    """Constant radius, or one constant radius per selected edge (metres)."""
-    doc = model.doc
-    items = _as_list(items)
-    _marked(doc, items, 0, False)
+def fillet(model, items, radius, *, propagate=True, distance2=None, distance2_face=None,
+           conic_rho=None, conic_radius=None, curvature_continuous=False):
+    """Constant radius, or one constant radius per selected edge (metres).
+
+    distance2 makes an asymmetric fillet: radius is measured on one face of each edge,
+    distance2 on the other. SOLIDWORKS puts distance2 on GetTwoAdjacentFaces2()[0];
+    distance2_face names the face that gets it (every edge must border it). The profile is
+    circular (elliptical when asymmetric), a conic with conic_rho (0.05..0.95, 0.5 is a
+    parabola) or conic_radius (curvature radius at the shoulder), or curvature continuous.
+    The profile options need one radius for every edge.
+    """
+    import math
     o = _c.swFeatureFilletOptions_e
-    if isinstance(radius, (int, float)):
-        if radius <= 0:
+    items = _as_list(items)
+    uniform = isinstance(radius, (int, float))
+    if uniform:
+        if not math.isfinite(radius) or radius <= 0:
             raise ValueError("radius must be positive")
-        options = o.swFeatureFilletUniformRadius
-        radii = None
     else:
-        from System import Array, Double
         values = list(radius)
-        if len(values) != len(items) or not values or any(v <= 0 for v in values):
+        if len(values) != len(items) or not values or any(not math.isfinite(v) or v <= 0 for v in values):
             raise ValueError("one positive radius per selected edge required")
         if any("IEdge" not in getattr(e, "interfaces", ()) for e in items):
             raise ValueError("multiple radii require edge selections")
-        radius = values[0]
-        radii = Array[Double](values)
-        options = 0
+    profile = [n for n, v in (("distance2", distance2), ("conic_rho", conic_rho),
+                              ("conic_radius", conic_radius)) if v is not None]
+    if curvature_continuous:
+        profile.append("curvature_continuous")
+    if profile and not uniform:   # per-edge arrays drop the second distance and the conic (verified)
+        raise ValueError(f"{', '.join(profile)} need one radius for all edges")
+    if distance2 is not None and (not math.isfinite(distance2) or distance2 <= 0):
+        raise ValueError("distance2 must be positive")
+    if distance2_face is not None and distance2 is None:
+        raise ValueError("distance2_face needs distance2")
+    if conic_rho is not None and conic_radius is not None:
+        raise ValueError("give conic_rho or conic_radius, not both")
+    if conic_rho is not None and not .05 <= conic_rho <= .95:   # SOLIDWORKS clamps silently
+        raise ValueError("conic_rho must be within 0.05..0.95")
+    if conic_radius is not None and (not math.isfinite(conic_radius) or conic_radius <= 0):
+        raise ValueError("conic_radius must be positive")
+    if curvature_continuous and (conic_rho is not None or conic_radius is not None):
+        raise ValueError("curvature_continuous is a profile of its own: no conic")
+    r1, r2 = (radius, distance2 or 0.) if uniform else (values[0], 0.)
+    if distance2_face is not None:
+        if any("IEdge" not in getattr(e, "interfaces", ()) for e in items):
+            raise ValueError("distance2_face needs edge selections")
+        sides = {_face_index(e, distance2_face) for e in items}
+        if None in sides:
+            raise ValueError("distance2_face must border every selected edge")
+        if len(sides) > 1:
+            raise ValueError("distance2_face is the first face of some edges and the second of others; "
+                             "fillet them separately")
+        if sides == {1}:
+            r1, r2 = r2, r1
+    doc = model.doc
+    _marked(doc, items, 0, False)
+    if uniform:
+        options, radii = o.swFeatureFilletUniformRadius, None
+    else:
+        from System import Array, Double
+        options, radii = 0, Array[Double](values)
+    options |= ((o.swFeatureFilletPropagate if propagate else 0)
+                | (o.swFeatureFilletAsymmetric if distance2 is not None else 0)
+                | (o.swFeatureFilletCurvatureContinuous if curvature_continuous else 0))
+    t = _c.swFeatureFilletProfileType_e
+    conic, rho = ((t.swFeatureFilletConicRho, conic_rho) if conic_rho is not None else
+                  (t.swFeatureFilletConicRadius, conic_radius) if conic_radius is not None else
+                  (t.swFeatureFilletCircular, 0.))
     feature = doc.FeatureManager.FeatureFillet3(
-        options | (o.swFeatureFilletPropagate if propagate else 0), radius, 0, 0,
-        _c.swFeatureFilletType_e.swFeatureFilletType_Simple, 0, 0, radii, None, None, None, None, None, None)
+        options, r1, r2, float(rho), _c.swFeatureFilletType_e.swFeatureFilletType_Simple, 0, conic,
+        radii, None, None, None, None, None, None)
     return _check(feature, "fillet", "radius too large for the selected edges?")
+
+
+def _face_index(edge, face):
+    """0 or 1: the position of face in edge.GetTwoAdjacentFaces2(), None if it is not there."""
+    faces = list(edge.GetTwoAdjacentFaces2() or ())
+    for i, f in enumerate(faces):
+        if f is not None and f == face:
+            return i
+    return None
 
 
 def chamfer(model, items, distance, angle=None, *, distance2=None):

@@ -71,7 +71,7 @@ methods.
 | `mirror(features, plane, merge=True, geometry=False)` | Feature mirror |
 | `linear_pattern(features, direction, count, spacing, reverse=False, geometry=False, *, direction2=None, count2=1, spacing2=0, reverse2=False, seed_only2=False, skip=None)` | One/two-direction feature pattern |
 | `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, symmetric=False, skip=None)` | Circular pattern by total span or increment; second direction or symmetric mirror |
-| `fillet(edges, radius, *, propagate=True)` | Uniform radius or one constant radius per edge |
+| `fillet(edges, radius, *, propagate=True, distance2=None, distance2_face=None, conic_rho=None, conic_radius=None, curvature_continuous=False)` | Uniform radius or one constant radius per edge; asymmetric, conic or curvature-continuous profile |
 | `face_fillet(first, second, radius=None, *, center=None, propagate=True)` | Face fillet or full round with center face set |
 | `chamfer(edges, distance, angle=None, *, distance2=None)` | Distance-angle (45° default) or two distances |
 | `shell(faces, thickness, outward=False)` | Hollow the part, removing the given faces |
@@ -535,6 +535,14 @@ Width is the total slot width. Centerline length, not overall end-to-end length,
 is the native contract used here.
 
 `Model.delete_faces(faces, mode="delete")` supports delete, patch and fill.
+`fillet(edge, 3 * mm, distance2=5 * mm, distance2_face=face)` is asymmetric (an elliptical
+section, 3 mm on one face and 5 mm on `distance2_face`, which must border every edge on the same
+side; without it SOLIDWORKS puts `distance2` on `edge.GetTwoAdjacentFaces2()[0]`).
+`conic_rho` (0.05..0.95; 0.5 is a parabola) or `conic_radius` (curvature radius at the shoulder)
+make a conic section, `curvature_continuous=True` a section that meets the faces with zero
+curvature. These options take one radius for every edge: with per-edge radii SOLIDWORKS drops the
+second distance and the conic.
+
 `face_fillet(first, second, radius)` uses face sets; for a full round, omit radius
 and pass center=middle_face_set. Sweep keep_normal selects the native constant
 normal mode; twisted/guide combinations and surface variants still need tests.

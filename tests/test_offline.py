@@ -233,6 +233,16 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.circular_pattern(m, [object()], object(), 1),
     lambda m: build.circular_pattern(m, [object()], object(), 3, skip=[3]),          # direction 2 not skippable
     lambda m: build.circular_pattern(m, [object()], object(), 3, symmetric=True, count2=2, angle2=1.),
+    lambda m: build.fillet(m, [object()], 0.),
+    lambda m: build.fillet(m, [object()], .001, distance2=0.),
+    lambda m: build.fillet(m, [object()], .001, distance2_face=object()),          # needs distance2
+    lambda m: build.fillet(m, [object()], .001, distance2=.002, distance2_face=object()),  # edges only
+    lambda m: build.fillet(m, [object()], .001, conic_rho=.99),                    # clamped natively
+    lambda m: build.fillet(m, [object()], .001, conic_rho=.5, conic_radius=.001),
+    lambda m: build.fillet(m, [object()], .001, conic_radius=-.001),
+    lambda m: build.fillet(m, [object()], .001, conic_rho=.5, curvature_continuous=True),
+    lambda m: build.fillet(m, [object()], [.001], distance2=.002),                 # arrays drop distance2
+    lambda m: build.fillet(m, [object()], [.001], conic_rho=.5),
     lambda m: assembly.mate(m, None, None, "screw"),                                # pitch required
     lambda m: assembly.mate(m, None, None, "rack_pinion", pitch=-.001),
     lambda m: assembly.mate(m, None, None, "coincident", pitch=.001),

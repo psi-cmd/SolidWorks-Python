@@ -667,10 +667,16 @@ class Model:
         return build.revolve(self, sketch, angle, cut, merge, reverse, both, angle2, axis=axis, thickness=thickness,
                              thickness2=thickness2, wall=wall, until=until, end=end, offset=offset, until2=until2)
 
-    def fillet(self, edges, radius, *, propagate=True) -> "IFeature":
-        """Constant radius or a sequence of constant radii (one per selected edge, m)."""
+    def fillet(self, edges, radius, *, propagate=True, distance2=None, distance2_face=None,
+               conic_rho=None, conic_radius=None, curvature_continuous=False) -> "IFeature":
+        """Constant radius or a sequence of constant radii (one per selected edge, m).
+
+        distance2 (distance2_face) makes it asymmetric; conic_rho, conic_radius or
+        curvature_continuous change the profile (one radius only)."""
         from swpy import build
-        return build.fillet(self, edges, radius, propagate=propagate)
+        return build.fillet(self, edges, radius, propagate=propagate, distance2=distance2,
+                            distance2_face=distance2_face, conic_rho=conic_rho,
+                            conic_radius=conic_radius, curvature_continuous=curvature_continuous)
 
     def face_fillet(self, first, second, radius=None, *, center=None, propagate=True) -> "IFeature":
         """Face-set fillet (radius in m); center selects a full-round middle face set."""
