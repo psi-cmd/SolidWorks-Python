@@ -113,7 +113,8 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `hole(face, points, size, *, kind="tap", standard="GB", depth=None, drill_depth=None, fit="normal", fastener=None)`, `cosmetic_thread(edge, size, *, depth=None, standard="GB")` | Hole Wizard holes (`tap`, `clearance`, `cbore`, `csink`) and cosmetic threads, sized from the native tables and checked on the model ([swpy.holes](#swpyholes)) |
 | `components(top_level=True)`, `component(name)`, `add_component(path, at, config)` | Assembly components |
 | `transform_component(component, transform)` | Apply an absolute assembly-space native `IMathTransform` to a component and solve the mates (existing mates may constrain the result; a fixed or suppressed component raises `FeatureError`) |
-| `mate(a, b, kind, align, flip, distance, angle, ratio=None, pitch=None)`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`; `"screw"` / `"rack_pinion"` with `pitch=` travel per revolution). A refused mate is removed |
+| `mate(a, b, kind, align, flip, distance, angle, ratio=None, pitch=None, plane=None, position="center")`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`; `"screw"` / `"rack_pinion"` with `pitch=` travel per revolution; `"width"` / `"slot"` with `position`, `"symmetric"` with `plane`, `"hinge"` with entity pairs, `"linear_coupler"` with `ratio`, `"universal_joint"`, `"profile_center"`, `"lock"` - see the building guide). A refused mate is removed |
+| `component_linear_pattern(...)`, `component_circular_pattern(...)`, `component_feature_pattern(components, pattern)`, `component_sketch_pattern(components, sketch, *, reference="center")`, `mirror_components(components, plane)` | Component patterns (linear with an optional second direction, circular over a total angle or by step, pattern-driven, sketch-driven) and mirrored copies; see the building guide |
 | `drive(driver, to=None, *, by=None, step=None, track=())` | Move a mechanism by stepping a distance or angle mate, or a temporary one between a pair of planes, to `to` or by `by`; stops at the first step the mate solver cannot meet (limits, locked rotation, a jammed chain). Returns `{"kind", "start", "value", "target", "complete", "stopped", "path"}` |
 | `bom(top_level=True)` | Bill of materials |
 | `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
@@ -177,7 +178,7 @@ only touches the part (zero-thickness contact) is deleted and raised as well.
 
 ### Modules `swpy.build`, `swpy.assembly`, `swpy.drawing`
 The implementations behind the `Model` methods above, as functions taking the model first
-(`build.extrude(model, ...)`); constants `assembly.MATES` (made with `AddMate5`), `assembly.DATA_MATES` (screw, rack_pinion: `CreateMate`) and `assembly.ALIGN` list the mate kinds and
+(`build.extrude(model, ...)`); constants `assembly.MATES` (made with `AddMate5`), `assembly.DATA_MATES` (screw, rack_pinion: `CreateMate`), `assembly.ADVANCED_MATES` (width ... lock: `CreateMate`) and `assembly.ALIGN` list the mate kinds and
 alignments, `assembly.LINE_ANGLE` is how far from opposite (rad) the normals of a line contact may be.
 `swpy.drawing` also has view helpers: `to_sheet(view, point)` (sheet position of a model point),
 `view_edges(view)` (`Edges` shown in a view), `dimension_value(display_dimension)` (SI value),

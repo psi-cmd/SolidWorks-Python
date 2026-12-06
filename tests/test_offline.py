@@ -327,6 +327,30 @@ def test_gear_outline_rejects(args, kw):
     lambda m: assembly.mate(m, None, None, "coincident", pitch=.001),
     lambda m: assembly.mate(m, None, None, "screw", pitch=.001, ratio=(1, 2)),
     lambda m: assembly.mate(m, None, None, "hinge"),
+    lambda m: assembly.mate(m, 1, 2, "width"),                                     # width: pairs
+    lambda m: assembly.mate(m, (1, 2), (3, 4), "width", position="side"),
+    lambda m: assembly.mate(m, (1, 2), (3, 4), "width", position=("percent", 1.5)),
+    lambda m: assembly.mate(m, (1, 2), (3, 4), "width", flip=True),               # flip needs a value
+    lambda m: assembly.mate(m, 1, 2, "slot", position=("distance", -1)),
+    lambda m: assembly.mate(m, 1, 2, "symmetric"),                                 # plane required
+    lambda m: assembly.mate(m, 1, 2, "coincident", plane=3),
+    lambda m: assembly.mate(m, 1, 2, "linear_coupler"),                            # ratio required
+    lambda m: assembly.mate(m, 1, 2, "linear_coupler", ratio=(0, 1)),
+    lambda m: assembly.mate(m, 1, 2, "lock", distance=.01),
+    lambda m: assembly.mate(m, 1, 2, "universal_joint", flip=True),
+    lambda m: assembly.mate(m, 1, 2, "hinge", limits=(0, 1)),
+    lambda m: assembly.mate(m, 1, 2, "cam"),
+    lambda m: assembly.component_linear_pattern(m, [1], 2, 1, .01),                  # count >= 2
+    lambda m: assembly.component_linear_pattern(m, [1], 2, 3, 0),
+    lambda m: assembly.component_linear_pattern(m, [1], 2, 3, .01, count2=2),        # needs direction2
+    lambda m: assembly.component_linear_pattern(m, [], 2, 3, .01),
+    lambda m: assembly.component_circular_pattern(m, [1], 2, 1),
+    lambda m: assembly.component_circular_pattern(m, [1], 2, 3, 7.0),
+    lambda m: assembly.component_circular_pattern(m, [1], 2, 3, equal_spacing=False),
+    lambda m: assembly.component_circular_pattern(m, [1], 2, 5, math.pi, equal_spacing=False),
+    lambda m: assembly.component_feature_pattern(m, [1], None),
+    lambda m: assembly.component_sketch_pattern(m, [1], 2, reference="corner"),
+    lambda m: assembly.mirror_components(m, [], 2),
     lambda m: assembly.drive(m, object()),                                          # to= or by=
     lambda m: assembly.drive(m, object(), 1., by=1.),
     lambda m: assembly.drive(m, object(), by=.1, step=0),

@@ -20,6 +20,11 @@ All notable changes to this project are documented here. The format follows
   ignores silently, raise `ValueError` with close matches.
 - `model.delete_features(features, children=, absorbed=)` (also mates): dependents are refused unless deleted too;
   deleted one at a time (a native multiple selection deletes only part of it).
+- **Advanced mates**: `mate(kind="width" | "slot")` with `position=` (centre, free, distance, percent),
+  `"symmetric"` (`plane=`), `"hinge"`, `"linear_coupler"` (`ratio=`), `"universal_joint"`,
+  `"profile_center"` (`distance=` apart) and `"lock"`.
+- **Component patterns**: `component_linear_pattern` (two directions), `component_circular_pattern`,
+  `component_feature_pattern` (pattern-driven), `component_sketch_pattern` and `mirror_components`.
 - `fillet(distance2=, distance2_face=, conic_rho=, conic_radius=, curvature_continuous=)`: asymmetric,
   conic and curvature-continuous profiles.
 - `surface_trim(remove=True)` removes the picked regions instead of keeping them.

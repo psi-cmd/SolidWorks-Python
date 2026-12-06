@@ -335,7 +335,12 @@ print([m.GetTypeName2() for m in asm.mates()])
 |---|---|
 | `add_component(path, at=(x, y, z), config="")` | Insert a part/assembly file (opened silently if needed); returns the component |
 | `components(top_level=True)` / `component(name)` | Components (`IComponent2`) / one by name (`"pin-1"`) |
-| `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0, ratio=None, pitch=None)` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle`, `gear` (`ratio=(teeth_a, teeth_b)`), `screw` and `rack_pinion` (`pitch=` travel per revolution), see below. A mate SOLIDWORKS refuses is removed again |
+| `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0, ratio=None, pitch=None, plane=None, position="center")` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle`, `gear` (`ratio=(teeth_a, teeth_b)`), `screw` and `rack_pinion` (`pitch=` travel per revolution), and the advanced `width`, `slot`, `symmetric`, `hinge`, `linear_coupler`, `universal_joint`, `profile_center`, `lock`, see below. A mate SOLIDWORKS refuses is removed again |
+| `component_linear_pattern(components, direction, count, spacing, *, reverse=False, direction2=None, count2=1, spacing2=0, reverse2=False)` | Copies of components along an edge or axis (counts include the seed), optionally in a second direction |
+| `component_circular_pattern(components, axis, count, angle=None, *, equal_spacing=True, reverse=False)` | Copies about an axis, cylindrical face or circular edge: `count` equally over `angle` (default the full circle), or `angle` apart with `equal_spacing=False` |
+| `component_feature_pattern(components, pattern)` | Pattern-driven: copies wherever a part's pattern feature repeats its seed (`pattern = component.FeatureByName("LPattern1")`) |
+| `component_sketch_pattern(components, sketch, *, reference="center")` | A copy at every point of an assembly sketch (`"center"`: the bounding box centre, `"origin"`: the component origin goes onto the point) |
+| `mirror_components(components, plane)` | Mirrored copies (same parts) about a plane |
 | `mates()` | Mate features |
 | `drive(driver, to=None, *, by=None, step=None, track=())` | Move the mechanism by stepping a distance or angle mate, see below |
 | `component_planes(component)` | The component's Front/Top/Right planes, for plane mates |
@@ -357,6 +362,29 @@ axes) and makes them concentric. One turn moves them `p` apart along the axis. `
 the direction. `mate(rack_edge, pinion_face, "rack_pinion", pitch=p)` takes a linear edge of the rack
 along its travel and the pinion's cylindrical face (or circular edge). The rack moves `p` per pinion
 revolution; for a pinion of pitch diameter d, `p` is pi x d.
+
+**Advanced mates.**
+
+* `width`: `a` = the two tab faces of the moving part, `b` = the two width (groove) faces.
+  `slot`: `a` = a face of the slot, `b` = the pin's cylindrical face or axis. For both,
+  `position` is `"center"`, `"free"`, `("distance", m)` from one end (`flip=True`: the other end) or
+  `("percent", fraction)` of the travel (width: from the -x end of the travel; slot: from the end
+  `("distance", m)` measures from).
+* `symmetric`: `a` and `b` mirror each other about `plane=`.
+* `hinge`: `a = (cylinder, face)`, `b = (cylinder, face)` - concentric and coincident in one mate.
+* `linear_coupler`: `a` and `b` linear edges (or axes); `b` moves `ratio=(a_travel, b_travel)` as
+  far as `a`. No `flip`: the native Reverse is stored but changes nothing, so pick the other edge.
+* `universal_joint`: the two shafts' cylindrical faces or axes.
+* `profile_center`: planar faces (or profile edges) centred on each other, `distance` apart
+  (`flip=True` overlaps instead; the native flag is the other way round), `lock_rotation`.
+* `lock`: two components fixed to each other.
+* Cam and path mates are not exposed: CreateMate and AddMate5 with a cam crashed SOLIDWORKS 2026,
+  and CreateMateData gives no path mate data.
+
+**Component patterns** take their references from the selection, as in the API help examples
+(seed components mark 1, direction or axis 2, second direction 4, sketch 16): setting them on the
+feature data is ignored. A circular pattern's native "equal spacing" always spreads over the full
+circle, so a partial total angle is passed as its step.
 
 **Moving a mechanism.** `drive(driver, to=None, *, by=None, step=None, track=())` moves a mechanism
 by stepping a mate. A position set with `transform_component` is not passed on through gear, screw or

@@ -227,6 +227,10 @@ def _select(doc, items, append=False, mark=0):
                 ok = item.Select2(True, mark)
             elif "IBody2" in item.interfaces:
                 ok = item.Select(True, mark)
+            elif "IComponent2" in item.interfaces:
+                data = sm.CreateSelectData()
+                data.Mark = mark
+                ok = item.Select4(True, data, False)     # (Append, Data, ShowPopup)
             else:
                 data = sm.CreateSelectData()
                 data.Mark = mark

@@ -25,6 +25,16 @@ DATA_MATES = {                      # made with CreateMateData / CreateMate
     "screw": _c.swMateType_e.swMateSCREW,
     "rack_pinion": _c.swMateType_e.swMateRACKPINION,
 }
+ADVANCED_MATES = {                  # CreateMateData / CreateMate, see _advanced_mate
+    "width": _c.swMateType_e.swMateWIDTH,
+    "slot": _c.swMateType_e.swMateSLOT,
+    "symmetric": _c.swMateType_e.swMateSYMMETRIC,
+    "hinge": _c.swMateType_e.swMateHINGE,
+    "linear_coupler": _c.swMateType_e.swMateLINEARCOUPLER,
+    "universal_joint": _c.swMateType_e.swMateUNIVERSALJOINT,
+    "profile_center": _c.swMateType_e.swMatePROFILECENTER,
+    "lock": _c.swMateType_e.swMateLOCK,
+}
 ALIGN = {
     "closest": _c.swMateAlign_e.swMateAlignCLOSEST,
     "aligned": _c.swMateAlign_e.swMateAlignALIGNED,
@@ -429,7 +439,8 @@ def mates(model):
 
 
 def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
-         limits=None, positioning_only=False, lock_rotation=False, ratio=None, pitch=None):
+         limits=None, positioning_only=False, lock_rotation=False, ratio=None, pitch=None, plane=None,
+         position="center"):
     """Mate two entities (faces, edges, planes ...): coincident, concentric, parallel, perpendicular,
     tangent, distance (distance=...), angle (angle=...), gear (ratio=(teeth_a, teeth_b) on cylindrical
     faces or circular edges of the two gears: b turns teeth_a/teeth_b times as far as a, in the
@@ -441,7 +452,25 @@ def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0
     rack_pinion (pitch=rack travel per pinion revolution, pi x pitch diameter): a the rack (a linear
     edge along its travel), b the pinion (cylindrical face or circular edge); flip reverses the travel.
     limits=(lower, upper) on a distance or angle mate and lock_rotation on a concentric mate are held
-    by the mate solver: a driving mate that asks for more fails (see drive)."""
+    by the mate solver: a driving mate that asks for more fails (see drive).
+    Advanced mates (see _advanced_mate for the native details):
+    width: a = the two tab faces of the moving part, b = the two width (groove) faces; slot: a = a face
+    of the slot, b = the pin's cylindrical face or axis. For both, position = 'center', 'free',
+    ('distance', m) or ('percent', fraction 0..1) along the width / slot.
+    symmetric: a and b mirror each other about plane=. hinge: a = (cylinder, face) and b = (cylinder,
+    face), concentric and coincident in one mate. linear_coupler: a and b linear edges (or axes):
+    b moves ratio=(a_travel, b_travel) as far as a (no flip: the native Reverse changes nothing). universal_joint: a and b
+    the two shafts' cylindrical faces or axes. profile_center: a and b planar faces (or circular /
+    rectangular edges) centred on each other, distance= apart (flip=True: overlapping), lock_rotation. lock: a and b
+    components, fixed to each other. Cam and path mates are not exposed: CreateMate and AddMate5 with
+    a cam crashed SOLIDWORKS 2026, CreateMateData gives no path mate data."""
+    if kind in ADVANCED_MATES:
+        return _advanced_mate(model, a, b, kind, flip=flip, distance=distance, ratio=ratio, plane=plane,
+                              position=position, lock_rotation=lock_rotation, align=align,
+                              rest=dict(angle=angle, limits=limits, positioning_only=positioning_only,
+                                        pitch=pitch))
+    if plane is not None or position != "center":
+        raise ValueError("plane and position are for symmetric, width and slot mates")
     if kind in DATA_MATES:
         if pitch is None or not isinstance(pitch, (int, float)) or not math.isfinite(pitch) or pitch <= 0:
             raise ValueError(f"{kind} mate needs pitch > 0 (travel per revolution, m)")
@@ -451,7 +480,7 @@ def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0
     if pitch is not None:
         raise ValueError(f"pitch is for {' and '.join(DATA_MATES)} mates only")
     if kind not in MATES:
-        raise ValueError(f"unknown mate {kind!r}; one of {', '.join(list(MATES) + list(DATA_MATES))}")
+        raise ValueError(f"unknown mate {kind!r}; one of {', '.join(list(MATES) + list(DATA_MATES) + list(ADVANCED_MATES))}")
     if (kind == "gear") != (ratio is not None):
         raise ValueError("ratio=(teeth_a, teeth_b) is required for, and only for, a gear mate")
     if ratio is not None:
@@ -532,6 +561,254 @@ def _data_mate(model, asm, a, b, kind, flip, pitch):
     except BaseException:
         _delete(model, feature)
         raise
+    return feature
+
+
+_PAIRS = {"width", "hinge"}            # a and b are pairs of entities
+
+
+def _position(position, options):
+    """(constraint, value) for width / slot: 'center', 'free', ('distance', m), ('percent', 0..1)."""
+    center, free, dist, percent = options
+    if position == "center":
+        return center, None
+    if position == "free":
+        return free, None
+    if isinstance(position, tuple) and len(position) == 2 and position[0] in ("distance", "percent"):
+        value = position[1]
+        if not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("position value must be a finite number")
+        if position[0] == "percent" and not 0 <= value <= 1:
+            raise ValueError("percent position must be a fraction 0..1")
+        if position[0] == "distance" and value < 0:
+            raise ValueError("distance position must be >= 0 (flip=True measures from the other end)")
+        return (dist if position[0] == "distance" else percent), float(value)
+    raise ValueError("position must be 'center', 'free', ('distance', m) or ('percent', fraction)")
+
+
+def _advanced_mate(model, a, b, kind, *, flip, distance, ratio, plane, position, lock_rotation, align, rest):
+    """Width, slot, symmetric, hinge, linear coupler, universal joint, profile center and lock mates
+    through CreateMateData / CreateMate. Native details: width and hinge take entity arrays per role
+    (WidthSelection / TabSelection; EntitiesToMate indexed by swHingeMateEntityType_e); the linear
+    coupler takes one entity per MateEntity1/2 and measures relative to the assembly when no
+    reference component is given; ErrorStatus 1 is no error. A mate that leaves an error is removed."""
+    T = ADVANCED_MATES
+    if rest["angle"] or rest["limits"] is not None or rest["positioning_only"] or rest["pitch"] is not None:
+        raise ValueError(f"{kind} mate does not take angle, limits, positioning_only or pitch")
+    if (plane is not None) != (kind == "symmetric"):
+        raise ValueError("plane= is required for, and only for, a symmetric mate")
+    if position != "center" and kind not in ("width", "slot"):
+        raise ValueError("position is for width and slot mates")
+    if (ratio is not None) != (kind == "linear_coupler"):
+        raise ValueError("ratio=(a_travel, b_travel) is required for, and only for, a linear_coupler mate")
+    if ratio is not None and (len(ratio) != 2 or not all(
+            isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in ratio)):
+        raise ValueError("ratio must be two positive numbers")
+    if distance and kind != "profile_center":
+        raise ValueError(f"{kind} mate does not take distance")
+    if lock_rotation and kind != "profile_center":
+        raise ValueError("lock_rotation is for concentric and profile_center mates")
+    if flip and kind == "linear_coupler":
+        raise ValueError("linear_coupler: the native Reverse is stored but does not change the direction; "
+                         "pick the other edge direction instead")
+    if flip and kind not in ("profile_center", "width", "slot"):
+        raise ValueError(f"{kind} mate does not take flip")
+    if kind in _PAIRS:
+        if not (isinstance(a, (tuple, list)) and isinstance(b, (tuple, list)) and len(a) == 2 and len(b) == 2):
+            raise ValueError(f"{kind} mate: a and b must each be two entities")
+    elif a is None or b is None or isinstance(a, (tuple, list)) or isinstance(b, (tuple, list)):
+        raise ValueError(f"{kind} mate needs two single entities")
+    if kind in ("width", "slot"):
+        options = ((_c.swMateWidthOptions_e.swMateWidth_Centered, _c.swMateWidthOptions_e.swMateWidth_Free,
+                    _c.swMateWidthOptions_e.swMateWidth_Dimension, _c.swMateWidthOptions_e.swMateWidth_Percent)
+                   if kind == "width" else
+                   (_c.swSlotMateConstraintOptions_e.swSlotMateConstraintOption_Centered,
+                    _c.swSlotMateConstraintOptions_e.swSlotMateConstraintOption_Free,
+                    _c.swSlotMateConstraintOptions_e.swSlotMateConstraintOption_Distance,
+                    _c.swSlotMateConstraintOptions_e.swSlotMateConstraintOption_Percent))
+        constraint, value = _position(position, options)
+        if flip and value is None:
+            raise ValueError("flip applies to a distance or percent position")
+    from swpy.com import dispatch_array
+    asm = _assembly(model)
+    data = asm.CreateMateData(T[kind])
+    if data is None:
+        raise FeatureError(f"{kind} mate: no native mate data")
+    if kind == "width":
+        data.TabSelection = dispatch_array(list(a))
+        data.WidthSelection = dispatch_array(list(b))
+        data.ConstraintType = constraint
+        if constraint == options[2]:
+            data.DistanceFromEnd = value
+        elif constraint == options[3]:
+            data.PercentDistanceFromEnd = value * 100
+        data.FlipDimension = bool(flip)
+    elif kind == "slot":
+        data.EntitiesToMate = dispatch_array([a, b])
+        data.Constraint = constraint
+        if constraint == options[2]:
+            data.Distance = value
+        elif constraint == options[3]:
+            data.Percent = value * 100
+        data.FlipDirection = bool(flip)
+    elif kind == "symmetric":
+        data.EntitiesToMate = dispatch_array([a, b])
+        data.SymmetryPlane = plane
+    elif kind == "hinge":
+        role = _c.swHingeMateEntityType_e
+        data.set_EntitiesToMate(role.swHingeMateEntityType_Concentric, dispatch_array([a[0], b[0]]))
+        data.set_EntitiesToMate(role.swHingeMateEntityType_Coincident, dispatch_array([a[1], b[1]]))
+    elif kind == "linear_coupler":
+        data.MateEntity1, data.MateEntity2 = a, b
+        data.CouplerRatioNumerator, data.CouplerRatioDenominator = float(ratio[0]), float(ratio[1])
+    elif kind == "profile_center":
+        data.EntitiesToMate = dispatch_array([a, b])
+        data.OffsetDistance = float(distance)
+        data.FlipDimension = not flip       # native FlipDimension=False offsets into the other part
+        data.LockRotation = bool(lock_rotation)
+    else:                                   # universal_joint, lock
+        data.EntitiesToMate = dispatch_array([a, b])
+    if hasattr(data, "MateAlignment") and kind in ("slot", "symmetric", "hinge", "profile_center"):
+        data.MateAlignment = ALIGN[align]
+    feature = asm.CreateMate(data)
+    if feature is None:
+        raise FeatureError(f"{kind} mate failed: {_MATE_ERRORS.get(data.ErrorStatus, data.ErrorStatus)}")
+    model.doc.EditRebuild3()
+    code, warning = feature.GetErrorCode2()
+    if code and not warning:
+        _delete(model, feature)
+        raise FeatureError(f"{kind} mate failed: {_c.swFeatureError_e.name(code) or code}")
+    return feature
+
+
+# ------------------------------------------------------------------------------ component patterns
+
+def _seeds(components):
+    if hasattr(components, "interfaces"):
+        components = [components]
+    components = list(components or [])
+    if not components:
+        raise ValueError("no components to pattern")
+    return components
+
+
+def _component_feature(model, kind, selections, setup, what):
+    """Select (entity, mark) pairs, then CreateDefinition / CreateFeature: the local pattern data
+    take their references from the selection (marks as in the API help examples: seed components 1,
+    direction / axis / pattern feature 2, second direction 4, sketch 16); assigning them on the data
+    (D1Axis, SeedComponentArray) is ignored and CreateFeature returns None."""
+    from swpy.build import _select
+    _assembly(model)
+    doc = model.doc
+    doc.ClearSelection2(True)
+    try:
+        for i, (items, mark) in enumerate(selections):
+            items = list(items)
+            if _select(doc, items, append=i > 0, mark=mark) != len(items):
+                raise FeatureError(f"{what}: selection failed")
+        fm = doc.FeatureManager
+        data = fm.CreateDefinition(kind)
+        setup(data)
+        feature = fm.CreateFeature(data)
+    finally:
+        doc.ClearSelection2(True)
+    if feature is None:
+        raise FeatureError(f"{what} failed")
+    doc.EditRebuild3()
+    return feature
+
+
+def component_linear_pattern(model, components, direction, count, spacing, *, reverse=False,
+                             direction2=None, count2=1, spacing2=0.0, reverse2=False):
+    """Linear pattern of components along an edge or axis (counts include the seed), optionally in
+    a second direction."""
+    if not isinstance(count, int) or count < (1 if direction2 is not None else 2) or not spacing > 0:
+        raise ValueError("component pattern needs count >= 2 (1 with direction2) and positive spacing")
+    if direction2 is None and (count2 != 1 or spacing2 or reverse2):
+        raise ValueError("second direction options require direction2")
+    if direction2 is not None and (not isinstance(count2, int) or count2 < 2 or not spacing2 > 0):
+        raise ValueError("second direction requires count2 >= 2 and positive spacing2")
+    seeds = _seeds(components)
+    selections = [([direction], 2)] + ([([direction2], 4)] if direction2 is not None else []) + [(seeds, 1)]
+
+    def setup(d):
+        d.D1Spacing, d.D1TotalInstances, d.D1ReverseDirection = float(spacing), count, bool(reverse)
+        d.D2Spacing = float(spacing2) if direction2 is not None else 0.01
+        d.D2TotalInstances, d.D2ReverseDirection = count2, bool(reverse2)
+    return _component_feature(model, _c.swFeatureNameID_e.swFmLocalLPattern, selections, setup,
+                              "component linear pattern")
+
+
+def component_circular_pattern(model, components, axis, count, angle=None, *, equal_spacing=True,
+                               reverse=False):
+    """Circular pattern of components about an axis, cylindrical face or circular edge. angle: the
+    total angle over which count instances (seed included) are spaced equally (default: the full
+    circle), or with equal_spacing=False the angle between neighbours. The native EqualSpacing
+    always spreads over 360 degrees whatever Spacing says, so a partial total is set as its
+    increment angle / (count - 1)."""
+    if not isinstance(count, int) or count < 2:
+        raise ValueError("component circular pattern needs count >= 2")
+    if angle is not None and not (isinstance(angle, (int, float)) and 0 < angle <= 2 * math.pi):
+        raise ValueError("angle must be in (0, 2 pi]")
+    if not equal_spacing and angle is None:
+        raise ValueError("incremental spacing needs an explicit angle")
+    if not equal_spacing and angle * (count - 1) > 2 * math.pi + 1e-12:
+        raise ValueError("instances would overlap after a full turn")
+    full = equal_spacing and (angle is None or abs(angle - 2 * math.pi) < 1e-12)
+
+    def setup(d):
+        d.TotalInstances, d.ReverseDirection = count, bool(reverse)
+        d.EqualSpacing = full
+        d.Spacing = 2 * math.pi if full else (angle / (count - 1) if equal_spacing else float(angle))
+    return _component_feature(model, _c.swFeatureNameID_e.swFmLocalCirPattern,
+                              [([axis], 2), (_seeds(components), 1)], setup, "component circular pattern")
+
+
+def component_feature_pattern(model, components, pattern):
+    """Pattern components the way a part's feature pattern repeats its seed (pattern-driven): pattern
+    is the pattern feature as seen through its component (component.FeatureByName('LPattern1'))."""
+    if pattern is None:
+        raise ValueError("pattern feature required")
+    return _component_feature(model, _c.swFeatureNameID_e.swFmDerivedLPattern,
+                              [(_seeds(components), 1), ([pattern], 2)], lambda d: None,
+                              "component feature pattern")
+
+
+_SKETCH_REFERENCE = {"center": _c.swLocalSketchPatternReferencePoint_e.swLocalSketchPatternBoundingBoxCenter,
+                     "origin": _c.swLocalSketchPatternReferencePoint_e.swLocalSketchPatternComponentOrigin}
+
+
+def component_sketch_pattern(model, components, sketch, *, reference="center"):
+    """One copy of the components at every point of an assembly sketch; reference 'center' (the
+    seed's bounding box centre) or 'origin' (its origin) goes onto the points."""
+    if reference not in _SKETCH_REFERENCE:
+        raise ValueError(f"reference must be one of {', '.join(_SKETCH_REFERENCE)}")
+    feature = getattr(sketch, "feature", sketch)
+    if feature is None:
+        raise ValueError("close the sketch first")
+
+    def setup(d):
+        d.ReferencePoint = _SKETCH_REFERENCE[reference]
+    return _component_feature(model, _c.swFeatureNameID_e.swFmLocalSketchPattern,
+                              [(_seeds(components), 1), ([feature], 16)], setup, "component sketch pattern")
+
+
+def mirror_components(model, components, plane):
+    """Mirror copies of components about a plane (same parts, mirrored positions; no opposite-hand
+    versions, which would write new files)."""
+    seeds = _seeds(components)
+    if plane is None:
+        raise ValueError("mirror plane required")
+    from swpy.com import dispatch_array
+    _assembly(model)
+    fm = model.doc.FeatureManager
+    data = fm.CreateDefinition(_c.swFeatureNameID_e.swFmMirrorComponent)
+    data.MirrorPlane = plane
+    data.ComponentsToInstanceAlignToComponentOrigin = dispatch_array(seeds)
+    feature = fm.CreateFeature(data)
+    if feature is None:
+        raise FeatureError("mirror components failed")
+    model.doc.EditRebuild3()
     return feature
 
 

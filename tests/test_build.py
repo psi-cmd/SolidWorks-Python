@@ -2736,6 +2736,211 @@ def test_rack_pinion_mate_travel(r):
     assert plain["travel"] == pytest.approx(-flipped["travel"], abs=1e-9)
 
 
+
+ADV = MECH + """
+def adv_part(name, build):
+    path = os.path.join(out, 'adv_' + name + '.SLDPRT')
+    if not os.path.exists(path):
+        p = Model.new_part(units='mm')
+        build(p)
+        p.save(path)
+        p.close()
+    return path
+def _blk(p):
+    with p.sketch(p.planes.front) as s: s.rect((0,0), 20*mm, 10*mm)
+    p.extrude(s, 10*mm)
+def _grv(p):
+    with p.sketch(p.planes.front) as s: s.rect((0,0), 60*mm, 40*mm)
+    p.extrude(s, 10*mm)
+    with p.sketch(p.planes.front) as s: s.corner_rect((-15*mm,-5*mm),(15*mm,25*mm))
+    p.cut(s)
+def _pin(p):
+    with p.sketch(p.planes.front) as s: s.circle((0,0), 5*mm)
+    p.extrude(s, 20*mm)
+def _slotp(p):
+    with p.sketch(p.planes.front) as s: s.rect((0,0), 80*mm, 30*mm)
+    p.extrude(s, 5*mm)
+    with p.sketch(p.planes.front) as s: s.slot((-20*mm,0),(20*mm,0), 10*mm)
+    p.cut(s)
+def _ring(p):
+    with p.sketch(p.planes.front) as s: s.circle((0,0), 20*mm); s.circle((0,0), 5*mm)
+    p.extrude(s, 5*mm)
+def _holep(p):
+    with p.sketch(p.planes.front) as s: s.corner_rect((-60*mm,-10*mm),(60*mm,10*mm))
+    p.extrude(s, 5*mm)
+    with p.sketch(p.planes.front) as s: s.circle((0,0), 5*mm)
+    h = p.cut(s)
+    xe = [e for e in p.edges if e.GetCurve().IsLine() and abs(abs(e.GetCurve().LineParams[3])-1)<1e-9][0]
+    p.linear_pattern([h], xe, 3, 25*mm)
+PARTS = {n: adv_part(n, f) for n, f in dict(blk=_blk, grv=_grv, pin=_pin, slotp=_slotp, ring=_ring, holep=_holep).items()}
+def own(a, comp, pred):
+    return [f for f in a.faces if f.GetComponent() == comp and pred(f)]
+def bbox(c):
+    return [round(x / mm, 6) for x in c.GetBox(False, False)]
+"""
+
+
+@pytest.mark.parametrize("position,flip,x_range", [
+    ("center", False, [-10, 10]), ("free", False, [-7, 13]), (("distance", .002), False, [-13, 7]),
+    (("distance", .002), True, [-7, 13]), (("percent", .25), False, [-12.5, 7.5])])
+def test_width_mate(r, position, flip, x_range):
+    """A 20 mm block between the 30 mm groove of a U part (inner faces x = +-15), inserted 3 mm off
+    centre: centred; free keeps it where it is inside the groove; 2 mm from one end (flip: the other);
+    25 % of the 10 mm travel from the -x end."""
+    r(ADV + "a=mech_asm()\ng=a.add_component(PARTS['grv'])\nb=a.add_component(PARTS['blk'],(0.003,0.03,0.02))\n"
+      "side=lambda f: f.GetSurface().IsPlane() and abs(abs(f.Normal[0])-1)<1e-9\n"
+      "tab=own(a,b,side)\nwid=own(a,g,lambda f: side(f) and f.GetArea()<4e-4)\n"
+      f"m=a.mate(tab,wid,'width',position={position!r},flip={flip})\n"
+      "got=[m.GetTypeName2(),bbox(b)[0],bbox(b)[3],len(tab),len(wid)]")
+    assert r("got") == ["MateWidth", pytest.approx(x_range[0], abs=1e-6), pytest.approx(x_range[1], abs=1e-6), 2, 2]
+
+
+@pytest.mark.parametrize("position,flip,x", [
+    ("center", False, 0), ("free", False, 10), (("distance", .005), False, 15), (("distance", .005), True, -15),
+    (("percent", .25), False, 10)])
+def test_slot_mate(r, position, flip, x):
+    """A R5 pin in a 40 mm straight slot (arc centres x = +-20) of a plate, inserted at x = 10: slot
+    centre; free leaves it at 10; 5 mm from the +x end (flip: the -x end); 25 % from the +x end."""
+    r(ADV + "a=mech_asm()\nsp=a.add_component(PARTS['slotp'])\np=a.add_component(PARTS['pin'],(0.01,0.02,0.01))\n"
+      "cyl_=lambda c: own(a,c,lambda f: f.GetSurface().IsCylinder())[0]\n"
+      f"m=a.mate(cyl_(sp),cyl_(p),'slot',position={position!r},flip={flip})\n"
+      "b=bbox(p)\ngot=[m.GetTypeName2(),(b[0]+b[3])/2,(b[1]+b[4])/2]")
+    assert r("got") == ["MateSlot", pytest.approx(x, abs=1e-6), pytest.approx(0, abs=1e-6)]
+
+
+def test_symmetric_hinge_lock_mates(r):
+    """symmetric: the -x face of one block and the +x face of another mirror about the right plane
+    (x = +-20); hinge: a ring's bore on a pin's axis with their -z faces coincident; lock: a locked
+    block does not move, and a distance mate asking it to move over-defines the assembly."""
+    r(ADV + "a=mech_asm()\nb1=a.add_component(PARTS['blk'],(0.03,0,0))\nb2=a.add_component(PARTS['blk'],(-0.05,0.01,0))\n"
+      "m=a.mate(own(a,b1,lambda f: abs(f.Normal[0]+1)<1e-9)[0],own(a,b2,lambda f: abs(f.Normal[0]-1)<1e-9)[0],"
+      "'symmetric',plane=a.planes.right)\nsym=[m.GetTypeName2(),bbox(b1)[0],bbox(b2)[3]]\n"
+      "h=mech_asm()\np=h.add_component(PARTS['pin'])\nrg=h.add_component(PARTS['ring'],(0.03,0.01,0.03))\n"
+      "bore=own(h,rg,lambda f: f.GetSurface().IsCylinder() and abs(f.GetSurface().CylinderParams[6]-.005)<1e-9)[0]\n"
+      "m=h.mate((own(h,p,lambda f: f.GetSurface().IsCylinder())[0],own(h,p,lambda f: abs(f.Normal[2]+1)<1e-9)[0]),"
+      "(bore,own(h,rg,lambda f: abs(f.Normal[2]+1)<1e-9)[0]),'hinge')\n"
+      "hinge=[m.GetTypeName2(),bbox(p),bbox(rg)]\n"
+      "k=mech_asm()\nk1=k.add_component(PARTS['blk'])\nk2=k.add_component(PARTS['blk'],(0.004,0.003,0.05))\n"
+      "m=k.mate(k1,k2,'lock')\nbefore=bbox(k2)\n"
+      "try:\n    k.mate(k.component_planes(k2).front,k.planes.front,'distance',distance=0.2)\n    err=None\n"
+      "except FeatureError as e:\n    err=str(e)\nlock=[m.GetTypeName2(),bbox(k2)==before,err]")
+    assert r("sym") == ["MateSymmetric", pytest.approx(20, abs=1e-6), pytest.approx(-20, abs=1e-6)]
+    kind, pin, ring = r("hinge")
+    assert kind == "MateHinge" and ring[2] == pytest.approx(pin[2], abs=1e-6)
+    assert (ring[0] + ring[3]) / 2 == pytest.approx((pin[0] + pin[3]) / 2, abs=1e-6)
+    assert (ring[1] + ring[4]) / 2 == pytest.approx((pin[1] + pin[4]) / 2, abs=1e-6)
+    kind, same, err = r("lock")
+    assert kind == "MateLock" and same is True and "OverDefinedAssembly" in err
+
+
+@pytest.mark.parametrize("distance,flip,z", [(0, False, [5, 15]), (.003, False, [8, 18]), (.003, True, [2, 12])])
+def test_profile_center_mate(r, distance, flip, z):
+    """The bottom face of a 20 x 10 block centred on the top face (z 5) of another: touching, 3 mm
+    apart, or with flip 3 mm overlapping (native FlipDimension is the other way round)."""
+    r(ADV + "a=mech_asm()\nb1=a.add_component(PARTS['blk'])\nb2=a.add_component(PARTS['blk'],(0.004,0.003,0.05))\n"
+      f"m=a.mate(own(a,b1,lambda f: abs(f.Normal[2]-1)<1e-9)[0],own(a,b2,lambda f: abs(f.Normal[2]+1)<1e-9)[0],"
+      f"'profile_center',distance={distance},flip={flip})\ngot=[m.GetTypeName2(),bbox(b1),bbox(b2)]")
+    kind, below, above = r("got")
+    assert kind == "MateProfileCenter" and below[5] == pytest.approx(5, abs=1e-6)
+    assert above == pytest.approx([below[0], below[1], z[0], below[3], below[4], z[1]], abs=1e-6)
+
+
+@pytest.mark.parametrize("ratio,moves", [((1, 2), 2), ((2, 1), .5)])
+def test_linear_coupler_mate(r, ratio, moves):
+    """Two blocks sliding along x (top plane at a distance, front planes coincident) coupled through
+    their x edges: driving the first 10 mm moves the second ratio[1] / ratio[0] as far."""
+    r(ADV + "a=mech_asm()\ng=a.add_component(PARTS['grv'])\ns1=a.add_component(PARTS['blk'],(0,0.05,0))\n"
+      "s2=a.add_component(PARTS['blk'],(0,0.08,0))\nC=a.component_planes\n"
+      "for s_,d in ((s1,.05),(s2,.08)):\n    a.mate(C(s_).top,a.planes.top,'distance',distance=d)\n"
+      "    a.mate(C(s_).front,a.planes.front,'coincident')\n"
+      "edge=lambda c: [x for x in a.edges if x.GetComponent()==c and x.GetCurve().IsLine() and abs(abs(x.GetCurve().LineParams[3])-1)<1e-9][0]\n"
+      f"m=a.mate(edge(s1),edge(s2),'linear_coupler',ratio={ratio})\n"
+      "res=a.drive((C(s1).right,a.planes.right),by=0.01,track=[s1,s2])\n"
+      "got=[m.GetTypeName2(),res['complete'],moved(res,s1,9),moved(res,s2,9)]")
+    kind, complete, m1, m2 = r("got")
+    assert kind == "MateLinearCoupler" and complete is True
+    assert abs(m1) == pytest.approx(.01, abs=1e-9) and m2 == pytest.approx(moves * m1, abs=1e-9)
+
+
+def test_universal_joint_mate(r):
+    """Two pins turning in two locked rings, joined by a universal joint: turning the first 30
+    degrees turns the second 30 degrees, no mate errors."""
+    r(ADV + "a=mech_asm()\nr1=a.add_component(PARTS['ring'])\nr2=a.add_component(PARTS['ring'],(0,0,0.06))\n"
+      "p1=a.add_component(PARTS['pin'],(0,0,0.02))\np2=a.add_component(PARTS['pin'],(0,0,0.03))\nC=a.component_planes\n"
+      "a.mate(r1,r2,'lock')\n"
+      "bore=lambda c: own(a,c,lambda f: f.GetSurface().IsCylinder() and abs(f.GetSurface().CylinderParams[6]-.005)<1e-9)[0]\n"
+      "shaft=lambda c: own(a,c,lambda f: f.GetSurface().IsCylinder())[0]\n"
+      "for p_,r_ in ((p1,r1),(p2,r2)):\n    a.mate(shaft(p_),bore(r_),'concentric')\n"
+      "a.mate(C(p1).front,C(r1).front,'coincident')\n"
+      "m=a.mate(shaft(p1),shaft(p2),'universal_joint')\n"
+      "res=a.drive((C(p1).right,C(r1).top),by=-math.radians(30),track=[p1,p2])\n"
+      "got=[m.GetTypeName2(),res['complete'],turned(res,p1),turned(res,p2),[x.Name for x in a.mates() if x.GetErrorCode2()[0]]]")
+    kind, complete, t1, t2, errors = r("got")
+    assert kind == "MateUniversalJoint" and complete is True and errors == []
+    assert t1 == pytest.approx(30, abs=1e-6) and t2 == pytest.approx(30, abs=1e-6)
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_component_linear_pattern(r, second):
+    """A 20 x 10 x 10 block above a U part, patterned 3 x 25 mm along the U's x edge; with a second
+    direction (its z edge) 2 x 3 x 30 mm. The copies are the same part, offset by the spacings."""
+    call = ("'lin',3,.025" if not second else "'lin',2,.025,direction2=line(2),count2=2,spacing2=.03")
+    r(ADV + "a=mech_asm()\ng=a.add_component(PARTS['grv'])\nb=a.add_component(PARTS['blk'],(0,0.03,0.02))\n"
+      "line=lambda i: [e for e in a.edges if e.GetComponent()==g and e.GetCurve().IsLine() and abs(abs(e.GetCurve().LineParams[3+i])-1)<1e-9][0]\n"
+      f"f=a.component_linear_pattern(b,line(0),{call.split(',',1)[1]})\n"
+      "boxes=sorted(bbox(c)[0:3:2] for c in a.components() if c.Name2.startswith('adv_blk'))\n"
+      "got=[f.GetTypeName2(),boxes,len(a.bom())]")
+    kind, boxes, rows = r("got")
+    expected = [[-10, 15], [15, 15], [40, 15]] if not second else [[-10, 15], [-10, 45], [15, 15], [15, 45]]
+    assert kind == "LocalLPattern" and rows == 2
+    assert sum(boxes, []) == pytest.approx(sum(expected, []), abs=1e-6)
+
+
+@pytest.mark.parametrize("angle,equal,expected", [
+    (None, True, [-90, 0, 90, 180]), (math.pi, True, [-180, -120, -60, 0]),
+    (math.radians(30), False, [-90, -60, -30, 0])])
+def test_component_circular_pattern(r, angle, equal, expected):
+    """A block at x = 30 patterned 4 times about a ring's bore (it turns clockwise seen from +z):
+    over the full circle (90 degrees apart); over 180 degrees (60 apart; the native EqualSpacing
+    ignores a partial total); 30 degrees apart. Angles of the block centres about z."""
+    r(ADV + "a=mech_asm()\nrg=a.add_component(PARTS['ring'])\nb=a.add_component(PARTS['blk'],(0.03,0,0.02))\n"
+      "bore=own(a,rg,lambda f: f.GetSurface().IsCylinder() and abs(f.GetSurface().CylinderParams[6]-.005)<1e-9)[0]\n"
+      f"f=a.component_circular_pattern(b,bore,4,{angle},equal_spacing={equal})\n"
+      "def ang(c):\n    bb=c.GetBox(False,False)\n    return math.degrees(math.atan2((bb[1]+bb[4])/2,(bb[0]+bb[3])/2))\n"
+      "got=[f.GetTypeName2(),sorted(ang(c) for c in a.components() if c.Name2.startswith('adv_blk'))]")
+    kind, angles = r("got")
+    assert kind == "LocalCirPattern"
+    unit = lambda xs: sorted((round(math.cos(math.radians(x)), 6), round(math.sin(math.radians(x)), 6)) for x in xs)
+    assert unit(angles) == unit(expected)
+
+
+def test_component_feature_sketch_mirror(r):
+    """Pattern-driven: a pin concentric with the first of three patterned holes is copied into the
+    other two (pin axes on the hole axes). Sketch-driven: a block's box centre goes onto two sketch
+    points. Mirror: a block at x 20..40 is copied to x -40..-20 about the right plane."""
+    r(ADV + "a=mech_asm()\nh=a.add_component(PARTS['holep'])\np=a.add_component(PARTS['pin'],(0,0,0.02))\n"
+      "holes=own(a,h,lambda f: f.GetSurface().IsCylinder())\n"
+      "a.mate(own(a,p,lambda f: f.GetSurface().IsCylinder())[0],holes[0],'concentric')\n"
+      "f=a.component_feature_pattern(p,h.FeatureByName('LPattern1'))\n"
+      "axes=lambda fs: sorted(round(x.GetSurface().CylinderParams[0]/mm,6) for x in fs)\n"
+      "pins=[c for c in a.components() if c.Name2.startswith('adv_pin')]\n"
+      "derived=[f.GetTypeName2(),axes(holes),sorted(round((c.GetBox(False,False)[0]+c.GetBox(False,False)[3])/2/mm,6) for c in pins)]\n"
+      "k=mech_asm()\ng=k.add_component(PARTS['grv'])\nb=k.add_component(PARTS['blk'],(0,0.03,0.02))\n"
+      "with k.sketch(k.planes.front) as s:\n    s.point((0.02,0.01))\n    s.point((0.05,0.01))\n"
+      "f=k.component_sketch_pattern(b,s)\n"
+      "centre=lambda c: [round((c.GetBox(False,False)[i]+c.GetBox(False,False)[i+3])/2/mm,6) for i in (0,1)]\n"
+      "sketch=[f.GetTypeName2(),sorted(centre(c) for c in k.components() if c.Name2.startswith('adv_blk') and c.Name2!=b.Name2)]\n"
+      "m=mech_asm()\ng=m.add_component(PARTS['grv'])\nb=m.add_component(PARTS['blk'],(0.03,0.01,0.02))\n"
+      "f=m.mirror_components(b,m.planes.right)\n"
+      "mirror=[f.GetTypeName2(),sorted(bbox(c) for c in m.components() if c.Name2.startswith('adv_blk'))]")
+    kind, holes, pins = r("derived")
+    assert kind == "DerivedLPattern" and len(holes) == 3 and pins == pytest.approx(holes, abs=1e-6)
+    kind, centres = r("sketch")
+    assert kind == "LocalSketchPattern" and sum(centres, []) == pytest.approx([20, 10, 50, 10], abs=1e-6)
+    kind, boxes = r("mirror")
+    assert kind == "MirrorCompFeat"
+    assert sum(boxes, []) == pytest.approx([-40, 5, 15, -20, 15, 25, 20, 5, 15, 40, 15, 25], abs=1e-6)
+
 def swconst_value(r, name):
     return r(f"swconst.{name}")
 

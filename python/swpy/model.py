@@ -1166,13 +1166,16 @@ class Model:
         return assembly.component_planes(component)
 
     def mate(self, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
-             limits=None, positioning_only=False, lock_rotation=False, ratio=None, pitch=None) -> "IMate2 | None":
+             limits=None, positioning_only=False, lock_rotation=False, ratio=None, pitch=None, plane=None,
+             position="center") -> "IMate2 | None":
         """Mate two entities: coincident, concentric, parallel, perpendicular, tangent, distance, angle,
-        gear (ratio=(teeth_a, teeth_b)), screw and rack_pinion (pitch=travel per revolution)."""
+        gear (ratio=(teeth_a, teeth_b)), screw and rack_pinion (pitch=travel per revolution); width
+        and slot (position=), symmetric (plane=), hinge, linear_coupler (ratio=), universal_joint,
+        profile_center and lock. See swpy.assembly.mate."""
         from swpy import assembly
         return assembly.mate(self, a, b, kind, align, flip, distance, angle, limits=limits,
                              positioning_only=positioning_only, lock_rotation=lock_rotation, ratio=ratio,
-                             pitch=pitch)
+                             pitch=pitch, plane=plane, position=position)
 
     def drive(self, driver, to=None, *, by=None, step=None, track=()) -> dict:
         """Move a mechanism by stepping a distance or angle mate (or a temporary one between a pair of
@@ -1180,6 +1183,37 @@ class Model:
         swpy.assembly.drive."""
         from swpy import assembly
         return assembly.drive(self, driver, to, by=by, step=step, track=track)
+
+    def component_linear_pattern(self, components, direction, count, spacing, *, reverse=False,
+                                 direction2=None, count2=1, spacing2=0.0, reverse2=False) -> "IFeature":
+        """Assembly: linear pattern of components along an edge or axis (counts include the seed)."""
+        from swpy import assembly
+        return assembly.component_linear_pattern(self, components, direction, count, spacing, reverse=reverse,
+                                                 direction2=direction2, count2=count2, spacing2=spacing2,
+                                                 reverse2=reverse2)
+
+    def component_circular_pattern(self, components, axis, count, angle=None, *, equal_spacing=True,
+                                   reverse=False) -> "IFeature":
+        """Assembly: circular pattern of components (angle: total, default the full circle; or the
+        step with equal_spacing=False)."""
+        from swpy import assembly
+        return assembly.component_circular_pattern(self, components, axis, count, angle,
+                                                   equal_spacing=equal_spacing, reverse=reverse)
+
+    def component_feature_pattern(self, components, pattern) -> "IFeature":
+        """Assembly: pattern components like a part's pattern feature (pattern-driven)."""
+        from swpy import assembly
+        return assembly.component_feature_pattern(self, components, pattern)
+
+    def component_sketch_pattern(self, components, sketch, *, reference="center") -> "IFeature":
+        """Assembly: a copy of the components at every point of an assembly sketch."""
+        from swpy import assembly
+        return assembly.component_sketch_pattern(self, components, sketch, reference=reference)
+
+    def mirror_components(self, components, plane) -> "IFeature":
+        """Assembly: mirrored copies of components about a plane."""
+        from swpy import assembly
+        return assembly.mirror_components(self, components, plane)
 
     def mates(self) -> list:
         """Mate features of an assembly (IFeature; GetTypeName2() is 'MateCoincident', ...)."""
