@@ -300,6 +300,37 @@ the model and returns the What's Wrong list, one dict per feature with an error 
 print(plate.problems())                                # []
 ```
 
+### Sheet metal
+
+After `base_flange`, the sheet-metal features work on the part's edges and faces (lengths in m,
+angles in rad; each returns its feature):
+
+```python
+part.base_flange(sketch, 2*mm, 1*mm)                    # 60 x 40 plate, t 2, R1
+part.edge_flange(top_edge, 15*mm)                       # 90 deg up; 15 from the outer virtual sharp
+part.edge_flange([e1, e2], 15*mm, length_from="inner", position="outside")
+part.hem(edge, "open", length=6*mm, gap=1*mm)           # or "closed", "tear_drop", "rolled"
+part.sketched_bend(line_sketch, fixed=(50*mm, 20*mm, 0))   # the side holding the point stays
+part.break_corner(corner_edges, 5*mm, "chamfer")
+part.flatten(); print(part.flattened); part.flatten(False)
+part.save(path); part.export_flat_pattern(path_dxf)     # outline + bend lines
+```
+
+- **Length and position.** `length_from="outer"` measures to the outer virtual sharp (a 90° flange
+  on a t 2 plate ends `length - t` above the face), `"inner"` to the inner one, `"tangent"` to the
+  bend tangent. `position="inside"` keeps the flange's outer face on the edge, `"outside"` moves it out
+  by t, `"bend_outside"` by t + r. One feature on several edges measures from the inner sharp only
+  (SOLIDWORKS sizes the edges after the first from their profiles): other references are refused.
+- **Miter flange** takes an open profile drawn on a plane normal to the first edge at its end.
+- **Sketched bend**: SOLIDWORKS takes the fixed side from where the face is picked, so `fixed` is a
+  point on the face; a point off the faces is refused.
+- **Convert** (`convert_to_sheet_metal(face, t, r, bend_edges=...)`) keeps the fixed face as the base and
+  turns the faces at the bend edges into flanges, ripped where they meet.
+- **Lofted bend** joins two open profiles on parallel planes, `formed=True` smooth or bent with
+  `bends` bend lines.
+- Not wrapped: the double hem (the native call fails), hem `reverse` (no effect), jogs, closed corners
+  and gussets (use the raw API).
+
 ## Saving and exporting
 
 ```python live

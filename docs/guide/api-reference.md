@@ -80,6 +80,15 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `rib(sketch, thickness, *, both=True, reverse=False, reverse_material=None, normal=False)` | Native rib from an open sketch. `reverse_material=None` picks the material side that meets the body (native side first); `True`/`False` force one side |
 | `thin_extrude(sketch, depth=None, thickness=None, *, cut=False, reverse=False, merge=True, wall="center", thickness2=None, both=False, depth2=None, draft=0., draft2=None, until=None, offset=0., translate=False, end="surface", until2=None, direction=None, start=None, start_offset=0., bodies=None, cap_ends=None, corner_radius=None, end2="surface", offset2=0., translate2=False)` | Thin-wall extrusion or cut; `depth` and total wall `thickness` (required) in m. `wall`: `"center"` (symmetric), `"one_side"`, `"opposite"`, `"two_side"` (`thickness` / `thickness2` on each side). End conditions, draft, start and scope as in `extrude`; a thin cut goes against the sketch normal unless `reverse`. `cap_ends` closes a closed profile's ends, `corner_radius` rounds an open profile's corners; `merge=False` is boss-only |
 | `base_flange(sketch, thickness, bend_radius, *, k_factor=0.5, symmetric=False, reverse=False, depth=None, bend_allowance=None, bend_deduction=None, reverse_thickness=False)` | Sheet-metal base flange (lengths in m, dimensionless K-factor). Open profiles require `depth`; `reverse_thickness` flips the side of the sketch the material lies on; an explicit bend allowance or deduction replaces the K-factor calculation |
+| `edge_flange(edges, length, angle=pi/2, *, length_from="outer", position="inside", bend_radius=None)` | Edge flange on straight sheet-metal edges, one profile each. `length_from`: `"outer"` / `"inner"` virtual sharp or bend `"tangent"` (several edges: `"inner"` only); `position`: `"inside"`, `"outside"`, `"bend_outside"`; `bend_radius=None` takes the sheet-metal default |
+| `miter_flange(sketch, edges, *, position="inside", bend_radius=None, gap=0.1e-3)` | Miter flange: an open profile on a plane normal to the first edge at its end, run along the edges; `gap` is the rip gap |
+| `hem(edges, kind="open", *, length=None, gap=None, angle=None, radius=None, outside=False)` | Hem: `"open"` (length, gap), `"closed"` (length), `"tear_drop"` / `"rolled"` (angle, radius) |
+| `sketched_bend(sketch, fixed, angle=pi/2, *, position="inside", reverse=False, bend_radius=None)` | Bend along sketch lines on a sheet-metal face; `fixed` is a point (x, y, z) on the side that stays; `position` also takes `"centerline"` |
+| `lofted_bend(profiles, thickness, *, formed=True, bends=4)` | Lofted bend between two open profiles on parallel planes: formed, or bent with `bends` bend lines per segment |
+| `convert_to_sheet_metal(fixed_face, thickness, bend_radius, *, bend_edges=(), gap=0.1e-3, keep_body=False)` | Turn a solid into sheet metal: `fixed_face` is the base, the faces at `bend_edges` become flanges |
+| `break_corner(edges, distance, kind="fillet")` | Fillet or `"chamfer"` sheet-metal corner edges through the thickness |
+| `flattened` / `flatten(flat=True)` | Whether the flat pattern shows; unsuppress the Flat-Pattern (`flat=False` folds back) |
+| `export_flat_pattern(path, *, bend_lines=True)` | Flat pattern to `.dxf` / `.dwg` (the part must be saved); returns the path |
 | `helix(sketch, pitch=None, revolutions=None, *, clockwise=True, reverse=False, start_angle=0.0, taper=0.0, outward=False, height=None, spiral=False)` | Helix or spiral: give two of `pitch` / `height` (m) and `revolutions`; angles in rad |
 | `variable_helix(sketch, first_pitch, first_diameter, regions, *, clockwise=True, reverse=False, start_angle=0.0)` | Variable-pitch helix; `regions` are cumulative `(height, diameter, revolutions)` tuples, lengths in m |
 | `mirror(features, plane, merge=True, geometry=False, *, knit=False)` | Mirror features, or bodies (`merge` joins copies touching the plane, `knit` joins sheets), about a plane |
@@ -428,6 +437,14 @@ or `"assembly"`), `open_doc(path, *, configuration=None, read_only=False)`, `act
 `set_material(model, name, *, database=None, configuration=None)` and `materials(database=None)`
 (read from the `.sldmat` files SOLIDWORKS lists, read-only). `UNITS` maps the unit names to
 `swUnitSystem_e` values.
+
+## swpy.sheetmetal
+The implementations behind the `Model` sheet-metal methods (`edge_flange`, `miter_flange`, `hem`,
+`sketched_bend`, `lofted_bend`, `convert_to_sheet_metal`, `break_corner`, `flattened`, `flatten`,
+`export_flat_pattern`) as functions taking the model first. `POSITIONS` maps `"inside"`,
+`"outside"`, `"bend_outside"` to `swFlangePositionTypes_e`, `LENGTH_FROM` the length references to
+`swFlangeDimTypes_e`, `HEMS` the hem kinds to `(swHemTypes_e, required arguments)`, `CORNERS` the
+break-corner kinds to `swBreakCornerTypes_e`.
 
 ## swpy.analysis
 

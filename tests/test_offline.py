@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from swpy import assembly, build, documents, geometry, props, units  # noqa: E402  (import without SOLIDWORKS)
+from swpy import assembly, build, documents, geometry, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
 from swpy import swconst as c                            # noqa: E402
 
 T = c.swCustomInfoType_e
@@ -453,6 +453,50 @@ def test_toolbox_values_follow_the_database():
     (lambda: build.delete_features(Untouchable(), []), ValueError),
 ])
 def test_document_arguments_rejected(call, error):
+    with pytest.raises(error):
+        call()
+
+
+class FakeEdge:
+    interfaces = ("IEdge",)
+
+    def __getattr__(self, name):
+        raise AssertionError(f"native access ({name!r}) before argument validation")
+
+
+E = FakeEdge()
+
+
+# ------------------------------------------------------------------ sheet metal
+@pytest.mark.parametrize("call,error", [
+    (lambda: sheetmetal.edge_flange(Untouchable(), [], 0.01), ValueError),
+    (lambda: sheetmetal.edge_flange(Untouchable(), ["edge"], 0.01), TypeError),
+    (lambda: sheetmetal.edge_flange(Untouchable(), E, 0), ValueError),
+    (lambda: sheetmetal.edge_flange(Untouchable(), E, 0.01, math.pi), ValueError),
+    (lambda: sheetmetal.edge_flange(Untouchable(), E, 0.01, length_from="virtual"), ValueError),
+    (lambda: sheetmetal.edge_flange(Untouchable(), E, 0.01, position="center"), ValueError),
+    (lambda: sheetmetal.edge_flange(Untouchable(), E, 0.01, bend_radius=0), ValueError),
+    (lambda: sheetmetal.edge_flange(Untouchable(), [E, FakeEdge()], 0.01), ValueError),       # not 'inner'
+    (lambda: sheetmetal.miter_flange(Untouchable(), None, E, gap=-1e-3), ValueError),
+    (lambda: sheetmetal.miter_flange(Untouchable(), None, E, position="bend_sharp"), ValueError),
+    (lambda: sheetmetal.hem(Untouchable(), E, "double", length=0.006), ValueError),
+    (lambda: sheetmetal.hem(Untouchable(), E, "open", length=0.006), ValueError),             # gap missing
+    (lambda: sheetmetal.hem(Untouchable(), E, "closed", length=0.006, gap=0.001), ValueError),
+    (lambda: sheetmetal.hem(Untouchable(), E, "rolled", angle=7.0, radius=0.002), ValueError),
+    (lambda: sheetmetal.hem(Untouchable(), E, "tear_drop", angle=3.5, radius=-0.002), ValueError),
+    (lambda: sheetmetal.sketched_bend(Untouchable(), None, (0, 0)), ValueError),
+    (lambda: sheetmetal.sketched_bend(Untouchable(), None, (0, 0, 0), 0), ValueError),
+    (lambda: sheetmetal.sketched_bend(Untouchable(), None, (0, 0, 0), position="sharp"), ValueError),
+    (lambda: sheetmetal.lofted_bend(Untouchable(), [None], 0.001), ValueError),
+    (lambda: sheetmetal.lofted_bend(Untouchable(), [None, None], 0), ValueError),
+    (lambda: sheetmetal.lofted_bend(Untouchable(), [None, None], 0.001, formed=False, bends=0), ValueError),
+    (lambda: sheetmetal.convert_to_sheet_metal(Untouchable(), None, 0, 0.001), ValueError),
+    (lambda: sheetmetal.convert_to_sheet_metal(Untouchable(), None, 0.002, 0.001, gap=-1e-3), ValueError),
+    (lambda: sheetmetal.break_corner(Untouchable(), E, 0.005, "round"), ValueError),
+    (lambda: sheetmetal.break_corner(Untouchable(), E, 0), ValueError),
+    (lambda: sheetmetal.export_flat_pattern(Untouchable(), r"C:\x\plate.step"), ValueError),
+])
+def test_sheet_metal_arguments_rejected(call, error):
     with pytest.raises(error):
         call()
 

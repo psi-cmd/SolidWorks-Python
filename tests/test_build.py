@@ -5117,3 +5117,197 @@ def test_delete_mate(r):
       "mt=a.mate(a.component_planes(c1).right,a.component_planes(c2).right,'coincident')\n"
       "name=mt.Name\nn=len(a.mates())\ngot=[a.delete_features(mt)==[name],n-len(a.mates())]")
     assert r("got") == [True, 1]
+
+
+# --- sheet metal: edge and miter flanges, hems, bends, convert, break corner, flat pattern (B44) ----
+
+SM_PLATE = ("p=Model.new_part(units='mm')\nopened.append(p)\n"
+            "with p.sketch(p.planes.front) as s0:\n    s0.corner_rect((0,0),(60*mm,40*mm))\n"
+            "p.base_flange(s0,2*mm,1*mm)\nv0=p.mass['volume']\n"
+            "box=lambda: [round(x/mm,4) for x in p.bodies()[0].GetBodyBox()]\n"
+            "grew=lambda: round((p.mass['volume']-v0)/mm**3,3)\n"
+            "def top_edge():\n"
+            "    return next(e for e in p.edges if e.GetCurve().IsLine() and all(abs(q[1]-.04)<1e-9 and abs(q[2])<1e-9\n"
+            "                for q in (e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint())))\n"
+            "def right_edge():\n"
+            "    return next(e for e in p.edges if e.GetCurve().IsLine() and all(abs(q[0]-.06)<1e-9 and abs(q[2])<1e-9\n"
+            "                for q in (e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint())))\n"
+            "corner_edges=lambda: [e for e in p.edges if e.GetCurve().IsLine() and abs(abs(e.GetCurve().LineParams[5])-1)<1e-9]\n")
+
+
+@pytest.mark.parametrize("call,top,y,added", [
+    ("15*mm", 13, 40, 1456.991), ("15*mm,length_from='inner'", 15, 40, 1696.991),
+    ("15*mm,length_from='tangent'", 13, 40, 1456.991),
+    ("15*mm,position='outside'", 13, 42, 1696.991), ("15*mm,position='bend_outside'", 13, 43, 1816.991),
+    ("15*mm,bend_radius=3*mm", 13, 40, 1353.982), ("15*mm,math.radians(60),length_from='inner'", 12.9904, 46.9226, None)])
+def test_edge_flange(r, call, top, y, added):
+    """A 90 degree flange on the 60 mm top edge of a 60 x 40 x 2 plate (top face z = 0, R1): length 15
+    from the outer virtual sharp ends 13 above the top face (15 from the bottom), from the inner one 15
+    (the tangent at 90 degrees is the outer sharp). Material inside: the bend (centre y 37, z 1, R1..R3)
+    replaces 3 mm of plate, added = 60 (2 (top-1) + 2 pi - 6); with R3 (centre y 35, z 3) 60 (2 (top-3)
+    + 4 pi - 10). outside / bend_outside move the flange out by t / t + r. At 60 degrees the inner
+    length 15 rises 15 sin 60."""
+    r(SM_PLATE + f"f=p.edge_flange(top_edge(),{call})\ngot=[f.GetTypeName2(),grew(),box()]")
+    kind, grown, bx = r("got")
+    assert kind == "EdgeFlange" and bx == pytest.approx([0, 0, -2, 60, y, top], abs=1e-4)
+    if added is not None:
+        assert grown == pytest.approx(added, abs=1e-3)
+    if "radius" not in call and "position" not in call and added is not None:
+        assert grown == pytest.approx(60 * (2 * (top - 1) + 2 * math.pi - 6), abs=1e-3)
+    if "bend_radius" in call:
+        assert grown == pytest.approx(60 * (2 * (top - 3) + 4 * math.pi - 10), abs=1e-3)
+
+
+@pytest.mark.parametrize("position,box", [("inside", [0, 0, -2, 60, 40, 15]), ("outside", [0, 0, -2, 62, 42, 15])])
+def test_edge_flange_two_edges(r, position, box):
+    """One edge flange on the top and right edges (inner length 15): both rise 15, outside moves both
+    out by t. Other length references are refused before anything is made (SOLIDWORKS sizes the
+    second edge from its profile, i.e. the inner sharp)."""
+    r(SM_PLATE + "es=[top_edge(),right_edge()]\n"
+      f"f=p.edge_flange(es,15*mm,length_from='inner',position={position!r})\n"
+      "got=[f.GetTypeName2(),box()]\nn=len(p.features())\n"
+      "try:\n    p.edge_flange(es,15*mm)\n    err=None\nexcept ValueError as e:\n    err=str(e)\n"
+      "after=len(p.features())-n")
+    assert r("got") == ["EdgeFlange", box]
+    assert "inner" in r("err") and r("after") == 0
+
+
+@pytest.mark.parametrize("edges", ["top_edge()", "[top_edge(),right_edge()]"])
+def test_miter_flange(r, edges):
+    """A 15 mm open profile on the right plane (normal to the top edge at its start x = 0) run along
+    the top edge: the same flange as an inner-length edge flange (rises 15, adds 1696.991 mm3); along
+    the top and right edges a second flange is mitred in at the corner."""
+    r(SM_PLATE + "with p.sketch(p.planes.right) as s:\n    s.line((0,40*mm),(-15*mm,40*mm))\n"
+      f"f=p.miter_flange(s,{edges})\ngot=[f.GetTypeName2(),grew(),box()]")
+    kind, grown, bx = r("got")
+    assert kind == "SMMiteredFlange" and bx == pytest.approx([0, 0, -2, 60, 40, 15], abs=1e-4)
+    if edges == "top_edge()":
+        assert grown == pytest.approx(1696.991, abs=1e-3)
+    else:
+        assert 1696.991 + 30 * 2 * 15 < grown < 1696.991 + 40 * 2 * 15
+
+
+@pytest.mark.parametrize("call,top,y,added", [
+    ("'open',length=6*mm,gap=1*mm", 3, 40, 685.487), ("'closed',length=6*mm", 2.1, 40, 623.841),
+    ("'tear_drop',angle=math.radians(200),radius=2*mm", 6, 40, 2113.745),
+    ("'rolled',angle=math.radians(200),radius=3*mm", 8, 40, 1075.516),
+    ("'open',length=6*mm,gap=1*mm,outside=True", 3, 42.5, 985.487)])
+def test_hem(r, call, top, y, added):
+    """Hems on the top edge of the plate (t 2): an open hem folds back over the top face gap + t = 3
+    high, a closed one t + 0.1; a tear drop or rolled hem of radius r stands 2 r + t high (6, 8);
+    outside=True moves the hem out of the face."""
+    r(SM_PLATE + f"f=p.hem(top_edge(),{call})\ngot=[f.GetTypeName2(),grew(),box()]")
+    kind, grown, bx = r("got")
+    assert kind == "Hem" and bx == pytest.approx([0, 0, -2, 60, y, top], abs=1e-4)
+    assert grown == pytest.approx(added, abs=1e-3)
+
+
+@pytest.mark.parametrize("fixed,call,box", [
+    ("(50*mm,20*mm,0)", "", [30, 0, -2, 60, 40, 30.8584]), ("(10*mm,20*mm,0)", "", [0, 0, -2, 30, 40, 30.8584]),
+    ("(10*mm,20*mm,0)", ",math.pi/4", [0, 0, -2, 51.8598, 40, 21.2741]),
+    ("(10*mm,20*mm,0)", ",reverse=True", [0, 0, -32.8584, 30, 40, 0]),
+    ("(10*mm,20*mm,0)", ",position='centerline'", [0, 0, -2, 31.4292, 40, 29.4292]),
+    ("(10*mm,20*mm,9*mm)", "", None)])
+def test_sketched_bend(r, fixed, call, box):
+    """A line across the plate at x = 30 on its top face: the half with the fixed point stays, the
+    other turns up 90 degrees (or 45, or down with reverse), the volume unchanged; centerline puts the
+    bend's middle on the line. A fixed point off the faces (9 mm above) is refused: no feature."""
+    r(SM_PLATE + "top=[f for f in p.faces if abs(f.Normal[2]-1)<1e-9][0]\n"
+      "with p.sketch(top) as s:\n    s.line((30*mm,-5*mm),(30*mm,45*mm))\nn=len(p.features())\n"
+      f"try:\n    f=p.sketched_bend(s,{fixed}{call})\n    err=None\nexcept FeatureError as e:\n    err=str(e)\n"
+      "got=[len(p.features())-n,grew(),box()]")
+    if box is None:
+        assert "not on a face" in r("err") and r("got") == [0, 0, [0, 0, -2, 60, 40, 0]]
+    else:
+        assert r("err") is None and r("f.GetTypeName2()") == "SM3dBend"
+        n, grown, bx = r("got")
+        assert grown == pytest.approx(0, abs=1e-3) and bx == pytest.approx(box, abs=1e-4)
+
+
+@pytest.mark.parametrize("edges,volume,flat", [
+    (4, 11185.555, [-17.1416, -17.1416, 0, 77.1416, 57.1416, 2]), (2, None, [-17.1416, 0, 0, 60, 57.1416, 2]),
+    (0, 4800, [0, 0, 0, 60, 40, 2])])
+def test_convert_to_sheet_metal(r, edges, volume, flat):
+    """A 60 x 40 x 20 block converted from its bottom face (t 2, R1): the bottom becomes the base and
+    the walls at the chosen bottom edges become flanges (four: an open box ripped at the corners).
+    Flattened, each wall (17 flat + bend allowance pi/2 (1 + 0.5 x 2), less the 3 mm the bend takes
+    off the base) lies 17.1416 beyond the block's edge; with no bend edges only the 60 x 40 x 2 base
+    is left."""
+    r("p=Model.new_part(units='mm')\nopened.append(p)\n"
+      "with p.sketch(p.planes.front) as s0:\n    s0.corner_rect((0,0),(60*mm,40*mm))\np.extrude(s0,20*mm)\n"
+      "bottom=[f for f in p.faces if abs(f.Normal[2]+1)<1e-9][0]\n"
+      f"es=sorted(bottom.GetEdges(),key=lambda e: e.GetStartVertex().GetPoint()[0]+e.GetEndVertex().GetPoint()[0])[:{edges}]\n"
+      "f=p.convert_to_sheet_metal(bottom,2*mm,1*mm,bend_edges=es)\n"
+      "vol=round(p.mass['volume']/mm**3,3)\np.flatten()\n"
+      "flat=[round(x/mm,4) for x in p.bodies()[0].GetBodyBox()]\np.flatten(False)\ngot=[f.GetTypeName2(),p.flattened]")
+    assert r("got") == ["SolidToSheetMetal", False]
+    if volume is not None:
+        assert r("vol") == pytest.approx(volume, abs=1e-3)
+    if edges == 2:
+        flat = [-17.1416, 0, 0, 60, 57.1416, 2] if r("flat")[1] == 0 else [0, -17.1416, 0, 77.1416, 40, 2]
+    assert r("flat") == pytest.approx(flat, abs=1e-4)
+
+
+@pytest.mark.parametrize("formed", [True, False])
+def test_lofted_bend(r, formed):
+    """Lofted bend between 350 degree arcs R20 (top plane) and R10 (30 mm above), t 1 inside: formed, a
+    conical shell, volume t x slant x angle x mean mid-surface radius (the radii shrink by t h / slant);
+    bent, flat facets a little smaller."""
+    r("p=Model.new_part(units='mm')\nopened.append(p)\npl=p.offset_plane(p.planes.top,30*mm)\na=math.radians(5)\n"
+      "with p.sketch(p.planes.top) as s1:\n    s1.arc((0,0),(20*mm*math.cos(a),20*mm*math.sin(a)),(20*mm*math.cos(-a),20*mm*math.sin(-a)))\n"
+      "with p.sketch(pl) as s2:\n    s2.arc((0,0),(10*mm*math.cos(a),10*mm*math.sin(a)),(10*mm*math.cos(-a),10*mm*math.sin(-a)))\n"
+      f"f=p.lofted_bend([s1,s2],1*mm,formed={formed!r})\nvol=p.mass['volume']/mm**3")
+    slant = math.sqrt(30 ** 2 + 10 ** 2)
+    exact = slant * math.radians(350) * (15 - 30 / slant / 2)
+    assert r("f.GetTypeName2()") == "LoftedBend"
+    if formed:
+        assert r("vol") == pytest.approx(exact, abs=1e-2)
+    else:
+        assert 0.85 * exact < r("vol") < exact
+
+
+@pytest.mark.parametrize("kind,removed", [("fillet", 2 * (25 - 25 * math.pi / 4)), ("chamfer", 2 * 12.5)])
+def test_break_corner(r, kind, removed):
+    """A 5 mm break corner on one corner edge of the plate removes a 5 x 5 square less a quarter circle
+    (fillet) or a right triangle (chamfer) through the 2 mm thickness."""
+    r(SM_PLATE + f"f=p.break_corner(corner_edges()[0],5*mm,{kind!r})\ngot=[f.GetTypeName2(),grew()]")
+    kind_, grown = r("got")
+    assert kind_ == "BreakCorner" and grown == pytest.approx(-removed, abs=1e-3)
+
+
+def _dxf_lines(path):
+    lines = [x.strip() for x in open(path, errors="ignore").read().split("\n")]
+    i, out = lines.index("ENTITIES"), []
+    while i < len(lines) - 1:
+        if lines[i] == "0" and lines[i + 1] == "ENDSEC":
+            break
+        if lines[i] == "0" and lines[i + 1] == "LINE":
+            j, d = i + 2, {}
+            while lines[j] != "0":
+                d.setdefault(lines[j], lines[j + 1])
+                j += 2
+            out.append(tuple(round(float(d[k]), 4) for k in ("10", "20", "11", "21")))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def test_flat_pattern_export(r):
+    """The plate with a 15 mm (outer) edge flange folded and flat: flat it is 60 x (37 + 12 + pi/2 x
+    (1 + 0.5 x 2)) = 60 x 52.1416. Export needs a saved part; the DXF holds that outline, plus with
+    bend_lines the bend line across the middle of the bend, 37 + pi/2 from the base's free edge."""
+    r(SM_PLATE + "p.edge_flange(top_edge(),15*mm)\ngot=[p.flattened]\np.flatten()\ngot+=[p.flattened,box()]\n"
+      "p.flatten(False)\ngot+=[p.flattened,box()]\n"
+      "try:\n    p.export_flat_pattern(os.path.join(out,'sm_flat.dxf'))\n    err=None\nexcept FeatureError as e:\n    err=str(e)\n"
+      "p.save(os.path.join(out,'sm_flat.SLDPRT'))\n"
+      "paths=[p.export_flat_pattern(os.path.join(out,'sm_flat.dxf')),\n"
+      "       p.export_flat_pattern(os.path.join(out,'sm_flat_plain.dxf'),bend_lines=False)]")
+    assert r("got") == [False, True, [0, 0, -2, 60, 52.1416, 0], False, [0, 0, -2, 60, 40, 13]]
+    assert "save the part" in r("err")
+    with_bends, plain = (_dxf_lines(x) for x in r("paths"))
+    w = 52.1416
+    outline = {(0, -w, 60, -w), (0, 0, 60, 0), (60, -w, 60, 0), (0, 0, 0, -w)}
+    assert set(plain) == outline
+    (bend,) = set(with_bends) - outline
+    assert sorted(bend[0::2]) == [0, 60] and bend[1] == bend[3] and abs(bend[1]) == pytest.approx(37 + math.pi / 2, abs=1e-4)

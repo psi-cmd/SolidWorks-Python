@@ -25,6 +25,10 @@ All notable changes to this project are documented here. The format follows
   `"profile_center"` (`distance=` apart) and `"lock"`.
 - **Component patterns**: `component_linear_pattern` (two directions), `component_circular_pattern`,
   `component_feature_pattern` (pattern-driven), `component_sketch_pattern` and `mirror_components`.
+- **Sheet metal**: `edge_flange` (length from the outer / inner sharp or tangent, positions, several
+  edges), `miter_flange`, `hem` (open, closed, tear drop, rolled), `sketched_bend` (fixed side by a
+  point), `lofted_bend` (formed or bent), `convert_to_sheet_metal`, `break_corner`, `flatten` /
+  `flattened`, and `export_flat_pattern` to DXF/DWG with bend lines (module `swpy.sheetmetal`).
 - `fillet(distance2=, distance2_face=, conic_rho=, conic_radius=, curvature_continuous=)`: asymmetric,
   conic and curvature-continuous profiles.
 - `surface_trim(remove=True)` removes the picked regions instead of keeping them.

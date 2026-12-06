@@ -903,6 +903,72 @@ class Model:
                                  depth=depth, bend_allowance=bend_allowance, bend_deduction=bend_deduction,
                                  reverse_thickness=reverse_thickness)
 
+    # -- sheet metal (swpy.sheetmetal) ---------------------------------------
+    def edge_flange(self, edges, length: float, angle: float = math.pi / 2, *, length_from: str = "outer",
+                    position: str = "inside", bend_radius: float | None = None) -> "IFeature":
+        """Edge flange on straight sheet-metal edges (one profile each). length (m) from the 'outer'
+        or 'inner' virtual sharp or the bend 'tangent'; position 'inside', 'outside' or
+        'bend_outside'; bend_radius None = the sheet-metal default."""
+        from swpy import sheetmetal
+        return sheetmetal.edge_flange(self, edges, length, angle, length_from=length_from,
+                                      position=position, bend_radius=bend_radius)
+
+    def miter_flange(self, sketch, edges, *, position: str = "inside", bend_radius: float | None = None,
+                     gap: float = 0.1e-3) -> "IFeature":
+        """Miter flange: an open profile on a plane normal to the first edge at its end, run along
+        the edges; gap is the rip gap where flanges meet."""
+        from swpy import sheetmetal
+        return sheetmetal.miter_flange(self, sketch, edges, position=position, bend_radius=bend_radius, gap=gap)
+
+    def hem(self, edges, kind: str = "open", *, length: float | None = None, gap: float | None = None,
+            angle: float | None = None, radius: float | None = None, outside: bool = False) -> "IFeature":
+        """Hem: 'open' (length, gap), 'closed' (length), 'tear_drop' or 'rolled' (angle, radius)."""
+        from swpy import sheetmetal
+        return sheetmetal.hem(self, edges, kind, length=length, gap=gap, angle=angle, radius=radius,
+                              outside=outside)
+
+    def sketched_bend(self, sketch, fixed, angle: float = math.pi / 2, *, position: str = "inside",
+                      reverse: bool = False, bend_radius: float | None = None) -> "IFeature":
+        """Bend along sketch lines on a sheet-metal face; fixed is a point (x, y, z) on the side
+        that stays put."""
+        from swpy import sheetmetal
+        return sheetmetal.sketched_bend(self, sketch, fixed, angle, position=position, reverse=reverse,
+                                        bend_radius=bend_radius)
+
+    def lofted_bend(self, profiles, thickness: float, *, formed: bool = True, bends: int = 4) -> "IFeature":
+        """Lofted bend between two open profiles on parallel planes (formed, or bent with `bends`
+        bend lines per transition segment)."""
+        from swpy import sheetmetal
+        return sheetmetal.lofted_bend(self, profiles, thickness, formed=formed, bends=bends)
+
+    def convert_to_sheet_metal(self, fixed_face, thickness: float, bend_radius: float, *, bend_edges=(),
+                               gap: float = 0.1e-3, keep_body: bool = False) -> "IFeature":
+        """Turn a solid into sheet metal from a fixed face; faces at bend_edges become flanges."""
+        from swpy import sheetmetal
+        return sheetmetal.convert_to_sheet_metal(self, fixed_face, thickness, bend_radius,
+                                                 bend_edges=bend_edges, gap=gap, keep_body=keep_body)
+
+    def break_corner(self, edges, distance: float, kind: str = "fillet") -> "IFeature":
+        """Fillet or chamfer sheet-metal corner edges (through the thickness)."""
+        from swpy import sheetmetal
+        return sheetmetal.break_corner(self, edges, distance, kind)
+
+    @property
+    def flattened(self) -> bool:
+        """True when the sheet-metal part shows its flat pattern."""
+        from swpy import sheetmetal
+        return sheetmetal.flattened(self)
+
+    def flatten(self, flat: bool = True) -> None:
+        """Show the flat pattern, or fold the part back with flat=False."""
+        from swpy import sheetmetal
+        sheetmetal.flatten(self, flat)
+
+    def export_flat_pattern(self, path, *, bend_lines: bool = True) -> str:
+        """Write the flat pattern to .dxf/.dwg (the part must be saved); returns the path."""
+        from swpy import sheetmetal
+        return sheetmetal.export_flat_pattern(self, path, bend_lines=bend_lines)
+
     def helix(self, sketch, pitch: float | None = None, revolutions: float | None = None, *,
               clockwise: bool = True, reverse: bool = False,
               start_angle: float = 0.0, taper: float = 0.0, outward: bool = False,

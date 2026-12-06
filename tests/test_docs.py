@@ -47,7 +47,7 @@ def test_guide_examples_run(swpy, name, blocks):
 # ---------------------------------------------------------------- API reference coverage (static)
 
 MODULES = ["units", "model", "com", "packages", "client", "events", "ui", "build", "assembly", "drawing",
-           "props", "analysis", "holes", "toolbox", "documents"]
+           "props", "analysis", "holes", "toolbox", "documents", "sheetmetal"]
 
 
 def _public_names(module):

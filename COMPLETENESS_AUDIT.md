@@ -45,10 +45,10 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | S sketch | 14 | 5 | 0 | 9 |
 | F solid features | 16 | 12 | 0 | 4 |
 | U surfaces | 14 | 9 | 0 | 5 |
-| D reference / direct edit / sheet metal | 12 | 11 | 0 | 1 |
+| D reference / direct edit / sheet metal | 13 | 12 | 0 | 1 |
 | G temporary geometry | 17 | 13 | 0 | 4 |
 | M / A model, assembly, drawing | 11 | 10 | 0 | 1 |
-| **Total** | **100** | **70 (+1 process)** | **2** | **27** |
+| **Total** | **101** | **71 (+1 process)** | **2** | **27** |
 
 ### C — correctness and protocol
 
@@ -144,6 +144,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | D08 P1 | offset_faces / move_faces | partial | B6 | Multiple/curved faces, reference-driven end conditions, alternate protocols. |
 | D09 P1 | delete_faces | partial | B3 | Complex curved/multiple faces. |
 | D10 P0 | base_flange | done | B18, B37 | Flat-pattern lengths of K-factor, allowance, deduction, sides; open symmetric + reverse (B37). Reliefs do not apply to a lone base flange (no corners); the B3 1800 mm3 run never recurred. |
+| D13 P1 | edge/miter flange, hem, sketched/lofted bend, convert, break corner, flatten, flat-pattern DXF | done | B44 | Double hem (native call returns None), hem reverse (no effect), jog, closed corner, gusset, tab and slot not wrapped; multi-edge edge flanges measure from the inner sharp only. |
 | D11 P1 | suppress | partial | B5 | Invalid config names, dependent graphs. |
 | D12 P0 | modify_feature | done | B10, B37 | Refused commits, fillet/shell/pattern data, all-configuration scope, component context (B37). |
 
@@ -197,7 +198,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | Split body | partial (B14) | Multiple/nonplanar cutters, multibody, missed cutter, save/consume variants. |
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface, parametric projected curve | blocked (C02, C03) | See C rows. |
-| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, other sheet metal, advanced assembly mates/patterns (interference done, B23), drawing annotation/BOM (first set B28), configuration management | not started | Establish native availability and protocol individually. |
+| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, jogs / closed corners / gussets (other sheet metal done, B44), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (first set B28), configuration management | not started | Establish native availability and protocol individually. |
 | api-reference.md | done | Every public name documented; test_docs passes (22, 2026-12-06). |
 
 ## 1. Batch log (evidence)
@@ -941,6 +942,14 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | A03 advanced mates | CreateMateData works for width, symmetric, hinge, slot, linear coupler, universal joint, profile center and lock (ErrorStatus 1 = no error). Width takes TabSelection / WidthSelection arrays; hinge EntitiesToMate is indexed by swHingeMateEntityType_e (concentric, coincident pairs); the linear coupler takes MateEntity1/2 singly. Found: profile center's FlipDimension=False offsets the second part into the first (now distance is a gap, flip overlaps); the linear coupler's Reverse is stored and read back, also after ModifyDefinition, but never changes the motion (flip refused). Cam follower: CreateMate with a plane or cylinder follower and AddMate5 with a selected cam face all crashed SOLIDWORKS (RPC failure, three restarts) - not exposed. Path: CreateMateData returns None - not exposed. width_mate (5): centred -10..10 in a 30 mm groove, free keeps the 3 mm offset, 2 mm from either end, 25 % of the 10 mm travel; slot_mate (5): centre 0, free 10, 5 mm from the +x end (15, flip -15), 25 % from the +x end (10); symmetric_hinge_lock: mirrored faces at x +-20, hinge axes and faces aligned, a locked block refuses a moving distance mate (OverDefinedAssembly); profile_center (3): touching, 3 mm gap, 3 mm overlap with flip; linear_coupler (2): 10 mm drive moves the other 20 / 5 mm; universal_joint: 30 degrees in, 30 out, no mate errors. | Cam, path, hinge angle limits. |
 | A07 | Found: the local pattern data ignore D1Axis / SeedComponentArray / Axis assignments (CreateFeature returned None); they take references from the selection, marks as in the API help examples (components 1, direction / axis / pattern feature 2, direction 2 4, sketch 16). swpy's _select could not select components (IComponent2.Select4 takes three arguments) - fixed. The circular pattern's EqualSpacing always spreads over 360 degrees whatever Spacing says - a partial total is passed as its step. component_linear_pattern (2): 3 x 25 mm; 2 x 2 with a 30 mm second direction; component_circular_pattern (3): full circle 90 degrees apart, 180 degrees total 60 apart, 30 degree steps; component_feature_sketch_mirror: pins copied onto three patterned holes, blocks centred on two sketch points, a block mirrored to x -40..-20. Existing assembly tests (31 chained, 26 others) pass with the selection fix. | Curve / chain patterns, opposite-hand mirror. |
 
+### Batch 44 — rt56 (tier 2: sheet metal)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| D13 flanges | Edge flange through the native recipe (InsertSketchForEdgeFlange, the edge converted into the profile sketch, a rectangle on it, EdgeFlangeFeatureData.AddEdges + CreateFeature). Found: with several edges SOLIDWORKS sizes the edges after the first from their profile sketches (the inner virtual sharp) whatever OffsetDimType says - several edges take length_from='inner' only. edge_flange (7) on a 60 x 40 x 2 R1 plate: outer 15 ends 13 above the face, inner 15, tangent = outer at 90 degrees, outside +t, bend_outside +t+r, R3, 60 degrees (15 sin 60); added volume equals 60 (2 (h-1) + 2 pi - 6) / 60 (2 (h-3) + 4 pi - 10) to 1e-3 mm3; two edges inside / outside (other references refused, nothing made). miter_flange (2): the right-plane profile along the top edge gives the inner-length flange (1696.991 mm3), along two edges a mitred second flange. | Up-to-vertex / surface lengths, per-edge profiles, reliefs. |
+| D13 hems, bends | hem (5): open (gap + t = 3 high), closed, tear drop and rolled (2 r + t), outside (moves out). Double hem: InsertSheetMetalHem2 returns None with every argument set tried; Reverse changes nothing - neither exposed. Found: SketchedBendFeatureData.SetFixedFace is ignored; the fixed side is where the face is picked (SelectByID2 point) - fixed is a point, checked to lie on the picked face (SelectByID2 also picks faces a ray through an off-face point hits). sketched_bend (6): either half fixed, 45 degrees, reverse (down), centerline, off-face point refused; volume unchanged. lofted_bend (2): formed 350 degree cone R20/R10 h30 t1 = t x slant x angle x mean mid radius to 0.01 mm3; bent smaller (thickness direction 1 and 2 return None - material inside only). | Formed/bent facet options other than bends per segment. |
+| D13 convert, corners, flat | InsertConvertToSheetMetal2 returns a bool and adds SolidToSheetMetal + Sheet-Metal + Flat-Pattern + folders (the feature is found by type). convert_to_sheet_metal (3): block 60 x 40 x 20 from its bottom face with 4 / 2 / 0 bend edges - flat 94.28 x 74.28 / one-sided / 60 x 40 x 2. InsertSheetMetalBreakCorner (void): break_corner (2) fillet 2 (25 - 25 pi/4), chamfer 25 mm3. Found: SetBendState returns 0 and changes nothing visible; flatten unsuppresses the Flat-Pattern. flat_pattern_export: 60 x 52.1416 flat (37 + 12 + pi/2 (1 + 0.5 x 2)); ExportToDWG2 needs the saved path (refused before saving); DXF outline 4 lines, with bend lines (option 4) the bend line at 37 + pi/2. | Other DXF options (hidden edges, sketches, forming tools), DWG content. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),
@@ -959,6 +968,7 @@ the row with the native reason (assembly-context options are P2).
 Batch 41: the high-value P1 group (S04, S05, S06, S07, S12, F08, F11, F14, D01, U12) is done;
 the remaining P1/P2 rows are left for when a real task needs them.
 Batch 42: the raw COM calls scripts used most (documents, units, material, deleting features) are wrapped (M06).
+Batches 43-44: tier 2 - advanced mates and component patterns (A03, A07), sheet-metal features (D13).
 
 1. Reproduce C01/C04/C05/C06 and audit direction/selection semantics first.
    Isolate C02/C03 and do not block all other completion on them.
