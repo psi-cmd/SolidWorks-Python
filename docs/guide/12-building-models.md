@@ -222,7 +222,26 @@ When SOLIDWORKS refuses a feature, you get an exception that says so:
 try:
     plate.fillet(plate.edges.parallel(Z), 500 * mm)
 except FeatureError as e:
-    print(e)                                           # fillet failed: radius too large ...
+    print(e)                                           # fillet failed: Cannot fillet a tangent edge.
+```
+
+The message carries SOLIDWORKS' own reasons when it gave any, e.g. `extrude failed: The sketch contains
+an open contour.` The error also has `e.what` (the operation, e.g. `"extrude"`) and `e.native` (the
+native messages, a list of strings).
+
+A merging boss, revolve, sweep, loft or thin extrude that only *touches* the part (along an edge, a
+tangent line or at a point) has zero-thickness contact. SOLIDWORKS then keeps it as a separate body
+without any message. SwPy deletes that feature (its sketch stays) and raises `FeatureError`, naming
+the body it touched and where. A new body clear of the part is fine: that is a multibody part. Use
+`merge=False` when you want a separate touching body.
+
+To check a whole model, for example after changing dimensions, use `model.problems()`. It rebuilds
+the model and returns the What's Wrong list, one dict per feature with an error or warning:
+`feature`, `type`, `code`, `error` (the `swFeatureError_e` name without its prefix), `warning`
+(True for a warning) and `messages` (SOLIDWORKS' text). A clean model gives `[]`:
+
+```python live
+print(plate.problems())                                # []
 ```
 
 ## Saving and exporting

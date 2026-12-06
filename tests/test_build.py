@@ -2352,6 +2352,69 @@ def test_toolbox_part_sizes_a_copy_of_the_master(r):
     assert "outside the Toolbox folder" in r("m")
 
 
+DIAG_BLOCK = (NEW_PART + "opened.append({name})\n"
+              "with {name}.sketch({name}.planes.top) as s:\n    s.corner_rect((0, 0), (.02, .02))\n"
+              "{name}.extrude(s, .01)\n")
+
+
+def _failure(r, name, code):
+    r(DIAG_BLOCK.format(name=name) +
+      "try:\n" + "".join("    " + line + "\n" for line in code.splitlines()) +
+      "    err = None\nexcept FeatureError as e:\n    err = dict(text=str(e), native=e.native, what=e.what)")
+    return r("err")
+
+
+@pytest.mark.parametrize("code,what,reason", [
+    ("with {n}.sketch({n}.planes.front) as k:\n    k.line((0, 0), (.03, .02))\n{n}.extrude(k, .01)",
+     "extrude", "open contour"),
+    ("with {n}.sketch({n}.planes.front) as k:\n    k.polyline([(0, .01), (.03, .03), (.03, .01), (0, .03)])\n"
+     "{n}.extrude(k, .01)", "extrude", "self-intersecting contour"),
+    ("with {n}.sketch({n}.planes.top) as k:\n    k.circle((.05, .05), .003)\n{n}.cut(k)",
+     "cut", "does not intersect the model"),
+    ("with {n}.sketch({n}.planes.front) as k:\n    k.corner_rect((.03, 0), (.04, .01))\n{n}.revolve(k)",
+     "revolve", "axis is not valid"),
+    ("{n}.shell(list({n}.faces), .001)", "shell", "cannot remove all the faces"),
+])
+def test_feature_errors_carry_native_reasons(r, code, what, reason):
+    err = _failure(r, "diag", code.format(n="diag"))
+    assert err["what"] == what and any(reason in t for t in err["native"])
+    assert err["text"].startswith(f"{what} failed: ") and reason in err["text"]
+    assert "?" not in err["text"].split(":", 1)[1].split(".")[0]          # no guessed hint before the reason
+
+
+def test_boss_that_only_touches_the_part_is_not_left_unmerged(r):
+    for name, profile in (("edge", "k.corner_rect((.02, .02), (.03, .03))"),     # shares one edge
+                          ("tangent", "k.circle((.025, .01), .005)")):           # tangent along a line
+        err = _failure(r, f"touch_{name}", f"n = touch_{name}.doc.GetFeatureCount()\n"
+                       f"with touch_{name}.sketch(touch_{name}.planes.top) as k:\n    {profile}\n"
+                       f"touch_{name}.extrude(k, .01)")
+        assert "only touches Boss-Extrude1" in err["text"] and "zero-thickness" in err["text"], name
+        assert r(f"len(touch_{name}.bodies()), touch_{name}.doc.GetFeatureCount() - n") == [1, 1]  # sketch kept
+    r(DIAG_BLOCK.format(name="clear") +
+      "with clear.sketch(clear.planes.top) as k:\n    k.corner_rect((.05, 0), (.06, .01))\nclear.extrude(k, .01)\n"
+      "with clear.sketch(clear.planes.top) as k:\n    k.corner_rect((.015, 0), (.03, .01))\nclear.extrude(k, .01)\n"
+      "with clear.sketch(clear.planes.top) as k:\n    k.corner_rect((-.01, .02), (0, .03))\n"
+      "clear.extrude(k, .01, merge=False)")
+    # a separate body clear of the part, an overlapping one (merged) and an intended touching one
+    assert r("len(clear.bodies())") == 3 and r("clear.mass['volume']") == pytest.approx(7e-6)
+
+
+def test_problems_lists_rebuild_errors(r):
+    r(DIAG_BLOCK.format(name="prob") +
+      "with prob.sketch(prob.planes.top) as k:\n    k.circle((.01, .01), .004)\n"
+      "prob.cut(k, .005)\nfil = prob.fillet(prob.edges.radius(.004), .001)\nclean = prob.problems()\n"
+      "prob.dims[f'D1@{fil.Name}'] = .01\ntoo_big = prob.problems()\n"
+      "prob.dims[f'D1@{fil.Name}'] = .001\nprob.dims['D1@Boss-Extrude1'] = .002\ngone = prob.problems()")
+    assert r("clean") == []
+    (p,) = r("too_big")                                     # radius 10 on the r4 hole edge: an error
+    assert p["feature"] == r("fil.Name") and p["type"] == "Fillet" and p["code"] == 19
+    assert p["error"] == "FilletRadiusTooBig2" and p["warning"] is False
+    assert p["messages"][0].startswith("The radius of the fillet is too large to fit the surrounding geometry.")
+    (p,) = r("gone")                                        # 2 mm block: the blind cut goes through
+    assert (p["code"], p["error"], p["warning"]) == (13, "FilletNoEdge", True)
+    assert p["messages"] == ["Edge for fillet/chamfer does not exist."]
+
+
 def swconst_value(r, name):
     return r(f"swconst.{name}")
 

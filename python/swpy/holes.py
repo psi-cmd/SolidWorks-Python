@@ -284,3 +284,8 @@ def cosmetic_thread(model, edge, size, *, depth=None, standard="GB"):
         _delete(doc, feature)
         raise FeatureError(f"no {size!r} machine thread in {standard} (SOLIDWORKS picked {got!r})")
     return feature
+
+
+from swpy.build import _diagnose_module  # noqa: E402
+
+_diagnose_module(globals())

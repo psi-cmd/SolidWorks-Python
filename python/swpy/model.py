@@ -528,6 +528,12 @@ class Model:
         return Planes(f for f in self.features() if f.GetTypeName2() == "RefPlane")
 
     # -- rebuild control ------------------------------------------------------
+    def problems(self, rebuild=True) -> list:
+        """Features with rebuild errors or warnings (What's Wrong), with SOLIDWORKS' messages:
+        [{"feature", "type", "code", "error", "warning", "messages"}]; [] for a clean model."""
+        from swpy import build
+        return build.problems(self, rebuild)
+
     def rebuild(self, force=False):
         """Rebuild changed features (force=True: rebuild everything)."""
         return self.doc.ForceRebuild3(False) if force else self.doc.EditRebuild3()

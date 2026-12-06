@@ -58,6 +58,7 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `planes` | [`Planes`](#class-planes) - the default Front/Top/Right planes by position |
 | `is_part`, `is_assembly`, `is_drawing`, `path` | Document type and file path |
 | `rebuild(force=False)` | Rebuild changed features (`EditRebuild3`); `force=True` rebuilds all (`ForceRebuild3`) |
+| `problems(rebuild=True)` | Features with rebuild errors or warnings (What's Wrong), with SOLIDWORKS' messages: `[{"feature", "type", "code", "error", "warning", "messages"}]`; `[]` for a clean model. `rebuild=True` force-rebuilds first |
 | `sketch(on)` | `with model.sketch(plane_or_face) as s:` - a [`Sketch`](#class-sketch) |
 | `extrude(sketch, depth, reverse=False, both=False, merge=True, draft=0)` | Boss-extrude |
 | `cut(sketch, depth=None, reverse=None, both=False)` | Cut-extrude (`depth=None`: through all; `reverse=None` tries the sketch normal, then the other direction) |
@@ -88,7 +89,9 @@ sketch feature after the block), `segments`, `model`, `on`.
 
 ### `class FeatureError(RuntimeError)`
 Raised by the building, assembly, drawing and export methods when SOLIDWORKS refuses an operation.
-Predefined in scripts.
+Predefined in scripts. Attributes: `what` (the operation, e.g. `"extrude"`, or `None`), `native`
+(SOLIDWORKS' own messages about the failure, also appended to the message). A merging feature that
+only touches the part (zero-thickness contact) is deleted and raised as well.
 
 ### Modules `swpy.build`, `swpy.assembly`, `swpy.drawing`
 The implementations behind the `Model` methods above, as functions taking the model first
@@ -98,6 +101,10 @@ alignments, `assembly.LINE_ANGLE` is how far from opposite (rad) the normals of 
 `view_edges(view)` (`Edges` shown in a view), `dimension_value(display_dimension)` (SI value),
 `table_text(table)` (rows of a drawing table), `drawing_templates()` and `sheet_formats()`
 (`{name: path}` of the installed `.drwdot` / `.slddrt` files).
+`swpy.build` also has the diagnostics: `native_messages()` (SOLIDWORKS' queued messages as
+`[(text, id, type)]`, emptying the queue), `diagnosed(fn)` (decorator: a `FeatureError` from `fn`
+carries the native reasons; applied to every public function of build, assembly, drawing and holes
+that takes the model first) and `problems(model, rebuild=True)` (behind `Model.problems`).
 
 ### `class Dims`
 Returned by `model.dims`.

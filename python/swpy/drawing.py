@@ -631,3 +631,8 @@ def title_block(model, **fields):
             out.setdefault(name, n.GetText())
         n = n.GetNext()
     return out
+
+
+from swpy.build import _diagnose_module  # noqa: E402
+
+_diagnose_module(globals())

@@ -461,3 +461,8 @@ def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0
         raise FeatureError(f"{kind} mate failed: {_MATE_ERRORS.get(error, error)}")
     model.doc.EditRebuild3()
     return mate_feature
+
+
+from swpy.build import _diagnose_module  # noqa: E402
+
+_diagnose_module(globals())

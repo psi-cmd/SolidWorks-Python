@@ -10,13 +10,126 @@
 
 Used through `Model` methods; see docs/guide/12-building-models.md.
 """
+import functools
+import inspect
 import math
+import re
 from typing import Literal
 from swpy import swconst as _c
 
 
 class FeatureError(RuntimeError):
-    """SOLIDWORKS refused to create a feature (most API calls fail silently - SwPy raises instead)."""
+    """SOLIDWORKS refused to create a feature (most API calls fail silently - SwPy raises instead).
+
+    `native` holds SOLIDWORKS' own messages about the failure ('The sketch contains an open contour.'),
+    read from the session's message queue; `what` names the operation."""
+
+    def __init__(self, *args, what=None, native=()):
+        super().__init__(*args)
+        self.what = what
+        self.native = list(native)
+
+
+# -- failure diagnostics -------------------------------------------------------------------------------
+
+_HEADER = re.compile(r" - Rebuild Errors$")
+_PREFIX = re.compile(r"^[^:\r\n]{1,80}?: (?=\S)")
+_depth = 0
+
+
+def native_messages():
+    """SOLIDWORKS' messages since the last call (the queue empties on reading), as
+    [(text, id, type)]; the per-document '<title> - Rebuild Errors' headers are left out."""
+    import sys
+    sw = getattr(sys.modules.get("swpy._host"), "_sw", None)       # outside SOLIDWORKS: no host loaded
+    if sw is None:
+        return []
+    count, texts, ids, types = sw.GetErrorMessages()
+    if not count:
+        return []
+    out = []
+    for text, mid, kind in zip(texts or [], ids or [], types or []):
+        text = " ".join(str(text).split())
+        if text and not _HEADER.search(text):
+            out.append((text, mid, kind))
+    return out
+
+
+def _reasons(messages):
+    """Message texts without the feature-name prefix ('Cut-Extrude1: '), each once, in order."""
+    out = []
+    for text, _, _ in messages:
+        reason = _PREFIX.sub("", text, count=1)
+        if reason not in out:
+            out.append(reason)
+    return out
+
+
+def diagnosed(fn):
+    """Decorator: a FeatureError raised by `fn` carries SOLIDWORKS' own reasons. Stale messages are
+    discarded first; nested diagnosed calls report through the outermost one."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        global _depth
+        if _depth:
+            return fn(*args, **kwargs)
+        _depth += 1
+        try:
+            native_messages()
+            return fn(*args, **kwargs)
+        except FeatureError as e:
+            reasons = _reasons(native_messages())
+            if reasons and not e.native:
+                e.native = reasons
+                text = "; ".join(reasons)
+                e.args = (f"{e.what} failed: {text}" if e.what else f"{e.args[0] if e.args else ''} "
+                          f"(SOLIDWORKS: {text})",) + e.args[1:]
+            raise
+        finally:
+            _depth -= 1
+    wrapper.__wrapped_diagnosed__ = True
+    return wrapper
+
+
+def _body_count(model):
+    return len(model.bodies())
+
+
+def _merged(model, feature, what, before):
+    """A merging boss that left a new body touching another one (zero-thickness contact: an edge, a
+    tangent line or a point) is deleted and reported; SOLIDWORKS keeps such a body separate silently.
+    A new body clear of the others is a deliberate multibody part and passes."""
+    if before is None or feature is None:
+        return feature
+    bodies = model.bodies()
+    if len(bodies) <= before:
+        return feature
+    new = {f.GetBody().Name for f in (feature.GetFaces() or []) if f.GetBody() is not None}
+    for body in bodies:
+        if body.Name not in new:
+            continue
+        for other in bodies:
+            if other.Name in new:
+                continue
+            distance, point, _ = model.doc.ClosestDistance(body, other)
+            if distance is not None and distance < 1e-9:
+                name, touched = feature.Name, other.Name          # read before the delete invalidates them
+                _delete_feature(model.doc, feature)
+                at = ", ".join(f"{v * 1000:.3f}" for v in point)
+                raise FeatureError(
+                    f"{what} failed: the new solid only touches {touched} (at {at} mm) without "
+                    f"overlapping it - zero-thickness contact, so SOLIDWORKS kept it as a separate body "
+                    f"({name} deleted). Overlap the profile with the part, or keep it clear of it "
+                    f"(merge=False for an intended separate body)", what=what)
+    return feature
+
+
+def _delete_feature(doc, feature):
+    """Delete a feature, keeping its sketch."""
+    doc.ClearSelection2(True)
+    if feature.Select2(False, 0):
+        doc.Extension.DeleteSelection2(0)
+    doc.ClearSelection2(True)
 
 
 def gear_outline(module, teeth, *, pressure_angle=math.radians(20), addendum=1.0, dedendum=1.25,
@@ -71,12 +184,16 @@ def gear_outline(module, teeth, *, pressure_angle=math.radians(20), addendum=1.0
 
 
 def _check(feature, what, hint=""):
+    """Raise for a missing feature or one with a rebuild error. `hint` is a guess used only when
+    SOLIDWORKS gives no reason of its own (see `diagnosed`)."""
     if feature is None:
-        raise FeatureError(f"{what} failed" + (f": {hint}" if hint else ""))
+        raise FeatureError(f"{what} failed" + (f": {hint}" if hint else ""), what=what)
     if "IFeature" in getattr(feature, "interfaces", ()):
         error, warning = feature.GetErrorCode2(False)
         if error and not warning:
-            raise FeatureError(f"{what} failed: feature error {error}")
+            name = (_c.swFeatureError_e.name(error) or "").replace("swFeatureError", "")
+            raise FeatureError(f"{what} failed: feature error {error}" + (f" ({name})" if name else ""),
+                               what=what)
     return feature
 
 
@@ -703,12 +820,13 @@ def extrude(model, sketch, depth=None, reverse=False, both=False, merge=True, dr
         raise ValueError("extrude requires depth or until; offset/translate require until")
     d1 = depth if depth2 is not None or not dual else depth / 2
     d2 = depth2 if depth2 is not None else depth / 2 if dual else 0.
+    before = _body_count(model) if merge else None
     feature = doc.FeatureManager.FeatureExtrusion3(
         not dual, False, reverse, end_type, e.swEndCondBlind,
         d1, d2, draft != 0, dual and second != 0, draft < 0, dual and second < 0,
         abs(draft), abs(second) if dual else 0,
         offset < 0, False, translate, False, merge, True, bodies is None, t0, start_value, start_flip)
-    return _check(feature, "extrude", "is the sketch a closed profile?")
+    return _merged(model, _check(feature, "extrude", "is the sketch a closed profile?"), "extrude", before)
 
 
 def _surface_end(doc, until, depth, both, offset):
@@ -799,12 +917,14 @@ def revolve(model, sketch, angle=None, cut=False, merge=True, reverse=False, bot
         raise ValueError("angle2 requires both=True")
     e = _c.swEndConditions_e
     dual = both and angle2 is not None
+    before = _body_count(model) if merge and not cut else None
     feature = doc.FeatureManager.FeatureRevolve2(
         not dual, True, thin, cut, reverse, False,
         e.swEndCondMidPlane if both and not dual else e.swEndCondBlind, e.swEndCondBlind,
         angle if angle is not None else 2 * math.pi, angle2 if dual else 0,
         False, False, 0, 0, thin_type, t1, t2, merge, True, True)
-    return _check(feature, "revolve", "the sketch needs exactly one centerline and a closed profile on one side")
+    return _merged(model, _check(feature, "revolve", "the sketch needs exactly one centerline and a closed profile on one side"),
+                   "revolve", before)
 
 
 def surface_extrude(model, sketch, depth, *, reverse=False, both=False,
@@ -1337,8 +1457,9 @@ def thin_extrude(model, sketch, depth: float, thickness: float, *,
               0.,0.,False,False,False,False)
     tail = (thickness,thickness2 or 0.,0.,mode,0,False,0.,True,True,0,0.,False)
     fm = doc.FeatureManager
+    before = _body_count(model) if merge and not cut else None
     feature = fm.FeatureCutThin2(*common,*tail) if cut else fm.FeatureExtrusionThin2(*common,merge,*tail)
-    return _check(feature, "thin cut" if cut else "thin extrusion")
+    return _merged(model, _check(feature, "thin cut" if cut else "thin extrusion"), "thin extrusion", before)
 
 
 def base_flange(model, sketch, thickness: float, bend_radius: float, *,
@@ -1545,12 +1666,13 @@ def sweep(model, profile, path, *, cut=False, merge=True, guides=None, twist=0.0
     mode = (9 if twist else 1) if keep_normal else (8 if twist else 0)
     thin, thin_type, t1, t2 = _thin_wall(thickness, thickness2, wall)
     common = (False, False, mode, False, False, 0, 0, thin, t1, t2, thin_type, 0)
+    before = _body_count(model) if merge and not cut else None
     if cut:
         feature = fm.InsertCutSwept5(*common, True, True, twist, True,
                                     False, True, False, False, 0.0, 0)
     else:
         feature = fm.InsertProtrusionSwept4(*common, merge, True, True, twist, True, False, 0.0, 0)
-    return _check(feature, "sweep")
+    return _merged(model, _check(feature, "sweep"), "sweep", before)
 
 
 def loft(model, profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None):
@@ -1569,6 +1691,7 @@ def loft(model, profiles, *, cut=False, merge=True, guides=None, closed=False, s
     if guides is not None:
         _marked(doc, guides, 2)
     fm = doc.FeatureManager
+    before = _body_count(model) if merge and not cut else None
     if cut:
         feature = fm.InsertCutBlend(closed, False, False, 1.0, int(start_normal), int(end_normal),
                                    False, 0.0, 0.0, 0, True, True)
@@ -1578,7 +1701,7 @@ def loft(model, profiles, *, cut=False, merge=True, guides=None, closed=False, s
                                            end_weight or (1. if end_normal else 0.),
                                            start_normal, end_normal, False, 0.0, 0.0,
                                            0, merge, True, True, 0)
-    return _check(feature, "loft")
+    return _merged(model, _check(feature, "loft"), "loft", before)
 
 
 def rib(model, sketch, thickness, *, both=True, reverse=False, reverse_material=None,
@@ -1636,6 +1759,9 @@ def _skip_pattern(model, feature, skip):
 def linear_pattern(model, features, direction, count, spacing, reverse=False, geometry=False,
                    *, direction2=None, count2=1, spacing2=0., reverse2=False, seed_only2=False, skip=None):
     """One or two direction feature pattern; counts include the seed."""
+    if not isinstance(count, int) or count < (1 if direction2 is not None else 2) or not (spacing > 0):
+        raise ValueError("linear pattern needs count >= 2 (1 with direction2) and positive spacing (a zero spacing stacks the "
+                         "copies on the seed, which SOLIDWORKS accepts silently)")
     doc = model.doc
     features = _as_list(features)
     if direction2 is None and (count2 != 1 or spacing2 or reverse2 or seed_only2):
@@ -1805,7 +1931,7 @@ def shell(model, faces, thickness, outward=False, *, alternate=None):
         doc.InsertFeatureShell(thickness, outward)
         feature = doc.FeatureByPositionReverse(0)
         if feature is None or feature == before or feature.GetTypeName2() != "Shell":
-            raise FeatureError("shell failed: thickness too large for the part?")
+            raise FeatureError("shell failed: thickness too large for the part?", what="shell")
         return _check(feature, "shell")
     finally:
         doc.ClearSelection2(True)
@@ -1867,3 +1993,35 @@ def simple_hole(model, face, point, diameter, depth=None):
         return _check(feature,"simple hole")
     finally:
         doc.ClearSelection2(True)
+
+
+def problems(model, rebuild=True):
+    """Features with rebuild errors or warnings, as SOLIDWORKS' What's Wrong list:
+    [{"feature", "type", "code", "error", "warning", "messages"}]. rebuild=True rebuilds everything
+    first (the messages are those of that rebuild); an empty list means a clean model."""
+    doc = model.doc
+    native_messages()
+    if rebuild:
+        doc.ForceRebuild3(False)
+    texts = native_messages()
+    ok, features, codes, warnings = doc.Extension.GetWhatsWrong()
+    out = []
+    for feature, code, warning in zip(features or [], codes or [], warnings or []):
+        name = feature.Name
+        mine = _reasons([t for t in texts if t[0].startswith(name + ":")])
+        out.append({"feature": name, "type": feature.GetTypeName2(), "code": code,
+                    "error": (_c.swFeatureError_e.name(code) or "").replace("swFeatureError", ""),
+                    "warning": bool(warning),
+                    "messages": [re.sub(r"^Warning: ", "", m) for m in mine]})
+    return out
+
+
+def _diagnose_module(namespace):
+    for name, fn in list(namespace.items()):
+        if (inspect.isfunction(fn) and not name.startswith("_") and fn.__module__ == namespace["__name__"]
+                and not getattr(fn, "__wrapped_diagnosed__", False)
+                and next(iter(inspect.signature(fn).parameters), None) == "model"):
+            namespace[name] = diagnosed(fn)
+
+
+_diagnose_module(globals())
