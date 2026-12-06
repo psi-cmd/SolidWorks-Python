@@ -2069,13 +2069,36 @@ def combine(model, bodies, operation="add", main=None):
                   "combine " + operation)
 
 
-def mirror(model, features, plane, merge=True, geometry=False):
-    """Mirror features about a reference plane or planar face."""
+def mirror(model, features, plane, merge=True, geometry=False, *, knit=False):
+    """Mirror features, or bodies, about a reference plane or planar face.
+
+    Features: geometry=True copies the faces only (geometry pattern). A mirror that produces nothing
+    (the copies have nothing to attach to) is removed and raises FeatureError.
+    Bodies (solid or sheet): merge=True joins each copy to its original, which needs the body to
+    touch the plane; merge=False keeps it separate. knit=True knits mirrored sheets to theirs.
+    """
+    items = _as_list(features)
+    if not items:
+        raise ValueError("mirror needs features or bodies")
+    bodies = ["IBody2" in getattr(x, "interfaces", ()) for x in items]
+    if any(bodies) and not all(bodies):
+        raise ValueError("mirror features and bodies separately")
+    body = all(bodies)
+    if not body and (not merge or knit):
+        raise ValueError("merge and knit apply to body mirrors")
+    if body and geometry:
+        raise ValueError("geometry applies to feature mirrors")
     doc = model.doc
-    features = _as_list(features)
-    if not features or _select(doc, [plane], mark=2) != 1 or _select(doc, features, append=True, mark=1) != len(features):
+    mark = 256 if body else 1          # bodies take mark 256 (verified; 0 and 1 fail)
+    if _select(doc, [plane], mark=2) != 1 or _select(doc, items, append=True, mark=mark) != len(items):
         raise FeatureError("mirror: selection failed")
-    return _check(doc.FeatureManager.InsertMirrorFeature2(False, geometry, merge, False, 0), "mirror")
+    feature = _check(doc.FeatureManager.InsertMirrorFeature2(body, geometry, merge, knit, 0), "mirror",
+                     "a merged body mirror needs the body to touch the plane" if body and merge else "")
+    if not feature.GetFaceCount():
+        _delete_feature(doc, feature)
+        raise FeatureError("mirror produced no geometry (do the mirrored features have a body to attach to?)",
+                           what="mirror")
+    return feature
 
 
 def _skip_indices(skip, count, count2=1):
@@ -2322,19 +2345,64 @@ def _face_index(edge, face):
     return None
 
 
-def chamfer(model, items, distance, angle=None, *, distance2=None):
-    """Distance-angle (default 45 degrees) or double-distance chamfer (SI)."""
+def chamfer(model, items, distance, angle=None, *, distance2=None, distance3=None, distance_face=None,
+            propagate=True):
+    """Chamfer edges (angle-distance, 45 degrees by default, or two distances) or vertices (SI).
+
+    Edges: distance is measured on one face of each edge and the other leg follows from angle
+    (distance * tan(angle)), or is distance2 with distance2=. distance_face picks the face that takes
+    distance (it must border every edge on the same side); by default it is the second face of
+    edge.GetTwoAdjacentFaces2(). propagate continues along tangent edges.
+    Vertices: distance, distance2 and distance3 go along the vertex's edges in
+    vertex.GetEdges() order (distance2/distance3 default to distance).
+    A chamfer larger than the faces is not refused: SOLIDWORKS cuts the plane through the body.
+    """
     import math
-    if angle is not None and distance2 is not None:
-        raise ValueError("specify angle or distance2, not both")
-    doc = model.doc
     items = _as_list(items)
+    if not items:
+        raise ValueError("chamfer needs edges or vertices")
+    vertices = ["IVertex" in getattr(x, "interfaces", ()) for x in items]
+    if any(vertices) and not all(vertices):
+        raise ValueError("chamfer edges and vertices separately")
+    if not math.isfinite(distance) or distance <= 0 or any(
+            d is not None and (not math.isfinite(d) or d <= 0) for d in (distance2, distance3)):
+        raise ValueError("chamfer distances must be positive")
+    if all(vertices):
+        if angle is not None or distance_face is not None:
+            raise ValueError("a vertex chamfer takes distances only (no angle or distance_face)")
+    else:
+        if distance3 is not None:
+            raise ValueError("distance3 is for vertex chamfers")
+        if angle is not None and distance2 is not None:
+            raise ValueError("specify angle or distance2, not both")
+        if angle is not None and not 0 < angle < math.pi / 2:
+            raise ValueError("chamfer angle must be between 0 and 90 degrees (exclusive)")
+    flip = False
+    d1, d2 = distance, distance2
+    if distance_face is not None:
+        sides = {_face_index(e, distance_face) for e in items}
+        if None in sides:
+            raise ValueError("distance_face must border every selected edge")
+        if len(sides) > 1:
+            raise ValueError("distance_face is the first face of some edges and the second of others; "
+                             "chamfer them separately")
+        if sides == {0}:      # distance goes on the second face by default (verified)
+            if d2 is None:
+                flip = True   # angle-distance: FlipDirection moves the distance (verified)
+            else:
+                d1, d2 = d2, d1   # FlipDirection has no effect on distance-distance (verified)
+    O, T = _c.swFeatureChamferOption_e, _c.swChamferType_e
+    options = (O.swFeatureChamferTangentPropagation if propagate else 0) | (O.swFeatureChamferFlipDirection if flip else 0)
+    doc = model.doc
     _marked(doc, items, 0, False)
-    feature = doc.FeatureManager.InsertFeatureChamfer(
-        _c.swFeatureChamferOption_e.swFeatureChamferTangentPropagation,
-        _c.swChamferType_e.swChamferDistanceDistance if distance2 is not None else _c.swChamferType_e.swChamferAngleDistance,
-        distance, 0. if distance2 is not None else angle if angle is not None else math.pi / 4,
-        distance2 if distance2 is not None else 0., 0, 0, 0)
+    if all(vertices):
+        feature = doc.FeatureManager.InsertFeatureChamfer(
+            options, T.swChamferVertex, 0., 0., 0., distance,
+            distance2 if distance2 is not None else distance, distance3 if distance3 is not None else distance)
+    else:
+        feature = doc.FeatureManager.InsertFeatureChamfer(
+            options, T.swChamferDistanceDistance if d2 is not None else T.swChamferAngleDistance,
+            d1, 0. if d2 is not None else angle if angle is not None else math.pi / 4, d2 or 0., 0, 0, 0)
     return _check(feature, "chamfer", "distance too large for the selected edges?")
 
 

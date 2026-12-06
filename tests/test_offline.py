@@ -35,6 +35,14 @@ class _Face:
     interfaces = ("IFace2",)
 
 
+class _Vertex:
+    interfaces = ("IVertex",)
+
+
+class _Body:
+    interfaces = ("IBody2",)
+
+
 class Untouchable:
     """Model stand-in that fails the test if a function reaches for the document or the application:
     validation must reject bad arguments before any native call."""
@@ -246,6 +254,16 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.Sketch(m, None).offset([object()], .001, both=True, cap_ends="round"),
     lambda m: build.Sketch(m, None).constrain([object()], "sideways"),            # unknown relation
     lambda m: build.Sketch(m, None).constrain([], "fixed"),
+    lambda m: build.chamfer(m, [], .001),
+    lambda m: build.chamfer(m, [_Edge()], 0.),
+    lambda m: build.chamfer(m, [_Edge()], .001, math.pi / 2),                    # SW fails at 90 degrees
+    lambda m: build.chamfer(m, [_Edge()], .001, distance3=.001),                  # vertices only
+    lambda m: build.chamfer(m, [_Edge(), _Vertex()], .001),
+    lambda m: build.chamfer(m, [_Vertex()], .001, math.pi / 6),
+    lambda m: build.mirror(m, [], object()),
+    lambda m: build.mirror(m, [object()], object(), merge=False),                 # body mirrors only
+    lambda m: build.mirror(m, [_Body()], object(), geometry=True),
+    lambda m: build.mirror(m, [_Body(), object()], object()),
     lambda m: build.surface_extrude(m, object(), .01, depth2=.01),
     lambda m: build.surface_extrude(m, object(), .01, end="next"),
     lambda m: build.surface_extrude(m, object(), .01, until2=object()),

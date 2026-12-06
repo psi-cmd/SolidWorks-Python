@@ -4389,6 +4389,134 @@ def test_sketch_relations_pierce_and_3d(r):
     assert r("direction") == pytest.approx([1 / math.sqrt(3)] * 3, abs=1e-9)
 
 
+# --- chamfer sides, vertex chamfer, propagation; feature and body mirrors (F08, F14) -----------------
+
+CHAMFER_BLOCK = (NEW_PART.format(name="cb8") + "opened.append(cb8)\n"
+                 "with cb8.sketch(cb8.planes.front) as s0:\n    s0.corner_rect((-20*mm,-15*mm),(20*mm,15*mm))\ncb8.extrude(s0,20*mm)\n"
+                 "v0=cb8.mass['volume']\n"
+                 "top=lambda: [f for f in cb8.faces if abs(f.Normal[2]-1)<1e-9][0]\n"
+                 "front=lambda: [f for f in cb8.faces if abs(f.Normal[1]+1)<1e-9][0]\n"
+                 "def top_front():\n"
+                 "    for e in cb8.edges:\n"
+                 "        a,b=e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint()\n"
+                 "        if all(abs(p[1]+.015)<1e-9 and abs(p[2]-.02)<1e-9 for p in (a,b)):\n"
+                 "            return e\n"
+                 "corner=lambda: next(v for e in cb8.edges for v in (e.GetStartVertex(),e.GetEndVertex())\n"
+                 "                    if max(abs(a-b) for a,b in zip(v.GetPoint(),(.02,-.015,.02)))<1e-9)\n"
+                 "legs=lambda: [(top().GetBox()[1]+.015)/mm,(.02-front().GetBox()[5])/mm]\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("call,legs", [
+    ("4*mm,math.radians(30)", [4 * math.tan(math.radians(30)), 4]),
+    ("4*mm,math.radians(30),distance_face=top()", [4, 4 * math.tan(math.radians(30))]),
+    ("4*mm,math.radians(30),distance_face=front()", [4 * math.tan(math.radians(30)), 4]),
+    ("2*mm,distance2=5*mm", [5, 2]), ("2*mm,distance2=5*mm,distance_face=top()", [2, 5]),
+    ("10*mm", [10, 10])])
+def test_chamfer_sides(r, call, legs):
+    """The top front edge of a 40 x 30 x 20 block: distance on the front face by default (the second
+    adjacent face), the other leg distance * tan(angle) on the top; distance_face=top moves it (native
+    flip for angle-distance, swapped distances for two distances, where the flip does nothing).
+    Removed volume = 40 x legs / 2."""
+    r(based("cb8", CHAMFER_BLOCK) + f"f=cb8.chamfer(top_front(),{call})\nremoved=(v0-cb8.mass['volume'])/mm**3\n"
+      "got=legs()\ncb8.doc.ClearSelection2(True)\nf.Select2(False,0)\ncb8.doc.Extension.DeleteSelection2(0)")
+    assert r("got") == pytest.approx(legs, abs=1e-9)
+    assert r("removed") == pytest.approx(20 * legs[0] * legs[1], abs=1e-6)
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("call,removed", [("2*mm,distance2=3*mm,distance3=4*mm", 4), ("3*mm", 4.5)])
+def test_chamfer_vertex(r, call, removed):
+    """Vertex chamfer at the block corner (20, -15, 20) mm: a corner tetrahedron d1 d2 d3 / 6, each
+    distance along the vertex's edges in vertex.GetEdges() order."""
+    r(based("cb8", CHAMFER_BLOCK) + "v=corner()\n"
+      "dirs=[]\nfor e in v.GetEdges():\n"
+      "    a,b=e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint()\n"
+      "    o=b if max(abs(x-y) for x,y in zip(a,v.GetPoint()))<1e-9 else a\n"
+      "    n=math.dist(a,b)\n    dirs.append([(o[i]-v.GetPoint()[i])/n for i in range(3)])\n"
+      f"f=cb8.chamfer(v,{call})\nremoved=(v0-cb8.mass['volume'])/mm**3\n"
+      "tri=[x for x in cb8.faces if not any(abs(abs(c)-1)<1e-9 for c in x.Normal)][0]\n"
+      "pts=[e.GetStartVertex().GetPoint() for e in tri.GetEdges()]\n"
+      "along=[max(sum((p[i]-.02*(1,-.75,1)[i])*d[i] for i in range(3)) for p in pts)/mm for d in dirs]\n"
+      "cb8.doc.ClearSelection2(True)\nf.Select2(False,0)\ncb8.doc.Extension.DeleteSelection2(0)")
+    assert r("removed") == pytest.approx(removed, abs=1e-6)
+    assert r("along") == pytest.approx([2, 3, 4] if "distance3" in call else [3, 3, 3], abs=1e-9)
+
+
+@pytest.mark.parametrize("propagate", [True, False])
+def test_chamfer_propagation(r, propagate):
+    """A 40 x 30 x 20 block with a R5 vertical edge fillet: a 1 mm chamfer on the 35 mm top front edge
+    runs on round the tangent fillet arc and the right edge with propagate (0.5 x (35 + 25) plus the
+    arc by Pappus), or stops near the tangent point without it (a little over 0.5 x 35: the end is
+    not a flat cap)."""
+    r(NEW_PART.format(name="cp") + "opened.append(cp)\n"
+      "with cp.sketch(cp.planes.front) as s0:\n    s0.corner_rect((-20*mm,-15*mm),(20*mm,15*mm))\ncp.extrude(s0,20*mm)\n"
+      "cp.fillet([e for e in cp.edges if all(abs(p[0]-.02)<1e-9 and abs(p[1]+.015)<1e-9\n"
+      "           for p in (e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint()))],5*mm)\n"
+      "v0=cp.mass['volume']\n"
+      "e=next(e for e in cp.edges if e.GetCurve().IsLine() and all(abs(p[1]+.015)<1e-9 and abs(p[2]-.02)<1e-9\n"
+      "       for p in (e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint())))\n"
+      f"cp.chamfer(e,1*mm,propagate={propagate!r})\nremoved=(v0-cp.mass['volume'])/mm**3")
+    chain = 0.5 * (35 + 25) + 0.5 * math.pi / 2 * (5 - 1 / 3)     # prisms plus Pappus on the arc
+    if propagate:
+        assert r("removed") == pytest.approx(chain, abs=1e-6)
+    else:
+        assert 17.5 < r("removed") < chain - 10
+
+
+MIRROR_BASE = (NEW_PART.format(name="mi") + "opened.append(mi)\n"
+               "with mi.sketch(mi.planes.front) as s0:\n    s0.corner_rect((10*mm,-10*mm),(30*mm,10*mm))\nmi.extrude(s0,10*mm)\n"
+               "top=[f for f in mi.faces if abs(f.Normal[2]-1)<1e-9][0]\n"
+               "with mi.sketch(top) as s1:\n    s1.circle((20*mm,0),3*mm)\nboss=mi.extrude(s1,5*mm)\n"
+               "pm=mi.offset_plane(mi.planes.right,16.75*mm)\nv0=mi.mass['volume']\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("geometry", [False, True])
+def test_mirror_feature(r, geometry):
+    """A dia 6 x 5 boss on a 20 x 20 x 10 block (x 10..30) mirrored about x = 16.75 lands on the block at
+    x = 13.5 (adds 45 pi mm3, geometry pattern or not); mirrored about the right plane it would float at
+    x = -20: FeatureError with SOLIDWORKS' reason (instances are disjoint), nothing left behind."""
+    r(based("mi", MIRROR_BASE) + f"f=mi.mirror(boss,pm,geometry={geometry!r})\nadded=(mi.mass['volume']-v0)/mm**3\n"
+      "n=len(mi.features())\ntry:\n    mi.mirror(boss,mi.planes.right)\n    err=None\nexcept FeatureError as e:\n    err=str(e)\n"
+      "after=[len(mi.features())-n,(mi.mass['volume']-v0)/mm**3]\n"
+      "mi.doc.ClearSelection2(True)\nf.Select2(False,0)\nmi.doc.Extension.DeleteSelection2(0)")
+    assert r("added") == pytest.approx(45 * math.pi, abs=1e-6)
+    assert "disjoint" in r("err")      # SOLIDWORKS' reason ("no geometry" when it gives none)
+    assert r("after") == pytest.approx([0, 45 * math.pi], abs=1e-6)
+
+
+@pytest.mark.parametrize("touch,merge,bodies", [(True, True, [12282.743]), (True, False, [6141.372, 6141.372]),
+                                               (False, False, [4141.372, 4141.372]), (False, True, None)])
+def test_mirror_body(r, touch, merge, bodies):
+    """The block (with its boss) mirrored as a body about the right plane: touching the plane (x 0..30)
+    merged into one body or kept as two; apart (x 10..30) kept as two, while merging fails (FeatureError)."""
+    x0 = 0 if touch else 10
+    r(NEW_PART.format(name="mb") + "opened.append(mb)\n"
+      f"with mb.sketch(mb.planes.front) as s0:\n    s0.corner_rect(({x0}*mm,-10*mm),(30*mm,10*mm))\nmb.extrude(s0,10*mm)\n"
+      "top=[f for f in mb.faces if abs(f.Normal[2]-1)<1e-9][0]\n"
+      "with mb.sketch(top) as s1:\n    s1.circle((20*mm,0),3*mm)\nmb.extrude(s1,5*mm)\n"
+      f"try:\n    f=mb.mirror(mb.bodies(),mb.planes.right,merge={merge!r})\n    err=None\nexcept FeatureError as e:\n    err=str(e)\n"
+      "vols=sorted(round(b.GetMassProperties(1)[3]/mm**3,3) for b in mb.bodies())")
+    if bodies is None:
+        assert "Failed to merge" in r("err") and len(r("vols")) == 1
+    else:
+        assert r("err") is None and r("vols") == pytest.approx(bodies, abs=1e-3)
+        assert r("f.GetTypeName2()") == "MirrorSolid"
+
+
+@pytest.mark.parametrize("knit,sheets", [(True, 1), (False, 2)])
+def test_mirror_sheet_knit(r, knit, sheets):
+    """A 20 x 20 planar sheet touching the right plane (x 0..20) mirrored as a body: knit=True joins
+    the copy into one 800 mm2 sheet, knit=False leaves two."""
+    r(NEW_PART.format(name="mk") + "opened.append(mk)\n"
+      "with mk.sketch(mk.planes.front) as s0:\n    s0.corner_rect((0,-10*mm),(20*mm,10*mm))\nmk.planar_surface(s0)\n"
+      f"mk.mirror(mk.bodies(False),mk.planes.right,merge=False,knit={knit!r})\n"
+      "area=sum(f.GetArea() for b in mk.bodies(False) for f in b.GetFaces())/mm**2")
+    assert r("len(mk.bodies(False))") == sheets
+    assert r("area") == pytest.approx(800, abs=1e-6)
+
+
 # --- geometry: closed and missing projections, branches, overlap, closest point on faces (G10, G12, G14)
 
 def test_projection_closed_and_missing(r):

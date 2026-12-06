@@ -997,10 +997,11 @@ class Model:
         from swpy import build
         return build.combine(self, bodies, operation, main)
 
-    def mirror(self, features, plane, merge=True, geometry=False) -> "IFeature":
-        """Mirror features about a plane."""
+    def mirror(self, features, plane, merge=True, geometry=False, *, knit=False) -> "IFeature":
+        """Mirror features (geometry=True: faces only) or bodies (merge joins a copy touching the
+        plane to its original, knit joins mirrored sheets) about a plane or planar face."""
         from swpy import build
-        return build.mirror(self, features, plane, merge, geometry)
+        return build.mirror(self, features, plane, merge, geometry, knit=knit)
 
     def linear_pattern(self, features, direction, count, spacing, reverse=False, geometry=False,
                        *, direction2=None, count2=1, spacing2=0., reverse2=False, seed_only2=False, skip=None) -> "IFeature":
@@ -1023,10 +1024,13 @@ class Model:
                                       count2=count2, angle2=angle2, equal_spacing2=equal_spacing2,
                                       symmetric=symmetric, skip=skip)
 
-    def chamfer(self, edges, distance, angle=None, *, distance2=None) -> "IFeature":
-        """Distance-angle chamfer (45 degrees default) or two distances in metres."""
+    def chamfer(self, edges, distance, angle=None, *, distance2=None, distance3=None, distance_face=None,
+                propagate=True) -> "IFeature":
+        """Chamfer edges (distance-angle, 45 degrees default, or two distances in metres; distance_face
+        takes distance) or vertices (distance, distance2, distance3 along vertex.GetEdges())."""
         from swpy import build
-        return build.chamfer(self, edges, distance, angle, distance2=distance2)
+        return build.chamfer(self, edges, distance, angle, distance2=distance2, distance3=distance3,
+                             distance_face=distance_face, propagate=propagate)
 
     def variable_fillet(self, edge, start_radius, end_radius, *, middle_radius, view="*Isometric") -> "IFeature":
         """Variable-radius fillet on one straight edge, with midpoint control."""

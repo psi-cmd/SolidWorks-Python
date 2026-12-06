@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format follows
   translate2=)`, `cut(end2="vertex" | "through_next", until2=)`, `revolve(end2="vertex", offset2=)`.
 - `revolve(bodies=)` feature scope.
 - `Sketch.offset(cap_ends="arc" | "line", base_construction=)`.
+- `chamfer(distance_face=, propagate=)` and vertex chamfers (`distance2`, `distance3`).
+- `mirror` of bodies (`merge`, `knit=`).
 - `surface_extrude(face, delete_face=, knit=)` extrudes a face's outline, optionally removing the face
   and knitting the walls to the remaining sheet.
 
