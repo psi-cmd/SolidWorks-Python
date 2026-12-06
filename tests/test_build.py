@@ -2150,6 +2150,107 @@ def test_drawing_view_configuration(r):
     assert widths[1]-widths[0] == pytest.approx(.03)
 
 
+# -- Batch 28: drawing annotation (sections, details, dimensions, notes, BOM, balloons, title block)
+
+DRAWN_BLOCK = (NEW_PART.format(name="dblk") + "opened.append(dblk)\n"
+               "with dblk.sketch(dblk.planes.front) as s:\n    s.rect((0, 0), .04, .03)\n"
+               "dblk.extrude(s, .02)\n"
+               "with dblk.sketch(dblk.planes.front) as s:\n    s.circle((0, 0), .005)\n"
+               "dblk.cut(s)\ndpath = dblk.save(os.path.join(out, 'dblk.SLDPRT'))\n")
+
+
+def test_drawing_section_detail_dimensions(r):
+    r(DRAWN_BLOCK + "from swpy import drawing as D\n"
+      "dd = dblk.create_drawing('gb', units='mm')\nopened.append(dd)\n"
+      "front = dd.views()[0]\nnviews = len(dd.views())")
+    assert r("dd.doc.GetUserPreferenceIntegerValue(swconst.swUserPreferenceIntegerValue_e.swUnitSystem)") == 5
+    # section through the hole: two hatched faces either side of it
+    r("sec = dd.section_view(front, ((0, 0, 0), (.01, 0, 0)), (.0629, .03))")
+    assert r("sec.Type, sec.GetFaceHatchCount()") == [2, 2]
+    msg = r("try:\n    dd.section_view(front, ((0, .05, 0), (.01, .05, 0)), (.2, .03), 'Z')\n    m = 'no error'\n"
+            "except FeatureError as e:\n    m = str(e)\nm")
+    assert "misses" in msg
+    assert r("len(dd.views())") == r("nviews") + 1          # the failed section left nothing behind
+    r("det = dd.detail_view(front, (.005, 0, 0), .006, (.22, .17))")
+    assert r("det.Type, det.ScaleDecimal / front.ScaleDecimal") == [3, 2]
+    r("e = D.view_edges(front)\n"
+      "d1 = dd.dimension(front, e.circular()[0], kind='diameter')\n"
+      "d2 = dd.dimension(front, e.parallel(X).sort(key=lambda x: x.GetCurve().LineParams[1])[-1])\n"
+      "d3 = dd.dimension(front, *e.parallel(Y), kind='horizontal')\n"
+      "side = [x for x in dblk.edges.parallel(Y) if abs(x.GetCurve().LineParams[2] - .02) < 1e-9][0]\n"
+      "d4 = dd.dimension(front, side)\n"                                  # an edge taken from the part itself
+      "dims = [d1, d2, d3, d4]\nbox = front.GetOutline()")
+    assert r("[D.dimension_value(d) for d in dims]") == pytest.approx([.01, .04, .04, .03])
+    assert r("d1.Type2") == swconst_value(r, "swDimensionType_e.swDiameterDimension")
+    pos = r("[list(d.GetAnnotation().GetPosition())[:2] for d in dims]")
+    box = r("list(box)")
+    assert len({(round(x, 4), round(y, 4)) for x, y in pos}) == 4            # no two texts on top of each other
+    assert pos[1][1] > box[3] and pos[2][1] > pos[1][1]                       # stacked above the view
+    assert pos[3][0] < box[0] or pos[3][0] > box[2]                           # beside it
+    msg = r("try:\n    dd.dimension(front, e[0], kind='angular')\n    m = 'no error'\nexcept ValueError as e:\n    m = str(e)\nm")
+    assert "unknown dimension kind" in msg
+
+
+def test_drawing_model_items_marks_notes_title(r):
+    r(DRAWN_BLOCK + "from swpy import drawing as D\n"
+      "dn = dblk.create_drawing('gb', units='mm')\nopened.append(dn)\nfront = dn.views()[0]\n"
+      "items = dn.model_items()\n"
+      "shown = [round(a.GetSpecificAnnotation().GetDimension2(0).SystemValue, 6) for v in dn.views()"
+      " for a in (v.GetAnnotations() or []) if a.GetType() == 4]")
+    assert r("shown") == [.02]                         # the extrude depth, once although two views show it
+    assert r("len([a for a in items if a.GetType() == 4])") == 1
+    assert r("len(dn.center_marks(front)), len(dn.center_marks(front))") == [1, 1]
+    r("sec = dn.section_view(front, ((0, 0, 0), (.01, 0, 0)), (.0629, .03))\n"
+      "hole = [f for f in sec.GetVisibleEntities2(None, 3) if f.GetSurface().IsCylinder()][0]\n"
+      "cl = dn.center_line(sec, hole)")
+    assert r("sec.GetCenterLineCount()") == 1
+    r("n = dn.note('NOTE 1', (.02, .02))\n"
+      "rq = dn.requirements(['未注倒角 C0.5', '去毛刺'], (.2, .06))")
+    assert r("[list(n.GetAnnotation().GetPosition())[:2], n.GetText()]") == [pytest.approx([.02, .02]), "NOTE 1"]
+    in_views = r("[a.GetSpecificAnnotation().GetText() for v in dn.views() for a in (v.GetAnnotations() or [])"
+                 " if a.GetType() == 6]")
+    assert not [t for t in in_views if t.startswith(("NOTE", "技术"))]       # on the sheet, not in a view
+    assert r("rq.GetText()") == "技术要求\r\n1. 未注倒角 C0.5\r\n2. 去毛刺"
+    assert r("rq.GetAnnotation().GetTextFormat(0).TypeFaceName, n.GetAnnotation().GetTextFormat(0).TypeFaceName") \
+        == ["FangSong", "Century Gothic"]
+    assert "a3 - gb" in r("list(D.sheet_formats())")
+    r("dn.add_sheet('GB', (.42, .297), template='a3 - gb')\n"
+      "tb = dn.title_block(DrawnBy='Li', Material='ABS')")
+    tb = r("tb")
+    assert tb["DrawnBy"] == "Li" and tb["Material"] == "ABS" and tb["SW-Sheet Name"] == "GB"
+    assert r("dn.props['DrawnBy']") == "Li"
+    msg = r("try:\n    dn.add_sheet('X', (.42, .297), template='no such format')\n    m = 'no error'\n"
+            "except ValueError as e:\n    m = str(e)\nm")
+    assert "no sheet format" in msg
+
+
+def test_drawing_bom_table_and_balloons(r):
+    r(DRAWN_BLOCK + NEW_PART.format(name="dpin") + "opened.append(dpin)\n"
+      "with dpin.sketch(dpin.planes.top) as s:\n    s.circle((0, 0), .004)\n"
+      "dpin.extrude(s, .03)\npinpath = dpin.save(os.path.join(out, 'dpin.SLDPRT'))\n"
+      "atpl = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "dasm = Model(sw.NewDocument(atpl, 0, 0, 0))\nopened.append(dasm)\n"
+      "dasm.add_component(dpath)\ndasm.add_component(pinpath, at=(.06, 0, 0))\ndasm.add_component(pinpath, at=(.08, 0, 0))\n"
+      "dasm.save(os.path.join(out, 'dasm.SLDASM'))\n"
+      "from swpy import drawing as D\n"
+      "ad = dasm.create_drawing('gb', views=['*Isometric'], units='mm')\nopened.append(ad)\nav = ad.views()[0]\n"
+      "bt = ad.bom_table(av, (.15, .2))\nballs = ad.balloons(av)\nrows = D.table_text(bt)")
+    rows = r("rows")
+    assert rows[0] == ["ITEM NO.", "PART NUMBER", "DESCRIPTION", "QTY."]
+    assert sorted([row[1], row[3]] for row in rows[1:]) == [["dblk", "1"], ["dpin", "2"]]
+    part_of = {row[0]: row[1] for row in rows[1:]}
+    balls = r("balls")
+    assert sorted(b[0] for b in balls) == ["1", "2"]
+    assert all(comp.rsplit("-", 1)[0] == part_of[num] for num, comp in balls)   # balloon number = BOM row
+    assert r("D.table_text(bt) == rows")                                          # numbering settled
+    msg = r("try:\n    ad.bom_table(av, (.15, .2), kind='flat')\n    m = 'no error'\nexcept ValueError as e:\n    m = str(e)\nm")
+    assert "unknown BOM kind" in msg
+
+
+def swconst_value(r, name):
+    return r(f"swconst.{name}")
+
+
 @pytest.mark.parametrize("axis,bounds",[
     (0,[.01,-.04,-.015,.03,0,.015]),
     (1,[0,-.015,-.03,.04,.015,-.01]),

@@ -195,7 +195,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | Split body | partial (B14) | Multiple/nonplanar cutters, multibody, missed cutter, save/consume variants. |
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface, parametric projected curve | blocked (C02, C03) | See C rows. |
-| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, other sheet metal, advanced assembly mates/patterns (interference done, B23), drawing annotation/BOM, configuration management | not started | Establish native availability and protocol individually. |
+| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, other sheet metal, advanced assembly mates/patterns (interference done, B23), drawing annotation/BOM (first set B28), configuration management | not started | Establish native availability and protocol individually. |
 | api-reference.md | gap | ~80 public names from batches 1-16 missing (test_docs coverage fails offline). |
 
 ## 1. Batch log (evidence)
@@ -788,6 +788,16 @@ Report: no findings, two accepted (sun gear, seal ring); driving the carrier 11/
 These were reading errors that the contact checks could not see: a clearance one mm too large or
 material that touches nothing breaks no rule; only checking the model's dimensions against the
 drawing finds them.
+
+### Batch 28 — rt51 (drawing annotation)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| A04 | `create_drawing(template, units=)`: template by name from the installation's and the configured template folders (`drawing_templates()`: ansi, gb, iso ...); `units` sets the drawing's unit system (the installed standard templates are IPS: a "gb" drawing dimensioned in inches). `add_sheet(template=)` takes a sheet-format name (`sheet_formats()`: "a3 - gb" ...). drawing_section_detail_dimensions checks MMGS. | Rotated views (`view.Angle`) are converted but untested. |
+| N01 | Annotation, new in `swpy.drawing` with Model wrappers: `section_view` (full section along a line through two model points or sheet positions, clipped to the view outline plus 5 mm), `detail_view` (circle around a model point, radius at model size, absolute scale), `dimension` (one or two entities; smart/horizontal/vertical/diameter/radius; default text position: 45 deg leader for circles, otherwise outside the view stacked beyond the dimensions already on that side), `model_items` (feature dimensions; a dimension SOLIDWORKS puts into two views is kept once), `note` / `requirements` (on the sheet; CJK text in FangSong), `center_marks` (auto-inserted marks replaced, each once), `center_line`, `bom_table` + `table_text`, `balloons` (returns (number, component)), `title_block` (custom properties; returns what the format's linked notes show). Helpers `to_sheet`, `view_edges`, `dimension_value`. Three live tests: section hatched (2 faces) and a missing cut raising with no view left; detail at twice the parent scale; dimensions 10/40/40/30 mm incl. an edge taken from the part, four distinct text positions stacked outside; depth dimension shown once; centre marks 1 after two calls; centre line on the section's hole face; notes on the sheet, FangSong for 技术要求; GB A3 title block fields; BOM dblk x1 / dpin x2 and each balloon's number matching its component's BOM row. Every view was also checked in the exported PDF. | Section variants (aligned, offset, half, partial, excluded components), broken-out sections, auxiliary views; ordinate/chamfer/angular dimensions and tolerances; balloon placement control; BOM columns beyond the template's; title-block field names depend on the sheet format. |
+| P1 | Found while building it: sketch coordinates in an active drawing view are at model size relative to the model origin (sheet = origin + scale x sketch), not sheet positions. The first prototype drew the section line 15 cm above the part: SOLIDWORKS made "Section A-A" anyway, unhatched, a plain projection - a non-null view that cut nothing. `section_view` now converts, and treats a view with no hatched face as a failure (deleted, FeatureError). | |
+| P2 | A BOM read straight after `InsertBomTable4` listed blk 1 / pin 2; the first rebuild renumbered it pin 1 / blk 2 and the balloons follow the rebuilt order. `bom_table` rebuilds before returning. Configuration "" gave an empty three-column table (no QTY column): the view's referenced configuration is passed. Balloons placed while an empty BOM existed read "*". | |
+| P3 | Notes: the default Century Gothic draws no line that starts with a Chinese character (the PDF showed "1. 未注倒角" but not the title line "技术要求"); FangSong draws them. IDisplayDimension.GetType() is not the dimension kind (5 for both diameter and radius); Type2 is. | |
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

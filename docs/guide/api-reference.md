@@ -69,7 +69,13 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `bom(top_level=True)` | Bill of materials |
 | `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
 | `neighbours(within=2e-3, *, contact=1e-6, patches=False, fit_depth=1e-3, facing=1e-3)` | Component pairs within `within` (m): kind overlap/contact/gap, closest distance, points, face type at each point (plane normal / cylinder axis and origin), nearest first; `patches=True` lists for touching pairs the faces lying on each other ("patches", planes with an "outline"), curved faces touching along a line ("lines"), on overlaps the faces pushed into each other by up to `fit_depth` ("fits"), and on every row the faces facing each other across up to `facing` ("gaps") |
-| `create_drawing(template=None, views="standard")`, `add_view(...)`, `sheets()`, `views()` | Drawings |
+| `create_drawing(template=None, views="standard", *, units=None)`, `add_view(...)`, `add_sheet(name, size, *, scale, first_angle, template)`, `activate_sheet(name)`, `sheets()`, `views()` | Drawings (`template`: path or name, e.g. `"gb"`; sheet `template`: `.slddrt` path or name such as `"a3 - gb"`) |
+| `section_view(view, line, at, label="A", *, flip=False)`, `detail_view(view, center, radius, at, label="B", *, scale=None)` | Drawing views; points are model points (3-tuples) or sheet positions (2-tuples). A section that cuts nothing raises `FeatureError` |
+| `dimension(view, *entities, at=None, kind="smart")`, `model_items(view=None, kinds=("dimensions",))` | Drawing dimensions (kinds smart/horizontal/vertical/diameter/radius) and model items (each dimension once) |
+| `note(text, at, *, view=None, font=None)`, `requirements(items, at, title="技术要求", *, font=None)` | Notes; Chinese text gets FangSong |
+| `center_marks(view, *, holes=True, fillets=False, slots=False)`, `center_line(view, a, b=None)` | Centre marks (each once), centre lines |
+| `bom_table(view, at, *, kind="top", template=None, config=None)`, `balloons(view, *, layout="square")` | BOM table (`ITableAnnotation`), balloons `[(number, component)]` |
+| `title_block(**fields)` | Set title-block properties; `{property: shown text}` |
 | `save(path=None)`, `export(path, all_sheets=True)` | Save / save a copy in another format |
 | `batch(rebuild=True)` | Context manager: freeze graphics and the feature tree, rebuild once at the end (if anything changed and `rebuild` is true). Nestable |
 
@@ -86,6 +92,10 @@ Predefined in scripts.
 The implementations behind the `Model` methods above, as functions taking the model first
 (`build.extrude(model, ...)`); constants `assembly.MATES` and `assembly.ALIGN` list the mate kinds and
 alignments, `assembly.LINE_ANGLE` is how far from opposite (rad) the normals of a line contact may be.
+`swpy.drawing` also has view helpers: `to_sheet(view, point)` (sheet position of a model point),
+`view_edges(view)` (`Edges` shown in a view), `dimension_value(display_dimension)` (SI value),
+`table_text(table)` (rows of a drawing table), `drawing_templates()` and `sheet_formats()`
+(`{name: path}` of the installed `.drwdot` / `.slddrt` files).
 
 ### `class Dims`
 Returned by `model.dims`.

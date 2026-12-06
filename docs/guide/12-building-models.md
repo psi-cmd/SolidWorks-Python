@@ -350,9 +350,48 @@ print(drawing.export(os.path.join(out, "plate.pdf")))
 
 | Method | Does |
 |---|---|
-| `create_drawing(template=None, views="standard")` | New drawing of a **saved** part/assembly. `views`: `"standard"`, `"first_angle"`, a list like `["*Front", "*Isometric"]`, or `None`. Returns a `Model` |
+| `create_drawing(template=None, views="standard", *, units=None)` | New drawing of a **saved** part/assembly. `template`: a path or a name from `drawing.drawing_templates()` (`"gb"`, `"iso"` ...); `units`: `"mm"`, `"inch"` ... (the installed standard templates use inches). `views`: `"standard"`, `"first_angle"`, a list like `["*Front", "*Isometric"]`, or `None`. Returns a `Model` |
 | `add_view(model_path, view="*Front", at=(x, y))` | Add a named view at a sheet position (m) |
+| `add_sheet(name, size, template=...)` | New sheet; `template` a `.slddrt` path or a name from `drawing.sheet_formats()` such as `"a3 - gb"` |
 | `sheets()` / `views()` | Sheet names / views of the active sheet (`IView`) |
+
+### Annotating a drawing
+
+Geometry is given in model terms: a point `(x, y, z)` in the coordinates of the view's model (a
+2-tuple is a sheet position), lengths in m at model size. Text positions `at` are sheet positions (m).
+
+```python
+from swpy import drawing as D
+d = part.create_drawing("gb", units="mm")
+front = d.views()[0]
+a = d.section_view(front, ((0, 0, 0), (1, 0, 0)), at=(.06, .03))       # cut along y = 0, label A-A
+b = d.detail_view(front, (5*mm, 0, 0), 6*mm, at=(.22, .17))              # circle r6 around the point, 2x
+e = D.view_edges(front)                                                  # an Edges query of what the view shows
+d.dimension(front, e.circular()[0], kind="diameter")                     # 45 deg leader outside the circle
+d.dimension(front, *e.parallel(Y), kind="horizontal")                    # stacked outside the view
+d.dimension(front, part.edges.radius(5*mm)[0])                           # edges of the part work too
+d.model_items()                                                          # feature dimensions, each once
+d.center_marks(front)
+d.requirements(["未注倒角 C0.5", "去毛刺"], at=(.2, .06))                   # 技术要求 + numbered lines
+d.add_sheet("A3", (.42, .297), template="a3 - gb")
+d.title_block(DrawnBy="Li", Material="ABS")                              # {property: text shown}
+```
+
+| Method | Does |
+|---|---|
+| `section_view(view, line, at, label="A", *, flip=False)` | Full section along the line through two points, extended across the view. Raises `FeatureError` (and leaves no view) if nothing is cut |
+| `detail_view(view, center, radius, at, label="B", *, scale=None)` | Detail circle; `scale` absolute, default twice the parent's |
+| `dimension(view, *entities, at=None, kind="smart")` | One or two edges/faces/vertices; `kind` `smart`, `horizontal`, `vertical`, `diameter`, `radius`. Returns the `IDisplayDimension`; `drawing.dimension_value(dd)` is its SI value |
+| `model_items(view=None, kinds=("dimensions",))` | Insert model dimensions (`all_dimensions`, `notes`, `cosmetic_threads`, `hole_callouts`); duplicates across views removed |
+| `note(text, at, *, view=None, font=None)` / `requirements(items, at, title="技术要求")` | Notes on the sheet (or in `view`). Text with Chinese characters gets FangSong: the default Century Gothic draws no line that starts with one |
+| `center_marks(view, *, holes=True, fillets=False, slots=False)` / `center_line(view, a, b=None)` | Centre marks (each once) / a centre line of a cylindrical face or between two edges |
+| `bom_table(view, at, *, kind="top", template=None, config=None)` | BOM of the assembly in the view (`top`, `parts`, `indented`); `drawing.table_text(table)` reads its rows |
+| `balloons(view, *, layout="square")` | One balloon per component, numbered from the BOM: `[(number, component), ...]` |
+| `title_block(**fields)` | Set the drawing's custom properties; returns what the sheet format's linked notes show |
+
+Sketch coordinates inside an active drawing view are model-size and relative to the model origin, not
+sheet positions; `section_view` and `detail_view` convert for you (`drawing.to_sheet(view, point)` goes
+the other way).
 
 ## Document type
 

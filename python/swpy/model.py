@@ -1048,10 +1048,11 @@ class Model:
         return assembly.transform_component(self, component, transform)
 
     # -- drawings, saving, export (swpy.drawing) ------------------------------------
-    def create_drawing(self, template=None, views="standard") -> "Model":
-        """New drawing of this saved part/assembly with standard views (or a list like ['*Front'])."""
+    def create_drawing(self, template=None, views="standard", *, units=None) -> "Model":
+        """New drawing of this saved part/assembly with standard views (or a list like ['*Front']);
+        template: path or name ('gb', 'iso' ...), units: 'mm', 'inch' ..."""
         from swpy import drawing
-        return drawing.create_drawing(self, template, views)
+        return drawing.create_drawing(self, template, views, units=units)
 
     def add_view(self, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, config=None) -> "IView":
         """Drawing: insert a named model view at a sheet position (m)."""
@@ -1077,6 +1078,62 @@ class Model:
         """Drawing: views (IView) of the active sheet."""
         from swpy import drawing
         return drawing.views(self)
+
+    def section_view(self, view, line, at, label="A", *, flip=False) -> "IView":
+        """Drawing: full section of `view` along line=(p1, p2) (model points or sheet positions), at `at`."""
+        from swpy import drawing
+        return drawing.section_view(self, view, line, at, label, flip=flip)
+
+    def detail_view(self, view, center, radius, at, label="B", *, scale=None) -> "IView":
+        """Drawing: detail of `view` in a circle (centre: model point or sheet position, radius: model m)."""
+        from swpy import drawing
+        return drawing.detail_view(self, view, center, radius, at, label, scale=scale)
+
+    def dimension(self, view, *entities, at=None, kind="smart") -> "IDisplayDimension":
+        """Drawing: dimension one or two edges/faces/vertices shown in `view` (kind smart/horizontal/
+        vertical/diameter/radius)."""
+        from swpy import drawing
+        return drawing.dimension(self, view, *entities, at=at, kind=kind)
+
+    def model_items(self, view=None, kinds=("dimensions",)) -> list:
+        """Drawing: insert the model's dimensions (notes, cosmetic threads, hole callouts) into views."""
+        from swpy import drawing
+        return drawing.model_items(self, view, kinds)
+
+    def note(self, text, at, *, view=None, font=None) -> "INote":
+        """Drawing: a note at sheet position `at` (on the sheet, or attached to `view`)."""
+        from swpy import drawing
+        return drawing.note(self, text, at, view=view, font=font)
+
+    def requirements(self, items, at, title="技术要求", *, font=None) -> "INote":
+        """Drawing: numbered technical-requirement note."""
+        from swpy import drawing
+        return drawing.requirements(self, items, at, title, font=font)
+
+    def center_marks(self, view, *, holes=True, fillets=False, slots=False) -> list:
+        """Drawing: centre marks on the view's holes (fillets, slots), each once."""
+        from swpy import drawing
+        return drawing.center_marks(self, view, holes=holes, fillets=fillets, slots=slots)
+
+    def center_line(self, view, a, b=None) -> "ICenterLine":
+        """Drawing: centre line of a cylindrical face, or between two edges."""
+        from swpy import drawing
+        return drawing.center_line(self, view, a, b)
+
+    def bom_table(self, view, at, *, kind="top", template=None, config=None) -> "ITableAnnotation":
+        """Drawing: bill-of-materials table of the assembly in `view`, top-left at `at`."""
+        from swpy import drawing
+        return drawing.bom_table(self, view, at, kind=kind, template=template, config=config)
+
+    def balloons(self, view, *, layout="square") -> list:
+        """Drawing: balloon each component in `view` once (after `bom_table`). Returns (number, component)."""
+        from swpy import drawing
+        return drawing.balloons(self, view, layout=layout)
+
+    def title_block(self, **fields) -> dict:
+        """Drawing: set title-block properties; returns {property: shown text} of the sheet format."""
+        from swpy import drawing
+        return drawing.title_block(self, **fields)
 
     def export(self, path, all_sheets=True, *, sheets=None) -> str:
         """Save a copy as .step/.x_t/.igs/.stl/.pdf/.dxf/.dwg/.png ... (format from the extension)."""
