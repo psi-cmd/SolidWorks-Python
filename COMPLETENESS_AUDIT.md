@@ -753,15 +753,41 @@ the part views) - every one was settled by the drawing:
 - sun gear: clearance spline (8x2 H11 / d11, dia 10 H8 / f7), one circlip groove, on the housing side;
   captured by the planets' dia 24 collars 0.9 mm away (not by the carrier, 2.3 mm, as first read) -
   accepted: spur teeth carry no axial load;
-- internal gear: loose on the housing floor, turned by the keys, nothing of the frame drawn over it;
-  captured by the planet stage (touching, its dia 60 lip) - accepted;
+- internal gear (corrected after the cover rebuild): the housing floor and four cover lugs at h=19
+  locate it axially. All four lug faces touch the ring. The housing keys resist rotation; the
+  dia 60 lip still supports the planet stage. The ring no longer needs a capture exception;
 - seal ring: on the cover's outer hub, its outer face free - it seals against the washer tub the reducer
   is mounted on, not part of the assembly - accepted;
 - key-corner overlap (0.678 mm3): the housing keys' inner ends are drawn round (R1.5) in the plan view,
   like the internal gear's slot ends; modelled square, their corners stood 0.08 mm out of the slots
   (8 keys x 3 high x 0.028 mm2). Housing rebuilt with slot-shaped keys (63.6 g, unchanged); the
   housing/internal gear interference is gone.
-Report: no findings, three accepted with reasons; driving the carrier unchanged (11/3, -3.2, rigid).
+Report after the cover correction: no findings; two accepted (sun gear and seal ring). Driving the
+carrier gives the input ratio 11/3 and planet spin relative to the carrier -3.2.
+
+Second review (corrections to the readings above, rebuilt and re-checked):
+- cover lugs: the "4x10" lugs are 10 mm arcs of the dia 71/75 rim at the four 45-degree ribs, a=56..68 as
+  drawn; A-A shows them projected (r cos 45 = 21.3..29.8), which the old script had taken for their
+  radius (and so read 68 as 64). They bear on the internal gear's end face at h=19, 5.5 mm off the
+  carrier. The eight 1 mm ribs end at a=49 (A-A: 1 short of the tube end), not 56. Cover 74.4 g in ABS
+  against 68 g in table 1; about 6.5 g remain unexplained;
+- carrier support: 1 mm bosses on both faces (A-A: 6 over the bosses, plate 4), not 2 mm on one. Carrier
+  side: dia 8 (planet holes) and dia 7 (rivet holes) bosses in one plane on the rivet pin shoulders -
+  the planet gears' thrust face, 0.5 clear of their ends; far side: dia 8 bosses closing the 4.5 deep
+  blind planet holes and dia 7 x 2 counterbores for the flared pin heads (the counterbores cannot be
+  on the carrier side: their floor on the pin shoulders would put the plate into the planets). Pins
+  0.5 mm end play, planets 0.5 mm to the support, support 1.1 mm inside the internal gear's lip;
+- internal gear slots: both U arcs centred on the dia 69 circle (r=34.5), not r=33.5: the slot ends at
+  r=33 on the housing keys' round ends (eight R1.5 contacts), and the R2.5 wall is tangent to the
+  dia 64 groove wall (joined by a 0.4 mm neck inside the arc in the model). The "slot ends reach 1 mm
+  further in" above was the misread;
+- not modelled (no effect on fits): the carrier's sector recesses, 45-degree dia 4 holes and dia 20 ->
+  18 hub, and the flared rivet heads. Table masses of parts 3 and 12 exceed what their outlines can
+  hold (part 12's full dia 58/30 x 6 envelope in PVC is 16.3 g against 58 g) and are no target.
+Report: no findings, two accepted (sun gear, seal ring); driving the carrier 11/3, -3.2, rigid.
+These were reading errors that the contact checks could not see: a clearance one mm too large or
+material that touches nothing breaks no rule; only checking the model's dimensions against the
+drawing finds them.
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 

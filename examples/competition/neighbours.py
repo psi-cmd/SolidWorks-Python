@@ -60,9 +60,6 @@ ACCEPT = [
     # circlip groove, on the housing side: straight spur teeth push it nowhere, and if it drifts the
     # planets' dia 24 collars, which reach over its end face, stop it
     ("13_sun_gear*", "09_planet_gear*", "spur teeth: no axial load; the planet collars keep it on the shaft"),
-    # the internal gear lies loose on the housing floor, turned by the 8 keys; nothing of the frame is
-    # drawn over it - its weight (output shaft up) holds it down and lifting it lifts the planet stage
-    ("11_internal_gear*", "09_planet_gear*", "lies on the housing floor; the planet stage stops it lifting"),
     # the seal ring sits on the cover's outer hub: what it seals against is the washer tub the reducer is
     # mounted on, which is not part of this assembly
     ("08_seal_ring*", "*", "sealed against the mounting (washer tub), not part of this assembly"),

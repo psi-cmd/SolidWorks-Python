@@ -93,9 +93,10 @@ finish(m, "09_planet_gear_z20", "nylon", 5.23)
 # --- 11 internal gear z=64 (nylon, 24.113 g): outer dia 74 x 25. Bore from the slotted end (a=0):
 #     dia 62 x 7, dia 60 x 1, teeth a=8..22.5, dia 71 x 2.5 counterbore (it takes the planet gears'
 #     dia 24 collars). Slotted face: annular groove r=32..36 (B-B: dia 64 inside, 1 mm walls) 6 deep;
-#     at 8 places a U wall 1 mm thick (R2.5 outside) closes the groove round a slot 3 wide (R1.5 end
-#     at r=32, open through the outer wall) 4 deep, for the housing keys 8 x 3 (A-A is cut through
-#     a slot: its "4" is the slot depth).
+#     at 8 places a U wall 1 mm thick (R2.5 outside) closes the groove round a slot 3 wide, 4 deep, open
+#     through the outer wall, for the housing keys 8 x 3 (A-A is cut through a slot: its "4" is the slot
+#     depth). Both arcs are centred on the dia 69 circle (r=34.5), as the housing keys' round ends: the
+#     slot ends at r=33 and the R2.5 wall touches the groove's dia 64 inner wall.
 m = new_part()
 with m.sketch(m.planes.top) as s:
     s.circle((0, 0), 37 * M)
@@ -120,25 +121,26 @@ def radial(c):
     return lambda r, t: (r * M * u[0] + t * M * v[0], r * M * u[1] + t * M * v[1])
 
 
-qx = (32 ** 2 + 33.5 ** 2 - 2.5 ** 2) / (2 * 33.5)                           # R2.5 wall meets r=32
-qy = math.sqrt(32 ** 2 - qx ** 2)
+# The R2.5 end only touches the dia 64 wall: a 0.4 mm neck into that wall (inside the R2.5 arc where it
+# shows) joins the two, which a tangent line contact cannot.
+qx = 34.5 - math.sqrt(2.5 ** 2 - 0.2 ** 2)
 with m.sketch(m.planes.top) as s:                                           # U walls back into the groove
     for k in range(8):
         P = radial(math.radians(45 * k))
-        s.line(P(33.5, -2.5), P(36.5, -2.5))
+        s.line(P(34.5, -2.5), P(36.5, -2.5))
         s.line(P(36.5, -2.5), P(36.5, 2.5))
-        s.line(P(36.5, 2.5), P(33.5, 2.5))
-        s.arc(P(33.5, 0), P(33.5, 2.5), P(qx, qy))
-        s.arc((0, 0), P(qx, qy), P(qx, -qy), clockwise=True)
-        s.arc(P(33.5, 0), P(qx, -qy), P(33.5, -2.5))
+        s.line(P(36.5, 2.5), P(34.5, 2.5))
+        s.arc(P(34.5, 0), P(34.5, 2.5), P(qx, 0.2))
+        s.polyline([P(qx, 0.2), P(31.9, 0.2), P(31.9, -0.2), P(qx, -0.2)], close=False)
+        s.arc(P(34.5, 0), P(qx, -0.2), P(34.5, -2.5))
 m.extrude(s, 6 * M)
 with m.sketch(end_face(m, 0)) as s:                                         # slots 3 wide x 4 deep
     for k in range(8):
         P = radial(math.radians(45 * k))
-        s.line(P(33.5, -1.5), P(38, -1.5))
+        s.line(P(34.5, -1.5), P(38, -1.5))
         s.line(P(38, -1.5), P(38, 1.5))
-        s.line(P(38, 1.5), P(33.5, 1.5))
-        s.arc(P(33.5, 0), P(33.5, 1.5), P(33.5, -1.5))
+        s.line(P(38, 1.5), P(34.5, 1.5))
+        s.arc(P(34.5, 0), P(34.5, 1.5), P(34.5, -1.5))
 m.cut(s, 4 * M)
 finish(m, "11_internal_gear_z64", "nylon", 24.113)
 

@@ -7,7 +7,7 @@
 #   and the dia 24 collar cannot enter them, so the teeth ends rest on the internal gear's dia 60 / 62
 #   shoulder (a=8, h=36; nylon on nylon, greased) with the collar 0.5 above the counterbore floor. That
 #   puts the carrier plate at h=15.5..19.5 and its hub end 0.4 mm short of the output circlip (the upward
-#   stop, turning with the carrier); the cover tabs (ABS, a=64 -> h=15) are a back-up stop 0.5 clear.
+#   stop, turning with the carrier). The four cover lugs at a=68 bear on the fixed ring at h=19.
 #   Housing and cover touch the turning parts only through the bronze bushings and their circlips.
 #   Carrier support on the pin shoulders, planet shafts bottomed in the carrier's blind holes,
 #   bushings with their flanges on the hub ends, shafts located by circlips on the bushing flanges,

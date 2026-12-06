@@ -69,14 +69,30 @@ def finish(m, name, material, table_g):
 #     inner tube dia 24, cone to the dia 85 shoulder, flange plate a=48..50, skirt dia 127/123 to a=59.
 m = new_part()
 revolve(m, [(10.5, 0), (15, 0), (15, 25), (26, 25), (26, 28), (37.5, 41), (42.5, 41), (42.5, 48), (63.5, 48),
-            (63.5, 59), (61.5, 59), (61.5, 50), (40.5, 50), (40.5, 42.5), (36, 42.5), (24.5, 29.5), (12, 29.5),
+            (63.5, 59), (61.5, 59), (61.5, 50), (40.5, 50), (40.5, 42.5), (37.5, 42.5),
+            (37.5, 56), (35.5, 56), (35.5, 42.5), (24.5, 29.5), (12, 29.5),
             (12, 50), (8.5, 50), (8.5, 14), (10.5, 14)])
-#     8 radial ribs 1 thick inside the cone, with tabs r=21.6..30 out to a=64: a back-up axial stop for the
-#     carrier plate, 1 mm clear of it. The drawing's 13 + 12 = (68) would run 3 mm into the carrier; read as
-#     13 + 8 (the carrier is located by the output circlip and its planet collars, not by this ABS face).
+# Four 10 mm wide lugs continue the dia 71/75 rim from a=56 to a=68.
+# Their 45-degree positions project inboard in A-A. Sketch the true end view.
+with m.sketch(end_face(m, 56)) as s:
+    center = s.to_sketch((0, 56 * M, 0))[:2]
+    for k in range(4):
+        angle = 45 + 90 * k
+        arcs = []
+        for radius in (35.5, 37.5):
+            half_angle = math.degrees(math.asin(5 / radius))
+            start = polar(s, radius, angle - half_angle, 56)
+            end = polar(s, radius, angle + half_angle, 56)
+            clockwise = ((start[0] - center[0]) * (end[1] - center[1])
+                         < (start[1] - center[1]) * (end[0] - center[0]))
+            s.arc(center, start, end, clockwise=clockwise)
+            arcs.append((start, end))
+        s.line(arcs[0][0], arcs[1][0])
+        s.line(arcs[0][1], arcs[1][1])
+m.extrude(s, 12 * M)
+# Eight 1 mm radial ribs, their ends at a=49 (A-A: 1 short of the tube end a=50), inside the rim.
 with m.sketch(m.planes.front) as s:
-    s.polyline([(r * M, a * M) for r, a in [(11.5, 29), (24.5, 29), (36, 42), (36, 56.3), (30, 56.3), (30, 64),
-                                            (21.6, 64), (21.6, 56.3), (11.5, 56.3)]])
+    s.polyline([(r * M, a * M) for r, a in [(11.5, 29), (24.5, 29), (36, 42), (36, 49), (11.5, 49)]])
 rib = m.extrude(s, 1 * M, both=True)
 axis = m.reference_axis([m.planes.front, m.planes.right])
 m.circular_pattern([rib], axis, 8)
@@ -130,16 +146,25 @@ with m.sketch(end_face(m, 17)) as s:                  # planet shaft holes dia 5
 m.cut(s, 4 * M)
 finish(m, "03_planet_carrier", "ZL102", 111)
 
-# --- 12 carrier support (PVC, table 58 g): ring dia 58 / 30 x 4, dia 8 bosses (+2) with blind dia 5 H8 x 4.5
-#     holes on the axes from the carrier side (the plan view of the boss side shows no hole inside the
-#     dia 8; A-A gives the depth 4.5 of the 6: the planet shafts are caught between the carrier's blind
-#     holes and these), dia 5 H9 rivet holes with dia 7 x 2 counterbore at 45 degrees (PCD 44).
+# --- 12 carrier support (PVC, table 58 g): plate dia 58 / 30 x 4 between 1 mm bosses on both faces (A-A:
+#     6 over the bosses, the plate 4; B-B rotated). Carrier side (a=0): dia 8 bosses round the planet
+#     holes and dia 7 bosses round the rivet holes, one plane - the planet gears' thrust face (0.5 clear of
+#     their ends) and the seat on the carrier's rivet pin shoulders. Planet holes dia 5 H8 blind 4.5 from
+#     that side (the plan view, from the far side, shows no hole in the dia 8 bosses: 1.5 floor). Far side
+#     (a=6): dia 8 bosses over the blind holes; rivet holes dia 5 H9 through with dia 7 x 2 counterbores
+#     for the flared pin heads. The carrier side cannot hold the counterbores: their floor on the pin
+#     shoulders would put the plate into the planet gears.
 m = new_part()
-revolve(m, [(15, 0), (29, 0), (29, 4), (15, 4)])
-with m.sketch(end_face(m, 4)) as s:
+revolve(m, [(15, 1), (29, 1), (29, 5), (15, 5)])
+with m.sketch(end_face(m, 1)) as s:
     for k in range(4):
-        s.circle(polar(s, 22, 90 * k, 4), 4 * M)
-m.extrude(s, 2 * M)
+        s.circle(polar(s, 22, 90 * k, 1), 4 * M)
+        s.circle(polar(s, 22, 45 + 90 * k, 1), 3.5 * M)
+m.extrude(s, 1 * M)
+with m.sketch(end_face(m, 5)) as s:
+    for k in range(4):
+        s.circle(polar(s, 22, 90 * k, 5), 4 * M)
+m.extrude(s, 1 * M)
 with m.sketch(end_face(m, 0)) as s:
     for k in range(4):
         s.circle(polar(s, 22, 90 * k, 0), 2.5 * M)
@@ -148,9 +173,9 @@ with m.sketch(end_face(m, 0)) as s:
     for k in range(4):
         s.circle(polar(s, 22, 45 + 90 * k, 0), 2.5 * M)
 m.cut(s)
-with m.sketch(end_face(m, 4)) as s:
+with m.sketch(end_face(m, 5)) as s:
     for k in range(4):
-        s.circle(polar(s, 22, 45 + 90 * k, 4), 3.5 * M)
+        s.circle(polar(s, 22, 45 + 90 * k, 5), 3.5 * M)
 m.cut(s, 2 * M)
 finish(m, "12_carrier_support", "PVC", 58)
 
