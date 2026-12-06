@@ -1969,7 +1969,8 @@ def suppress(model, features, *, suppressed: bool = True, configurations=None, d
 
 
 def delete_features(model, features, *, children=False, absorbed=False):
-    """Delete features (IFeature, names or closed Sketch objects). Features that depend on them
+    """Delete features (IFeature, names or closed Sketch objects; in an assembly also mates).
+    Features that depend on them
     raise FeatureError unless children=True deletes them too (native deletion would leave them
     failing); absorbed=True also deletes the sketches a feature consumed. Built-in features
     (folders, default planes, origin) are refused before anything changes. Returns the names of
@@ -1989,8 +1990,10 @@ def delete_features(model, features, *, children=False, absorbed=False):
                 raise ValueError("close the sketch before deleting it")
             f = f.feature
         items.append(f)
-    tree = [f.Name for f in model.features()]
-    origin = next((i for i, f in enumerate(model.features()) if f.GetTypeName2() == "OriginProfileFeature"), -1)
+    # Subfeatures too: mates live under the Mates folder, not at the top level.
+    every = lambda: list(doc.FeatureManager.GetFeatures(False) or [])
+    tree = list(dict.fromkeys(f.Name for f in every()))
+    origin = next((tree.index(f.Name) for f in every() if f.GetTypeName2() == "OriginProfileFeature"), -1)
     builtin = [f.Name for f in items if f.Name not in tree or tree.index(f.Name) <= origin]
     if builtin:
         raise FeatureError(f"built-in features cannot be deleted: {', '.join(builtin)}")
@@ -2018,7 +2021,7 @@ def delete_features(model, features, *, children=False, absorbed=False):
             doc.ClearSelection2(True)
         if not ok or doc.FeatureByName(name) is not None:
             raise FeatureError(f"SOLIDWORKS did not delete {name}")
-    after = {f.Name for f in model.features()}
+    after = {f.Name for f in every()}
     return [n for n in tree if n not in after]
 
 

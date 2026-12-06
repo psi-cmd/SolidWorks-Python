@@ -8,16 +8,17 @@ import os
 M = mm  # noqa: F821  (swpy session globals)
 OUT = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition\parts"
 os.makedirs(OUT, exist_ok=True)
-TPL = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplatePart)
-DENSITY = {"rubber": 1.25, "steel": 7.85}   # g/cm3 (65Mn, 35, Q235 all ~7.85)
+# Drawing material -> (nearest SOLIDWORKS library material, density in g/cm3 used for the table
+# comparison). The library densities differ slightly; the log shows both masses.  # 65Mn, 35, Q235 all ~7.85
+MATERIAL = {
+    "rubber": ("Silicon Rubber", 1.25),
+    "steel": ("AISI 1045 Steel, cold drawn", 7.85),
+}
 log = {}
 
 
 def new_part():
-    m = Model(sw.NewDocument(TPL, 0, 0, 0))
-    m.doc.Extension.SetUserPreferenceInteger(swconst.swUserPreferenceIntegerValue_e.swUnitSystem, 0,
-                                             swconst.swUnitSystem_e.swUnitSystem_MMGS)
-    return m
+    return Model.new_part(units="mm")
 
 
 def revolve(m, profile):
@@ -31,11 +32,13 @@ def finish(m, name, material, table_g):
     vol = m.mass["volume"] / (10 * M) ** 3
     errors = [(f.Name, f.GetErrorCode2()[0]) for f in m.features() if f.GetErrorCode2()[0]]
     ok = m.doc.ForceRebuild3(False)
+    m.material = MATERIAL[material][0]
     m.save(os.path.join(OUT, name + ".SLDPRT"))          # raises if the file is held open elsewhere
-    log[name] = dict(mm3=round(vol * 1000, 2), g=round(vol * DENSITY[material], 3), table_g=table_g,
+    log[name] = dict(mm3=round(vol * 1000, 2), g=round(vol * MATERIAL[material][1], 3),
+                     sw_g=round(m.mass["mass"] * 1000, 3), table_g=table_g,
                      bodies=len(m.bodies()), errors=errors, rebuild=ok,
                      bbox=[round(v / M, 3) for v in m.bodies()[0].GetBodyBox()])
-    sw.CloseDoc(m.doc.GetTitle())
+    m.close()
 
 
 # --- 6 oil seal (oil-resistant rubber, table 1 g): dia 21 k6 / 12 x 7, U groove r=7.2..9.3 open on one face.

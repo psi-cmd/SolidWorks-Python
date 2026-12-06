@@ -12,9 +12,8 @@ FRAMES = os.path.join(HERE, "frames")
 STEP = 3
 os.makedirs(FRAMES, exist_ok=True)
 
-doc, errors, warnings = sw.OpenDoc6(os.path.join(HERE, "gearbox.SLDASM"), 2, 1, "", 0, 0)
-asm = Model(doc)
-sw.ActivateDoc3(doc.GetTitle(), False, 0, 0)
+asm = Model.open(os.path.join(HERE, "gearbox.SLDASM")).activate()
+doc = asm.doc
 show = ("11_internal_gear_z64", "09_planet_gear_z20", "10_planet_shaft", "13_sun_gear_z24",
         "03_planet_carrier", "05_output_shaft")
 for c in asm.components():
@@ -32,7 +31,7 @@ for k, a in enumerate(range(0, 90, STEP)):
     p = os.path.join(FRAMES, f"f{k:03d}.jpg")
     doc.Extension.SaveAs3(p, 0, 1, None, None, 0, 0)
     paths.append(p)
-sw.CloseDoc(doc.GetTitle())        # not saved: the driver and hidden components are not kept
+asm.close(discard=True)            # not saved: the driver and hidden components are not kept
 len(paths)
 
 # Outside SOLIDWORKS:

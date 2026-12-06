@@ -9,10 +9,7 @@ M = mm  # noqa: F821  (swpy session globals)
 R = math.radians
 C = swconst.swRefPlaneReferenceConstraints_e
 
-tpl = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplatePart)
-housing = Model(sw.NewDocument(tpl, 0, 0, 0))
-housing.doc.Extension.SetUserPreferenceInteger(swconst.swUserPreferenceIntegerValue_e.swUnitSystem, 0,
-                                               swconst.swUnitSystem_e.swUnitSystem_MMGS)
+housing = Model.new_part(units="mm")
 log = {}
 
 
@@ -125,10 +122,12 @@ with housing.sketch(housing.planes.front) as s:
 rib_hub = housing.rib(s, 1 * M)
 housing.circular_pattern([rib_hub], axis, 4)
 
+housing.material = "ABS"                                   # library ABS: 1.02 g/cm3
 housing.save(r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition\housing.SLDPRT")
 mass = housing.mass
 log.update(volume_cm3=mass["volume"] / (10 * M) ** 3,
            abs_mass_g=round(mass["volume"] * 1.05e6, 1),          # ABS ~1.05 g/cm3; table 1 says 64 g
+           sw_mass_g=round(mass["mass"] * 1000, 1),               # with the library ABS
            bbox_mm=[round(v / M, 3) for v in housing.bodies()[0].GetBodyBox()],
            bodies=len(housing.bodies()),
            features=[f.GetTypeName2() for f in housing.features()][-22:],

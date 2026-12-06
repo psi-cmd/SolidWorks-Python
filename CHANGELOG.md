@@ -18,7 +18,7 @@ All notable changes to this project are documented here. The format follows
 - **Material**: `model.material`, `set_material(name, database=, configuration=)` and
   `Model.materials()` (read from the installed `.sldmat` databases). Unknown names, which SOLIDWORKS
   ignores silently, raise `ValueError` with close matches.
-- `model.delete_features(features, children=, absorbed=)`: dependents are refused unless deleted too;
+- `model.delete_features(features, children=, absorbed=)` (also mates): dependents are refused unless deleted too;
   deleted one at a time (a native multiple selection deletes only part of it).
 - `fillet(distance2=, distance2_face=, conic_rho=, conic_radius=, curvature_continuous=)`: asymmetric,
   conic and curvature-continuous profiles.

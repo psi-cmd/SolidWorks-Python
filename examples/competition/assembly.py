@@ -24,10 +24,7 @@ import os
 M = mm  # noqa: F821  (swpy session globals)
 HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition"
 PARTS = os.path.join(HERE, "parts")
-ATPL = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)
-asm = Model(sw.NewDocument(ATPL, 0, 0, 0))
-asm.doc.Extension.SetUserPreferenceInteger(swconst.swUserPreferenceIntegerValue_e.swUnitSystem, 0,
-                                           swconst.swUnitSystem_e.swUnitSystem_MMGS)
+asm = Model.new_assembly(units="mm")
 TOL = 1e-6
 
 
@@ -240,9 +237,7 @@ drive_errors = [m.Name for m in asm.mates() if m.GetErrorCode2()[0]]
 for a in list(range(25, 0, -5)) + [0.01]:
     asm.dims[dim] = math.radians(a)
     asm.doc.EditRebuild3()
-asm.doc.ClearSelection2(True)
-driver.Select2(False, 0)
-asm.doc.Extension.DeleteSelection2(0)
+asm.delete_features(driver)
 back = round(turn(K), 4)
 
 ok = asm.doc.ForceRebuild3(False)

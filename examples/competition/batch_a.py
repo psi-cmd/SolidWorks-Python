@@ -9,16 +9,19 @@ import os
 M = mm  # noqa: F821  (swpy session globals)
 OUT = os.path.join(os.path.dirname(r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition\x"), "parts")
 os.makedirs(OUT, exist_ok=True)
-TPL = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplatePart)
-DENSITY = {"nylon": 1.14, "steel": 7.85, "bronze": 8.8, "rubber": 1.25}   # g/cm3
+# Drawing material -> (nearest SOLIDWORKS library material, density in g/cm3 used for the table
+# comparison). The library densities differ slightly; the log shows both masses.
+MATERIAL = {
+    "nylon": ("Nylon 101", 1.14),
+    "steel": ("AISI 1045 Steel, cold drawn", 7.85),
+    "bronze": ("Commercial Bronze, UNS C22000 (90-10 Bronze)", 8.8),
+    "rubber": ("Silicon Rubber", 1.25),
+}
 log = {}
 
 
 def new_part():
-    m = Model(sw.NewDocument(TPL, 0, 0, 0))
-    m.doc.Extension.SetUserPreferenceInteger(swconst.swUserPreferenceIntegerValue_e.swUnitSystem, 0,
-                                             swconst.swUnitSystem_e.swUnitSystem_MMGS)
-    return m
+    return Model.new_part(units="mm")
 
 
 def revolve(m, profile):
@@ -54,11 +57,13 @@ def finish(m, name, material, table_g):
     vol = m.mass["volume"] / (10 * M) ** 3
     errors = [(f.Name, f.GetErrorCode2()[0]) for f in m.features() if f.GetErrorCode2()[0]]
     ok = m.doc.ForceRebuild3(False)
+    m.material = MATERIAL[material][0]
     m.save(os.path.join(OUT, name + ".SLDPRT"))          # raises if the file is held open elsewhere
-    log[name] = dict(cm3=round(vol, 3), g=round(vol * DENSITY[material], 2), table_g=table_g,
+    log[name] = dict(cm3=round(vol, 3), g=round(vol * MATERIAL[material][1], 2),
+                     sw_g=round(m.mass["mass"] * 1000, 2), table_g=table_g,
                      bodies=len(m.bodies()), errors=errors, rebuild=ok,
                      bbox=[round(v / M, 2) for v in m.bodies()[0].GetBodyBox()])
-    sw.CloseDoc(m.doc.GetTitle())
+    m.close()
 
 
 # --- 13 sun gear z=24 m=1 (nylon, 8.556 g): teeth 18, hub dia 21 x 3, 8x2 internal spline 12/10, C1.

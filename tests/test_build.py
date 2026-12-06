@@ -4899,3 +4899,16 @@ def test_delete_features(r, mode, deleted):
         assert ("depend" if mode == "refused" else "built-in") in r("err")
     else:
         assert got == [deleted, -len(deleted), 0]
+
+
+def test_delete_mate(r):
+    """A mate is a subfeature of the Mates folder: delete_features removes it (it was refused as
+    built-in when only top-level features were looked at)."""
+    r("p=Model.new_part(units='mm')\n"
+      "with p.sketch(p.planes.front) as s:\n    s.corner_rect((0,0),(10*mm,10*mm))\np.extrude(s,10*mm)\n"
+      "path=p.save(os.path.join(out,'mate_block.SLDPRT'))\np.close()\n"
+      "a=Model.new_assembly(units='mm')\nopened.append(a)\n"
+      "c1=a.add_component(path)\nc2=a.add_component(path,(0.05,0,0))\n"
+      "mt=a.mate(a.component_planes(c1).right,a.component_planes(c2).right,'coincident')\n"
+      "name=mt.Name\nn=len(a.mates())\ngot=[a.delete_features(mt)==[name],n-len(a.mates())]")
+    assert r("got") == [True, 1]
