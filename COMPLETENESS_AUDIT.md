@@ -54,7 +54,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 
 | ID | Subject | Status | Last | Remaining |
 | --- | --- | --- | --- | --- |
-| C01 | base_flange reverse semantics | partial | B18 | Resolved: ReverseThickness is the open-profile material side (reverse_thickness); closed ignores it. Left: open symmetric+reverse (rejected, untested); relief/bend settings (D10). |
+| C01 | base_flange reverse semantics | done | B18, B37 | ReverseThickness is the open-profile material side (reverse_thickness); closed ignores it (B18). Open symmetric + reverse allowed and verified, closed symmetric + reverse refused; flat-pattern lengths exact for K-factor, bend allowance and deduction (B37). Relief settings belong to edge flanges (separate capability). |
 | C02 | Boundary Surface (InsertNetBlend2) | blocked | — | Native recursive selection-group crash with four external sketch segments. Needs genuine Selection Group protocol or documented example; never retry the crashing combination. Not exposed. |
 | C03 | parametric projected curve (swFmRefCurve) | blocked | B7 | Segments unreadable after ordinary rebuild (save/reopen restores; never save/close user docs); AccessSelections on rebuilt FeatureData exits the process. Bidirectional/multi-face and in-session retrieval open. |
 | C04 | edge length curve domain | partial | B18 | Verified correct (trimmed curve domain), regression for seam/split/spline/fillet arcs. Left: periodic B-spline edges, imported bodies. |
@@ -62,9 +62,9 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | C06 | boss-only / ignored arguments | partial | B18 | merge on cut branches and merge=False scope rejected. Left: selected contours, other features' scope. |
 | C07 | native feature error checks | partial | B13 | Other direct return paths, rebuild errors, warning semantics; multi-thickness shell protocol (see F09); other rib modes; reference-point face/edge cases. |
 | C08 | surface_trim picks return False | done | B39 | Off-region and edge-on picks fail unchanged, repeated trims, keep/remove identity, no other-body selection (B39). A pick on the trim boundary is resolved natively (inside kept). |
-| C09 | Sketch.trim False despite effect | untouched | — | Same-length topology change, no-op, failed pick, repeated trim; proper postcondition (see S11). |
-| C10 | curve_surface_intersections bounds | partial | B12 | Curved surface-surface multiple branches, native failures, coincident overlap. |
-| C11 | surface_intersections failure vs none | partial | B2 | Native failure reproduction; curved/coincident area cases. |
+| C09 | Sketch.trim False despite effect | partial | B38 | Trim/extend picks in sketch coordinates; the pick must hit the given segment, a far or wrong-segment pick is refused with the sketch unchanged; success compares lengths captured before (B38). Left: same-length topology change, repeated trim on the same segment. |
+| C10 | curve_surface_intersections bounds | partial | B12, B39 | Bounds list is flat (B39); a curve lying on the surface is refused instead of reporting its end points (B39). Left: native failure (not provoked). |
+| C11 | surface_intersections failure vs none | partial | B2, B39 | Curved multi-branch (two closed loops), sphere-cylinder circles and tangent contact line verified (B39). Left: native failure reproduction, coincident area. |
 | C12 | modify_feature access lifecycle | done | B10, B37 | Failed commit released and rebuilt, other data types, component context, all-configuration scope (B37); topology must be reacquired after an edit. |
 | C13 | Sketch.segments bookkeeping | partial | B4 | Point bookkeeping; failure during initial sketch creation. |
 | C14 | temporary preference changes | partial | B5 | Mixed schemes, relation-only/dimension-only, non-English template. |
@@ -196,7 +196,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface, parametric projected curve | blocked (C02, C03) | See C rows. |
 | Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, other sheet metal, advanced assembly mates/patterns (interference done, B23), drawing annotation/BOM (first set B28), configuration management | not started | Establish native availability and protocol individually. |
-| api-reference.md | gap | ~80 public names from batches 1-16 missing (test_docs coverage fails offline). |
+| api-reference.md | done | Every public name documented; test_docs passes (22, 2026-12-06). |
 
 ## 1. Batch log (evidence)
 
