@@ -38,6 +38,11 @@ All notable changes to this project are documented here. The format follows
 - `Sketch.project` returned an empty list when nothing converted (geometry edge-on to the sketch
   plane); it now raises FeatureError. `chain=True` is refused: SOLIDWORKS ignores it. A zero
   `Sketch.offset` distance (which duplicated the segments) is refused.
+- `Sketch.constrain` checks the relations SOLIDWORKS allows for the entities first: a parallel with
+  one line crashed SOLIDWORKS, a tangent between two lines was recorded without effect, and a
+  concentric between lines added nothing yet returned a stale relation. A relation that
+  over-defines the sketch is removed and raises FeatureError. Names `equal`, `midpoint`,
+  `collinear`, `pierce` now work (they map to SAMELENGTH, ATMIDDLE, COLINEAR, ATPIERCE).
 - `thicken` refuses several sheets at once: SOLIDWORKS thickened one of them and removed the others.
 - `Sketch.dimension` no longer leaves a driven dimension behind when a driving one would
   over-define the sketch: it is removed and FeatureError raised.

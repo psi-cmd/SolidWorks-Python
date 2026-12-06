@@ -4310,6 +4310,85 @@ def test_sketch_offset(r, plane, mode, new, construction):
     assert r("flags") == {None: [[False], [False]], "new": [[True], [False]], "base": [[False], [True]]}[construction]
 
 
+RELATION_CASES = {
+    # setup, constrain call, measured result
+    "parallel": ("a=s.line((0,0),(20*mm,0))\nb=s.line((0,10*mm),(20*mm,16*mm))", "[a,b],'parallel'",
+                 "b.GetEndPoint2().Y-b.GetStartPoint2().Y"),
+    "perpendicular": ("a=s.line((0,0),(20*mm,0))\nb=s.line((5*mm,2*mm),(12*mm,15*mm))", "[a,b],'perpendicular'",
+                      "b.GetEndPoint2().X-b.GetStartPoint2().X"),
+    "tangent": ("c=s.circle((0,0),10*mm)\nl=s.line((-20*mm,13*mm),(20*mm,13*mm))", "[c,l],'tangent'",
+                "abs(l.GetStartPoint2().Y-c.GetCenterPoint2().Y)-c.GetRadius()"),
+    "coincident": ("l=s.line((0,0),(20*mm,0))\np=s.point((5*mm,3*mm))", "[p,l],'coincident'", "p.Y"),
+    "merge": ("a=s.line((0,0),(10*mm,0))\nb=s.line((12*mm,1*mm),(20*mm,10*mm))", "[a.GetEndPoint2(),b.GetStartPoint2()],'coincident'",
+              "math.dist((a.GetEndPoint2().X,a.GetEndPoint2().Y),(b.GetStartPoint2().X,b.GetStartPoint2().Y))"),
+    "concentric": ("c=s.circle((0,0),10*mm)\nd=s.circle((3*mm,2*mm),4*mm)", "[c,d],'concentric'",
+                   "math.dist((c.GetCenterPoint2().X,c.GetCenterPoint2().Y),(d.GetCenterPoint2().X,d.GetCenterPoint2().Y))"),
+    "equal": ("a=s.line((0,0),(20*mm,0))\nb=s.line((0,10*mm),(8*mm,10*mm))", "[a,b],'equal'", "a.GetLength()-b.GetLength()"),
+    "equal_circles": ("c=s.circle((0,0),10*mm)\nd=s.circle((30*mm,0),4*mm)", "[c,d],'equal'", "c.GetRadius()-d.GetRadius()"),
+    "midpoint": ("l=s.line((0,0),(20*mm,0))\np=s.point((4*mm,3*mm))", "[p,l],'midpoint'", "math.dist((p.X,p.Y),(10*mm,0))"),
+    "collinear": ("a=s.line((0,0),(20*mm,0))\nb=s.line((25*mm,3*mm),(40*mm,8*mm))", "[a,b],'collinear'",
+                  "abs(b.GetStartPoint2().Y)+abs(b.GetEndPoint2().Y)"),
+    "fixed": ("a=s.line((0,0),(20*mm,0))\nb=s.line((20*mm,0),(25*mm,10*mm))\ns.constrain([a],'fixed')", "[a,b],'perpendicular'",
+              "math.dist((a.GetStartPoint2().X,a.GetStartPoint2().Y,a.GetEndPoint2().X,a.GetEndPoint2().Y),(0,0,20*mm,0))"
+              "+abs(b.GetEndPoint2().X-b.GetStartPoint2().X)"),
+}
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("plane", ["front", "right"])
+@pytest.mark.parametrize("case", list(RELATION_CASES))
+def test_sketch_relations(r, case, plane):
+    """Each relation on geometry that does not satisfy it: the solver moves the entities until the
+    measured residual is 0 (a parallel second line horizontal, a perpendicular one vertical, a line
+    tangent at distance R from the centre, a point on a line or at its midpoint, merged end points,
+    concentric centres, equal lengths and radii, collinear lines; a fixed line does not move when
+    the next one is made perpendicular). 'equal', 'midpoint' and 'collinear' map to SAMELENGTH,
+    ATMIDDLE and COLINEAR."""
+    setup, call, measure = RELATION_CASES[case]
+    r(based("rel", NEW_PART.format(name="rel") + "opened.append(rel)\n") + f"with rel.sketch(rel.planes.{plane}) as s:\n"
+      + "".join("    " + line + "\n" for line in setup.split("\n"))
+      + f"    rel_=s.constrain({call})\n    residual=({measure})/mm\n    kind=rel_.GetRelationType()")
+    assert r("residual") == pytest.approx(0, abs=1e-9)
+    assert r("kind") == {"equal": 14, "equal_circles": 14, "midpoint": 12, "collinear": 27, "merge": 9, "fixed": 8}.get(
+        case, {"parallel": 7, "perpendicular": 8, "tangent": 6, "coincident": 9, "concentric": 10}.get(case))
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("case,setup,call,message", [
+    ("tangent_lines", "a=s.line((0,0),(20*mm,0))\n    b=s.line((0,10*mm),(20*mm,16*mm))", "[a,b],'tangent'", "not possible"),
+    ("parallel_one_line", "a=s.line((0,0),(20*mm,0))\n    b=s.line((0,10*mm),(20*mm,16*mm))", "[a],'parallel'", "not possible"),
+    ("concentric_lines", "a=s.line((0,0),(20*mm,0))\n    b=s.line((0,10*mm),(20*mm,16*mm))", "[a,b],'concentric'", "not possible"),
+    ("conflict", "a=s.line((0,0),(20*mm,0))\n    b=s.line((0,10*mm),(20*mm,16*mm))\n    s.constrain([a],'horizontal')",
+     "[a],'vertical'", "conflicts")])
+def test_sketch_relation_refused(r, case, setup, call, message):
+    """Relations SOLIDWORKS does not allow are refused before AddRelation (it records a tangent
+    between two lines that changes nothing, returns a stale relation for concentric lines, and a
+    parallel with one line crashed it); a vertical relation on a horizontal line over-defines the
+    sketch: removed again. Relations and geometry stay as they were."""
+    r(based("rr", NEW_PART.format(name="rr") + "opened.append(rr)\n") + "err=None\nwith rr.sketch(rr.planes.front) as s:\n"
+      f"    {setup}\n    n=s._sketch.RelationManager.GetRelationsCount(0)\n"
+      f"    try:\n        s.constrain({call})\n    except FeatureError as e:\n        err=str(e)\n"
+      "    after=[s._sketch.RelationManager.GetRelationsCount(0)-n, s._sketch.GetConstrainedStatus(),\n"
+      "           [round(v/mm,6) for v in (a.GetEndPoint2().X,a.GetEndPoint2().Y,b.GetEndPoint2().X,b.GetEndPoint2().Y)]]")
+    assert message in r("err")
+    assert r("after") == [0, 2, [20, 0, 20, 16]]
+
+
+def test_sketch_relations_pierce_and_3d(r):
+    """A 2D sketch point pierces a 3D sketch line crossing the front plane at (10, 5) mm; in a 3D
+    sketch a second line made parallel to the first takes its direction (1, 1, 1)/sqrt 3."""
+    r(NEW_PART.format(name="pz") + "opened.append(pz)\n"
+      "with pz.sketch3d() as t:\n    l3=t.line((10*mm,5*mm,-10*mm),(10*mm,5*mm,10*mm))\n"
+      "seg=t.feature.GetSpecificFeature2().GetSketchSegments()[0]\n"
+      "with pz.sketch(pz.planes.front) as s:\n    p=s.point((0,0))\n    s.constrain([p,seg],'pierce')\n    pierced=[p.X/mm,p.Y/mm]\n"
+      "with pz.sketch3d() as t:\n    a=t.line((0,0,0),(10*mm,10*mm,10*mm))\n    b=t.line((20*mm,0,0),(30*mm,2*mm,0))\n"
+      "    t.constrain([a,b],'parallel')\n"
+      "    e,f=b.GetEndPoint2(),b.GetStartPoint2()\n    d=[e.X-f.X,e.Y-f.Y,e.Z-f.Z]\n    n=math.sqrt(sum(x*x for x in d))\n"
+      "    direction=[abs(x)/n for x in d]")
+    assert r("pierced") == pytest.approx([10, 5], abs=1e-9)
+    assert r("direction") == pytest.approx([1 / math.sqrt(3)] * 3, abs=1e-9)
+
+
 # --- geometry: closed and missing projections, branches, overlap, closest point on faces (G10, G12, G14)
 
 def test_projection_closed_and_missing(r):

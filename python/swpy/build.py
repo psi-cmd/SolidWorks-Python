@@ -247,6 +247,18 @@ def _as_list(items):
 
 # ---------------------------------------------------------------- sketches
 
+_RELATION_ALIASES = {"equal": "samelength", "pierce": "atpierce", "midpoint": "atmiddle",
+                     "collinear": "colinear", "merge": "mergepoints", "intersection": "atintersect"}
+
+
+def _relation_name(kind):
+    names = {getattr(_c.swConstraintType_e, n): n[len("swConstraintType_"):].lower()
+             for n in dir(_c.swConstraintType_e) if n.startswith("swConstraintType_")}
+    inverse = {v: k for k, v in _RELATION_ALIASES.items()}
+    name = names.get(kind, str(kind))
+    return inverse.get(name, name)
+
+
 class Sketch:
     """A 2D sketch being drawn (inside `with model.sketch(plane_or_face) as s:`).
 
@@ -451,12 +463,51 @@ class Sketch:
         return self._derived(items, lambda: self._sm.SketchUseEdge3(False, inner_loops), "project")
 
     def constrain(self, items, kind):
-        """Add a geometric relation by native enum value or name, e.g. 'tangent'."""
-        from swpy.com import dispatch_array
+        """Add a geometric relation by native enum value or name: 'horizontal', 'vertical',
+        'parallel', 'perpendicular', 'tangent', 'coincident', 'concentric', 'equal', 'collinear',
+        'midpoint', 'pierce', 'fixed', 'symmetric', ... (any swConstraintType_e name).
+
+        A relation SOLIDWORKS does not allow between these entities (tangent between two lines, a
+        parallel with one line) raises FeatureError before anything is added; one that would
+        over-define the sketch or leave it without a solution is removed again and raises.
+        Returns the native relation.
+        """
         if isinstance(kind, str):
-            kind = getattr(_c.swConstraintType_e, "swConstraintType_" + kind.upper())
-        return _check(self._sketch.RelationManager.AddRelation(
-            dispatch_array(_as_list(items)), kind), "sketch relation")
+            name = _RELATION_ALIASES.get(kind.lower(), kind).upper()
+            kind = getattr(_c.swConstraintType_e, "swConstraintType_" + name, None)
+            if kind is None:
+                raise ValueError(f"unknown sketch relation {name.lower()!r}")
+        entities = _as_list(items)
+        if not entities:
+            raise ValueError("a sketch relation needs at least one entity")
+        from swpy.com import dispatch_array
+        manager = self._sketch.RelationManager
+        array = dispatch_array(entities)
+        allowed = manager.GetAllowedRelations(array)
+        if allowed is not None and kind not in list(allowed):   # unchecked, a single-line parallel crashed SOLIDWORKS
+            raise FeatureError(f"{_relation_name(kind)} is not possible between these entities "
+                               f"(allowed: {', '.join(_relation_name(k) for k in sorted(allowed))})")
+        bad = (_c.swConstrainedStatus_e.swOverConstrained, _c.swConstrainedStatus_e.swNoSolution,
+               _c.swConstrainedStatus_e.swInvalidSolution)
+        before, status = manager.GetRelationsCount(0), self._sketch.GetConstrainedStatus()
+        relation = manager.AddRelation(array, kind)
+        points = [e for e in entities if "ISketchPoint" in getattr(e, "interfaces", ())]
+        if kind == _c.swConstraintType_e.swConstraintType_COINCIDENT and len(points) == len(entities) == 2:
+            # two coincident sketch points merge into one (the other is deleted): no relation is recorded
+            try:
+                apart = max(abs(getattr(points[0], c) - getattr(points[1], c)) for c in "XYZ") > 1e-9
+            except Exception:       # a merged point is disconnected
+                apart = False
+            if apart:
+                raise FeatureError("the sketch points were not merged")
+            return relation
+        if relation is None or manager.GetRelationsCount(0) == before:
+            raise FeatureError(f"sketch relation {_relation_name(kind)} was not added")
+        if self._sketch.GetConstrainedStatus() in bad and status not in bad:
+            manager.DeleteRelation(relation)
+            raise FeatureError(f"sketch relation {_relation_name(kind)} conflicts with the existing relations "
+                               "or dimensions (removed)")
+        return relation
 
     def dimension(self, items, at: tuple[float, float], *,
                   kind: Literal["auto", "horizontal", "vertical", "radius", "diameter"] = "auto",

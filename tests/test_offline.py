@@ -244,6 +244,8 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.Sketch(m, None).offset([object()], 0.),                       # duplicates
     lambda m: build.Sketch(m, None).offset([object()], .001, cap_ends="arc"),     # caps need both
     lambda m: build.Sketch(m, None).offset([object()], .001, both=True, cap_ends="round"),
+    lambda m: build.Sketch(m, None).constrain([object()], "sideways"),            # unknown relation
+    lambda m: build.Sketch(m, None).constrain([], "fixed"),
     lambda m: build.surface_extrude(m, object(), .01, depth2=.01),
     lambda m: build.surface_extrude(m, object(), .01, end="next"),
     lambda m: build.surface_extrude(m, object(), .01, until2=object()),
