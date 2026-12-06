@@ -243,6 +243,12 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.circular_pattern(m, [object()], object(), 3, symmetric=True, count2=2, angle2=1.),
     lambda m: build.fillet(m, [object()], 0.),
     lambda m: build.fill_surface(m, [_Edge()], continuity="curvature"),              # built as tangent
+    lambda m: build.ruled_surface(m, object(), .01, mode="tapered", angle=.5),         # reference needed
+    lambda m: build.ruled_surface(m, object(), .01, mode="tapered", reference=object()),  # angle needed
+    lambda m: build.ruled_surface(m, object(), .01, mode="tapered", reference=object(), angle=-.5),
+    lambda m: build.ruled_surface(m, object(), .01, mode="tapered", reference=object(), angle=.5, reverse=True),
+    lambda m: build.ruled_surface(m, object(), .01, mode="perpendicular", reference=object(), angle=.5),
+    lambda m: build.ruled_surface(m, object(), .01, mode="normal", reference=object()),
     lambda m: build.fill_surface(m, [_Edge(), _Edge()], continuity=["tangent"]),
     lambda m: build.fill_surface(m, [_Edge()], continuity="g1"),
     lambda m: build.fill_surface(m, [_Edge()], constraints=[_Segment()]),           # ignored natively

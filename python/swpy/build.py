@@ -1258,34 +1258,60 @@ def surface_untrim(model, entities, *,
 
 
 def ruled_surface(model, edges, length: float, *,
-                  mode: Literal["tangent", "normal", "sweep"] = "normal",
+                  mode: Literal["tangent", "normal", "tapered", "perpendicular", "sweep"] = "normal",
                   direction: tuple[float, float, float] | None = None,
                   reverse: bool = False, alternate_face: bool = False,
-                  sew: bool = False):
+                  sew: bool = False, reference=None, angle: float | None = None):
     """Create a ruled sheet from edges, length in metres.
 
     tangent extends along the supporting face; normal extends normal to it;
-    sweep uses an explicit model-space direction vector. reverse flips normal
-    pull or sweep vector. alternate_face selects the other adjacent face.
+    sweep uses an explicit model-space direction vector. tapered and
+    perpendicular take a reference (plane, edge or axis) giving the vector:
+    tapered rulings make angle (0..pi rad) with it, perpendicular rulings are
+    at right angles to it. reverse flips normal, perpendicular or sweep.
+    alternate_face selects the other adjacent face.
     """
-    kind = {"tangent": 0, "normal": 1, "sweep": 4}[mode]
-    if length <= 0:
+    import math
+    kind = {"tangent": 0, "normal": 1, "tapered": 2, "perpendicular": 3, "sweep": 4}[mode]
+    if not math.isfinite(length) or length <= 0:
         raise ValueError("length must be positive")
+    if mode in ("tapered", "perpendicular"):
+        if reference is None:   # a coordinate vector fails natively (error 1, no faces)
+            raise ValueError(f"{mode} needs a reference plane, edge or axis")
+    elif reference is not None:
+        raise ValueError("reference is for tapered or perpendicular")
+    if mode == "tapered":
+        if angle is None or not 0 <= angle <= math.pi:   # negative angles are not applied
+            raise ValueError("tapered needs an angle within 0..pi")
+        if reverse:   # FlipDir / FlipPullDir leave the side unchanged (verified)
+            raise ValueError("tapered cannot be reversed; the angle runs 0..pi from the reference vector")
+    elif angle is not None:
+        raise ValueError("angle is for tapered")
     if mode == "sweep":
         if direction is None or len(direction) != 3 or not any(direction):
             raise ValueError("sweep requires a nonzero 3D direction")
         vector = tuple(-v if reverse else v for v in direction)
     else:
         if direction is not None or (reverse and mode == "tangent"):
-            raise ValueError("direction is for sweep; reverse is for normal or sweep")
+            raise ValueError("direction is for sweep; reverse is for normal, perpendicular or sweep")
         vector = (0., 0., 0.)
     doc = model.doc
     _marked(doc, edges, 6 if alternate_face else 4, False)
+    if reference is not None:
+        _marked(doc, reference, 1, True)
     # Native FlipDir controls normal extrusion in SW 2026 SP4.1;
     # FlipPullDir alone leaves its direction unchanged.
-    return _check(doc.FeatureManager.InsertRuledSurfaceFromEdge2(
-        kind, length, False, reverse if mode == "normal" else False, sew,
+    feature = _check(doc.FeatureManager.InsertRuledSurfaceFromEdge2(
+        kind, length, False, reverse if mode in ("normal", "perpendicular") else False, sew,
         0., mode == "sweep", *vector, False), "ruled surface")
+    error, warning = feature.GetErrorCode2(False)
+    if error and not warning:
+        raise FeatureError(f"ruled surface failed: feature error {error}")
+    if mode == "tapered":   # the creation argument is ignored (always 3 degrees)
+        modify_feature(model, feature, lambda d: setattr(d, "Angle", angle))
+        if abs(feature.GetDefinition().Angle - angle) > 1e-9:
+            raise FeatureError("ruled surface angle was not applied")
+    return feature
 
 
 def knit(model, surfaces, *, solid=False, merge=True, tolerance=1e-5):

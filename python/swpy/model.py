@@ -936,16 +936,18 @@ class Model:
                                     distance=distance, merge=merge, trim_opposite=trim_opposite)
 
     def ruled_surface(self, edges, length: float, *,
-                      mode: Literal["tangent", "normal", "sweep"] = "normal",
+                      mode: Literal["tangent", "normal", "tapered", "perpendicular", "sweep"] = "normal",
                       direction: tuple[float, float, float] | None = None,
                       reverse: bool = False, alternate_face: bool = False,
-                      sew: bool = False) -> "IFeature":
+                      sew: bool = False, reference=None, angle: float | None = None) -> "IFeature":
         """Create a ruled sheet from edges, length in metres.
-        Sweep requires a model-space vector; reverse flips normal pull or sweep vector.
+        Sweep requires a model-space vector; tapered (angle 0..pi rad) and perpendicular take a
+        reference plane, edge or axis; reverse flips normal, perpendicular or sweep.
         alternate_face selects the other adjacent face; sew requests knitting."""
         from swpy import build
         return build.ruled_surface(self, edges, length, mode=mode, direction=direction,
-                                   reverse=reverse, alternate_face=alternate_face, sew=sew)
+                                   reverse=reverse, alternate_face=alternate_face, sew=sew,
+                                   reference=reference, angle=angle)
 
     def knit(self, surfaces, *, solid=False, merge=True, tolerance=1e-5) -> "IFeature":
         """Knit surface features; solid=True attempts a solid from a closed shell.

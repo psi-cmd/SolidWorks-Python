@@ -3835,3 +3835,39 @@ def test_fill_surface_merge_solid(r, solid):
         assert r("sheets") == [] and r("solids") == [6] and r("vol") == pytest.approx(12000)
     else:
         assert r("sheets") == [6] and r("solids") == []
+
+
+# --- ruled surface tapered / perpendicular to a reference vector (U11) ------------------------------
+
+RULED_BLOCK = (NEW_PART.format(name="rs") + "opened.append(rs)\n"
+               "with rs.sketch(rs.planes.front) as s0:\n    s0.rect((0,0),20*mm,30*mm)\nrs.extrude(s0,20*mm)\n"
+               "def line(axis, y=None, x=None):\n"
+               "    return next(e for e in rs.bodies()[0].GetEdges() if e.GetCurve().IsLine()\n"
+               "                and abs(abs(e.GetCurve().LineParams[3+axis])-1)<1e-9 and abs(e.GetCurve().LineParams[2]-20*mm)<1e-9\n"
+               "                and (y is None or abs(e.GetCurve().LineParams[1]-y)<1e-9) and (x is None or abs(e.GetCurve().LineParams[0]-x)<1e-9))\n"
+               "top_edge=lambda: line(0,y=15*mm)\nside_edge=lambda: line(1,x=10*mm)\n")
+
+
+@pytest.mark.shared_doc
+@pytest.mark.parametrize("args,box", [
+    ("mode='tapered',reference=rs.planes.top,angle=0.", [15, 25, 20, 20]),
+    ("mode='tapered',reference=rs.planes.top,angle=math.radians(30)", [15, 15 + 10 * math.cos(math.radians(30)), 15, 20]),
+    ("mode='tapered',reference=rs.planes.top,angle=math.pi/2", [15, 15, 10, 20]),
+    ("mode='tapered',reference=rs.planes.top,angle=math.radians(150)", [15 - 10 * math.cos(math.radians(30)), 15, 15, 20]),
+    ("mode='tapered',reference=side_edge(),angle=math.radians(30)", [15, 15 + 10 * math.cos(math.radians(30)), 15, 20]),
+    ("mode='tapered',reference=rs.planes.front,angle=math.radians(30)", [15, 20, 20, 20 + 10 * math.cos(math.radians(30))]),
+    ("mode='perpendicular',reference=rs.planes.top", [15, 15, 20, 30]),
+    ("mode='perpendicular',reference=rs.planes.top,reverse=True", [15, 15, 10, 20]),
+    ("mode='perpendicular',reference=rs.planes.front", [5, 15, 20, 20]),
+])
+def test_ruled_surface_reference_vector(r, args, box):
+    """10 mm ruled sheet from the 20 mm top edge (y = 15, z = 20) of a 20 x 30 x 20 block; Y/Z extent
+    of the sheet (mm). Tapered rulings make the angle with the reference vector (top plane / side edge:
+    +Y, front plane: +Z), turning towards -Z resp. +Y; perpendicular rulings are normal to it."""
+    r(based("rs", RULED_BLOCK) + f"f=rs.ruled_surface(top_edge(),10*mm,{args})\n"
+      "b=rs.bodies(False)[0].GetBodyBox()\nyz=[b[1]/mm,b[4]/mm,b[2]/mm,b[5]/mm]\n"
+      "area=sum(x.GetArea() for x in f.GetFaces())/mm**2\nangle=f.GetDefinition().Angle")
+    assert r("yz") == pytest.approx(box, abs=1e-6)
+    assert r("area") == pytest.approx(200)
+    if "tapered" in args:
+        assert r("angle") == pytest.approx(eval(args.split("angle=")[1], {"math": math}))

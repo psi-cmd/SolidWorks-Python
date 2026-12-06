@@ -178,7 +178,7 @@ normalized 0..1 domain. Surface intersections concern underlying surfaces, not t
 | `surface_cut(surface, *, reverse=False, keep_piece=-1, bodies=None)` | Cut solids using a sheet or plane (every piece on the kept side stays) |
 | `surface_trim(tool, keep_points, *, mutual=False, sew=False, view="*Isometric")` | Parametric trim; model-space interior points (m) identify visible regions to retain; view=None uses the current view |
 | `surface_untrim(entities, *, face_edges="internal", edge_mode="extend", distance=0, merge=True, trim_opposite=False)` | Restore surface boundaries or fill holes |
-| `ruled_surface(edges, length, *, mode="normal", direction=None, reverse=False, alternate_face=False, sew=False)` | Tangent, normal, or vector-swept ruled sheet |
+| `ruled_surface(edges, length, *, mode="normal", direction=None, reverse=False, alternate_face=False, sew=False, reference=None, angle=None)` | Tangent, normal, tapered / perpendicular to a reference, or vector-swept ruled sheet |
 | `knit(surfaces, *, solid=False, merge=True, tolerance=1e-5)` | Knit selected sheets |
 | `thicken(surfaces, thickness, *, direction=0, merge=True, cut=False, bodies=None, fill_volume=False)` | Solid or cut thickening of sheets; `fill_volume` fills a closed sheet |
 
@@ -548,6 +548,13 @@ order given. Tangency needs a smooth boundary: across sharp corners (an open box
 silently makes a plane. "curvature" is refused - SOLIDWORKS builds exactly the tangent surface.
 `constraints=[sketch]` makes the fill pass through the sketch curves; `merge=True` knits it into
 the adjacent surface and `solid=True` turns a closed result into a solid.
+
+`ruled_surface(edge, length, mode="tapered", reference=plane_or_edge, angle=a)` makes rulings at
+`a` (0..pi rad) to the reference vector; SOLIDWORKS picks the side the angle turns to and
+`reverse` has no effect, so it is refused. `mode="perpendicular"` rulings are at right angles to
+the reference, `reverse=True` flips them. A coordinate vector does not work for these modes
+(SOLIDWORKS reports error 1 and builds no faces), and the angle is applied after creation (the
+creation argument is ignored).
 
 `face_fillet(first, second, radius)` uses face sets; for a full round, omit radius
 and pass center=middle_face_set. Sweep keep_normal selects the native constant
