@@ -12,6 +12,14 @@ All notable changes to this project are documented here. The format follows
   properties and dimensions, and `props.config(name)` for configuration properties. Works around
   SOLIDWORKS quirks (numbers in exponent notation and the literal "No" create broken or rejected
   properties; a failed write never deletes the existing property).
+- **Documents**: `Model.new_part` / `Model.new_assembly(template=, units=)`, `Model.open(path,
+  configuration=, read_only=)`, `model.activate()`, `model.close(save=, discard=)` (unsaved changes are
+  refused, where native `CloseDoc` discards them silently), and `model.units`.
+- **Material**: `model.material`, `set_material(name, database=, configuration=)` and
+  `Model.materials()` (read from the installed `.sldmat` databases). Unknown names, which SOLIDWORKS
+  ignores silently, raise `ValueError` with close matches.
+- `model.delete_features(features, children=, absorbed=)`: dependents are refused unless deleted too;
+  deleted one at a time (a native multiple selection deletes only part of it).
 - `fillet(distance2=, distance2_face=, conic_rho=, conic_radius=, curvature_continuous=)`: asymmetric,
   conic and curvature-continuous profiles.
 - `surface_trim(remove=True)` removes the picked regions instead of keeping them.

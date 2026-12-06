@@ -4810,3 +4810,92 @@ def test_cut_second_direction_ends(r, args, removed):
       f"v0=cb.mass['volume']\nwith cb.sketch(p20) as s:\n    s.circle((0,0),3*mm)\ncb.cut(s,{args})\n"
       "removed=(v0-cb.mass['volume'])/mm**3/(9*math.pi)")
     assert r("removed") == pytest.approx(removed)
+
+
+# --- documents: new, open, activate, close; units; material; deleting features ---------------------
+
+@pytest.mark.parametrize("units", ["mm", "cm", "m", "inch"])
+def test_new_part_units(r, units):
+    """A new part in each unit system (the default template uses inches): the unit system reads
+    back, a 10 mm cube is 1000 mm3 whatever the units (the API stays SI), and changing the units
+    later reads back too."""
+    r(f"p=Model.new_part(units={units!r})\nopened.append(p)\n"
+      "with p.sketch(p.planes.front) as s:\n    s.corner_rect((0,0),(10*mm,10*mm))\np.extrude(s,10*mm)\n"
+      "got=[p.units,round(p.mass['volume']/mm**3,6)]\np.units='mm'\ngot.append(p.units)\n"
+      "a=Model.new_assembly(units='mm')\nopened.append(a)\ngot+=[a.is_assembly,a.units]")
+    assert r("got") == [units, 1000, "mm", True, "mm"]
+
+
+def test_open_activate_close(r):
+    """A part saved and closed is gone from the open documents; Model.open brings it back with the
+    same volume, a second open returns the same document, activate makes it active. Unsaved
+    changes refuse close() until save=True or discard=True; a missing file raises."""
+    r("p=Model.new_part(units='mm')\n"
+      "with p.sketch(p.planes.front) as s:\n    s.corner_rect((0,0),(10*mm,20*mm))\np.extrude(s,5*mm)\n"
+      "path=p.save(os.path.join(out,'doc_roundtrip.SLDPRT'))\ntitle=p.title\np.close()\n"
+      "titles=lambda: [d.GetTitle() for d in documents._open_docs()]\n"
+      "from swpy import documents\ngone=title not in titles()\n"
+      "q=Model.open(path)\nopened.append(q)\nagain=Model.open(path).title==q.title\n"
+      "other=Model.new_part()\nopened.append(other)\nq.activate()\nactive=sw.ActiveDoc.GetTitle()==q.title\n"
+      "q.globals['W']=3*mm\nerrs=[]\n"
+      "for call in (lambda: q.close(), lambda: Model.open(os.path.join(out,'missing.SLDPRT'))):\n"
+      "    try:\n        call()\n    except (FeatureError, FileNotFoundError) as e:\n        errs.append(type(e).__name__)\n"
+      "still=q.title in titles()\nq.close(save=True)\nopened.remove(q)\n"
+      "q2=Model.open(path)\nopened.append(q2)\nkept=round(q2.globals['W']/mm,9)\n"
+      "q2.globals['W']=4*mm\nq2.close(discard=True)\nopened.remove(q2)\n"
+      "q3=Model.open(path)\nopened.append(q3)\n"
+      "got=[gone,round(q3.mass['volume']/mm**3,6),again,active,errs,still,kept,round(q3.globals['W']/mm,9)]")
+    assert r("got") == [True, 1000, True, True, ["FeatureError", "FileNotFoundError"], True, 3, 3]
+
+
+def test_material(r):
+    """Plain Carbon Steel on a 10 mm cube: density 7800 kg/m3, mass 7.8 g; an unknown name or a
+    material from another database raises with the steel kept; None removes it (default density
+    1000); 'all' sets every configuration. materials() reads the installed databases."""
+    r("p=Model.new_part(units='mm')\nopened.append(p)\n"
+      "with p.sketch(p.planes.front) as s:\n    s.corner_rect((0,0),(10*mm,10*mm))\np.extrude(s,10*mm)\n"
+      "got=[p.material]\np.material='Plain Carbon Steel'\n"
+      "got+=[p.material,round(p.mass['density'],6),round(p.mass['mass']*1000,9)]\nerrs=[]\n"
+      "for name,db in (('Plain Carbon Stel',None),('Plain Carbon Steel','Custom Materials')):\n"
+      "    try:\n        p.set_material(name,database=db)\n    except ValueError as e:\n        errs.append(str(e))\n"
+      "got+=[p.material,round(p.mass['density'],6)]\n"
+      "p.material=None\ngot+=[p.material,round(p.mass['density'],6)]\n"
+      "p.add_configuration('Second')\np.set_material('Copper',configuration='all')\n"
+      "got+=[sorted(p.doc.GetMaterialPropertyName2(c)[0] for c in p.configurations())]\n"
+      "mats=Model.materials('SOLIDWORKS Materials')\n"
+      "steel=[x for x in mats if x['name']=='Plain Carbon Steel'][0]\n"
+      "got+=[len(mats)>100,steel['density'],steel['category']]")
+    got = r("got")
+    assert got == [None, "Plain Carbon Steel", 7800, 7.8, "Plain Carbon Steel", 7800, None, 1000,
+                   ["Copper", "Copper"], True, 7800, "Steel"]
+    errs = r("errs")
+    assert len(errs) == 2 and "Plain Carbon Steel" in errs[0] and "Custom Materials" in errs[1]
+
+
+@pytest.mark.parametrize("mode,deleted", [
+    ("refused", None),
+    ("children", ["Boss-Extrude1", "Sketch2", "Cut-Extrude1"]),
+    ("absorbed", ["Sketch1", "Boss-Extrude1", "Sketch2", "Cut-Extrude1"]),
+    ("leaf", ["Cut-Extrude1"]), ("leaf_absorbed", ["Sketch2", "Cut-Extrude1"]),
+    ("sketch", ["Sketch2", "Cut-Extrude1"]), ("plane", None)])
+def test_delete_features(r, mode, deleted):
+    """A block with a hole cut from a sketch on its top face. Deleting the block extrusion alone is
+    refused (the sketch on its face and the cut depend on it), nothing changes; children=True takes
+    them too, absorbed=True its own sketch as well. The cut is a leaf (by name, or with its sketch);
+    a Sketch object goes with the cut that uses it. The front plane is built in: refused."""
+    call = {"refused": "f", "children": "f,children=True", "absorbed": "[f],children=True,absorbed=True",
+            "leaf": "'Cut-Extrude1'", "leaf_absorbed": "c,absorbed=True", "sketch": "s2,children=True",
+            "plane": "p.planes.front,children=True"}[mode]
+    r("p=Model.new_part(units='mm')\nopened.append(p)\n"
+      "with p.sketch(p.planes.front) as s:\n    s.corner_rect((0,0),(10*mm,10*mm))\nf=p.extrude(s,10*mm)\n"
+      "top=[x for x in p.faces if abs(x.Normal[2]-1)<1e-9][0]\n"
+      "with p.sketch(top) as s2:\n    s2.circle((5*mm,5*mm),2*mm)\nc=p.cut(s2)\n"
+      "n=len(p.features())\nerr=None\n"
+      f"try:\n    gone=p.delete_features({call})\nexcept FeatureError as e:\n    err=str(e)\n    gone=None\n"
+      "got=[gone,len(p.features())-n,len(p.problems())]")
+    got = r("got")
+    if deleted is None:
+        assert got == [None, 0, 0]
+        assert ("depend" if mode == "refused" else "built-in") in r("err")
+    else:
+        assert got == [deleted, -len(deleted), 0]

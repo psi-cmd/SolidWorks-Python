@@ -573,6 +573,82 @@ class Model:
         if not self.doc.DeleteConfiguration2(name):
             raise FeatureError(f"cannot delete configuration {name!r}")
 
+    # -- documents ----------------------------------------------------------
+    @classmethod
+    def new_part(cls, template=None, *, units=None) -> "Model":
+        """New part from template (a path; default: the SOLIDWORKS default part template);
+        units: 'mm', 'cm', 'm' or 'inch' (default: the template's)."""
+        from swpy import documents
+        return documents.new("part", template, units=units)
+
+    @classmethod
+    def new_assembly(cls, template=None, *, units=None) -> "Model":
+        """New assembly from template (default: the SOLIDWORKS default assembly template)."""
+        from swpy import documents
+        return documents.new("assembly", template, units=units)
+
+    @classmethod
+    def open(cls, path, *, configuration=None, read_only=False) -> "Model":
+        """Open a part, assembly or drawing silently; an already open document is returned.
+        Raises FileNotFoundError, or FeatureError with the native load errors."""
+        from swpy import documents
+        return documents.open_doc(path, configuration=configuration, read_only=read_only)
+
+    def activate(self) -> "Model":
+        """Make this document the active window."""
+        from swpy import documents
+        return documents.activate(self)
+
+    def close(self, *, save=False, discard=False):
+        """Close the document. Unsaved changes raise FeatureError unless save=True or
+        discard=True (changes are lost)."""
+        from swpy import documents
+        documents.close(self, save=save, discard=discard)
+
+    @property
+    def units(self) -> str:
+        """Document unit system: 'mm', 'cm', 'm', 'inch' or 'custom'; set with model.units = 'mm'.
+        Only the user interface and equations change: the API keeps SI."""
+        from swpy import documents
+        return documents.units(self)
+
+    @units.setter
+    def units(self, value):
+        from swpy import documents
+        documents.set_units(self, value)
+
+    @property
+    def material(self):
+        """Part material name in the active configuration, or None; model.material = 'AISI 304'
+        assigns it (see set_material). Mass properties follow the material's density."""
+        from swpy import documents
+        found = documents.material(self)
+        return found[0] if found else None
+
+    @material.setter
+    def material(self, name):
+        self.set_material(name)
+
+    def set_material(self, name, *, database=None, configuration=None):
+        """Assign a part material (None removes it) in the active configuration, a named one, a
+        list or 'all'; database e.g. 'SOLIDWORKS Materials' (default: any). Unknown names raise
+        ValueError with the material unchanged."""
+        from swpy import documents
+        documents.set_material(self, name, database=database, configuration=configuration)
+
+    @staticmethod
+    def materials(database=None) -> list:
+        """Installed materials: [{'name', 'database', 'category', 'density'}] (kg/m3)."""
+        from swpy import documents
+        return documents.materials(database)
+
+    def delete_features(self, features, *, children=False, absorbed=False) -> list:
+        """Delete features (IFeature, names or Sketch objects); dependents raise unless
+        children=True deletes them too; absorbed=True deletes consumed sketches. Returns the
+        deleted names."""
+        from swpy import build
+        return build.delete_features(self, features, children=children, absorbed=absorbed)
+
     def _changed(self):
         if self._batch_depth:
             self._dirty = True

@@ -53,6 +53,12 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `mass_properties(items=None, *, include_hidden=True, coordinate_system=None, accuracy="medium")` | Explicit SI mass properties (`IMassProperty2`), same keys as `mass`. `items` restricts it to bodies/components; `coordinate_system` (a coordinate-system feature or `IMathTransform`) changes the reported centre; `accuracy` is `"lower"`, `"medium"` or `"higher"`. The selection must be empty (else `FeatureError`); the method does not change it |
 | `configurations()`, `active_configuration` | Names of the document's configurations; name of the active one |
 | `add_configuration(name, *, activate=True, comment="", description="")`, `activate_configuration(name)`, `delete_configuration(name)` | Create a regular configuration (name must be non-empty and unique, else `ValueError`); activate one (`KeyError` if missing; reacquire features and topology afterwards); delete an inactive one (the active one cannot be deleted) |
+| `Model.new_part(template=None, *, units=None)`, `Model.new_assembly(template=None, *, units=None)` | New document from a template path (default: the SOLIDWORKS default template); `units` `"mm"`, `"cm"`, `"m"` or `"inch"` (default: the template's) |
+| `Model.open(path, *, configuration=None, read_only=False)` | Open a part, assembly or drawing silently; an open document is returned as is. Missing file `FileNotFoundError`, native load errors `FeatureError` |
+| `activate()`, `close(*, save=False, discard=False)` | Make the document active; close it. Unsaved changes raise `FeatureError` unless `save=True` (saved first) or `discard=True` |
+| `units` | Document unit system `"mm"`, `"cm"`, `"m"`, `"inch"` or `"custom"`; assignable. Only the user interface and equations change - the API stays SI |
+| `material`, `set_material(name, *, database=None, configuration=None)`, `Model.materials(database=None)` | Part material name in the active configuration (or `None`); assign by name (`None` removes it) in the active configuration, a named one, a list or `"all"`, optionally from one database (`"SOLIDWORKS Materials"`). SOLIDWORKS ignores unknown names: they raise `ValueError` with close matches and the material unchanged. `materials()` lists the installed databases' materials as `{'name', 'database', 'category', 'density'}` (kg/m³) |
+| `delete_features(features, *, children=False, absorbed=False)` | Delete features (`IFeature`, names or `Sketch` objects); features depending on them raise `FeatureError` unless `children=True` deletes them too; `absorbed=True` also deletes consumed sketches; built-in features are refused before anything changes. Returns the deleted names in tree order |
 | `bodies(solid=True)` | Solid bodies (or surface bodies with `solid=False`) of a part, as `IBody2` |
 | `faces` | [`Faces`](#class-faces) query over all faces of all solid bodies |
 | `edges` | [`Edges`](#class-edges) query over all edges of all solid bodies |
@@ -411,6 +417,16 @@ Predefined in scripts as `ui`. See [Script buttons and user interaction](11-scri
 | `status(text)` | Text in the SOLIDWORKS status bar |
 
 ---
+
+## swpy.documents
+The implementations behind `Model.new_part`, `new_assembly`, `open`, `activate`, `close`, `units`,
+`material` and `materials`, as functions: `new(kind, template=None, *, units=None)` (`kind` `"part"`
+or `"assembly"`), `open_doc(path, *, configuration=None, read_only=False)`, `activate(model)`,
+`close(model, *, save=False, discard=False)`, `units(model)`, `set_units(model, value)`,
+`material(model, configuration=None)` (`(name, database)` or `None`),
+`set_material(model, name, *, database=None, configuration=None)` and `materials(database=None)`
+(read from the `.sldmat` files SOLIDWORKS lists, read-only). `UNITS` maps the unit names to
+`swUnitSystem_e` values.
 
 ## swpy.analysis
 

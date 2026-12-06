@@ -178,6 +178,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | M03 P1 | mass | partial | B9 | Selected-body path had native process exits; see batch 9 before extending. |
 | M04 P1 | dims/globals/rebuild/batch | partial | B10 | Inactive-config read without activation, suppressed dimensions, failed rebuild, invalid values, equation rollback, scoped Add3 (returned -1, not exposed). |
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
+| M06 P1 | new/open/activate/close, units, material, delete_features | done | B42 | Per-body material (IBody2.SetMaterialProperty returned 1 and changed nothing in a first probe), assembly component materials, custom material databases. |
 | A01 P1 | components / mates / bom / interference | partial | B9, B23 | Nested and lightweight/virtual components; interference bodies not returned. |
 | A02 P1 | add_component | partial | B9, B31 | Constrained transforms, first fixed occurrence. The assembly is active again after insertion (B31). |
 | A03 P1 | mate / drive | partial | B11, B24, B31 | Limits and LockRotation are held by the mate solver under `drive` (B31), not by SetTransformAndSolve2/DragOperator. Gear (B24), screw and rack-pinion (B31) done; hinge, cam, slot, width, symmetric, linear coupler, universal joint not exposed; motion study gives no motion through the API. |
@@ -920,6 +921,18 @@ drawing finds them.
 | D01 | No bug in the planes; usability: reference_plane took only native constants and its flips differ per constraint - OptionFlip (256) does nothing for tangent, OptionReferenceFlip (8192) picks the other tangent side. Names with ' flip' now choose the right bit. reference_planes (n . x = d): offsets along the reference normal (front +-5, top 25 / 15, bottom +5 at z = -5), distance 10 from the x = 20 face 30 / flip 10, 30 degrees about Y (-0.5, 0, 0.866) / flip (0.5, 0, 0.866), three vertices (0, -2, 3)/sqrt 13 at 30/sqrt 13, parallel through a vertex z 20, perpendicular to a Z edge at its top vertex, mid of top and bottom z 10, tangent to an R5 cylinder at x 40 parallel to right: x 35 / tangent flip x 45. An angle without an axis fails (FeatureError). | |
 | U12 | Found: InsertSewRefSurface's first argument is UseGapFilters (then TryToFormSolid, MergeEntities, KnitTolerance, MaxValueForGapRange); swpy passed False, and without gap filters SOLIDWORKS ignores the other three - a closed 20 mm box of six sheets stayed a six-face sheet with solid=True, coplanar faces never merged, a 0.05 mm gap knitted whatever the tolerance. With gap filters: the box becomes the 8000 mm3 solid; an open box with solid=True gives a five-face sheet without error (now removed, FeatureError); a 0.05 mm gap needs both tolerance and gap range >= 0.05 mm (1e-5 fails with feature error 1, 1e-4 closes it: 8006.667 mm3); merge joins two coplanar squares into one face. knit_modes (5) and knit_merge (2) pass; existing knit users (surface_knit, thicken bases, fill_surface merge/solid) pass unchanged. | Gap filter range separate from tolerance. |
 
+### Batch 42 — rt56 (raw COM most used by scripts: documents, units, material, deleting features)
+
+Chosen from the raw calls left in examples/competition and the tests: every script created parts with
+NewDocument + the default template and set MMGS with SetUserPreferenceInteger, closed documents with
+CloseDoc, computed mass from its own density table, and deleted features with Select2 + DeleteSelection2.
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| M06 documents | Found: CloseDoc closes a document with unsaved changes silently (changes lost) - close() refuses unless save=True / discard=True. OpenDoc6 of a missing file returns (None, 2 = swFileNotFoundError, 0); an open document is returned again. new_part_units x mm/cm/m/inch: the default template is IPS (3); units read back, a 10 mm cube is 1000 mm3 in every system, units can be changed later; new_assembly. open_activate_close: saved and closed part gone from the open documents, reopened with its volume, a second open returns the same document, activate makes it active, dirty close refused, save=True keeps a global, discard=True drops one, a missing file raises FileNotFoundError. | |
+| M06 material | Found: SetMaterialPropertyName2 returns nothing and ignores unknown names (the old material stays) - set_material reads back and raises ValueError with difflib matches, restoring every configuration. An empty database name searches every database; an empty name removes the material (density back to 1000). material: Plain Carbon Steel 7800 kg/m3, 7.8 g on a 10 mm cube; misspelt name and wrong database refused with steel kept; None removes; 'all' sets two configurations; materials() reads 259 entries from SOLIDWORKS Materials (UTF-16 .sldmat, read-only). | Per-body and component materials. |
+| M06 delete_features | Found: swDelete_Children is 1 and swDelete_Absorbed 2; deleting a parent with option 0 leaves its children failing (problems() reports them); a multiple selection deletes only part of it (Sketch2 + cut: only the cut; extrusion + its children: only the extrusion); swDelete_Children refuses an absorbed sketch. Now: dependents (GetChildren, recursively) are refused unless children=True, features go one at a time from the end of the tree, built-in features (up to the origin) are refused before anything changes, a string is one name. delete_features (7): refused with nothing changed; children 3 features; children + absorbed 4; a leaf by name; leaf + absorbed with its sketch; a Sketch object with its cut; front plane refused - no problems left in any case. | |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),
@@ -937,6 +950,7 @@ Status after Batch 40: every P0 row is done; options deliberately not exposed ar
 the row with the native reason (assembly-context options are P2).
 Batch 41: the high-value P1 group (S04, S05, S06, S07, S12, F08, F11, F14, D01, U12) is done;
 the remaining P1/P2 rows are left for when a real task needs them.
+Batch 42: the raw COM calls scripts used most (documents, units, material, deleting features) are wrapped (M06).
 
 1. Reproduce C01/C04/C05/C06 and audit direction/selection semantics first.
    Isolate C02/C03 and do not block all other completion on them.

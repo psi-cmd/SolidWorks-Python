@@ -16,6 +16,25 @@ model.title               # 'Part1' - the window title
 For a document that is not active, wrap it yourself: `Model(other_doc)`. To **create** geometry, assemblies
 and drawings, see [Building models](12-building-models.md).
 
+## Documents, units and material
+
+```python
+part = Model.new_part(units="mm")          # default part template, MMGS
+part.material = "Plain Carbon Steel"       # mass properties now use 7800 kg/m3
+part.save(r"C:\worklock.SLDPRT")
+part.close()                               # unsaved changes raise: close(save=True) / close(discard=True)
+
+block = Model.open(r"C:\worklock.SLDPRT")
+block.units                                # 'mm'
+[m["name"] for m in Model.materials() if "304" in m["name"]]
+block.delete_features("Cut-Extrude1", absorbed=True)   # with its sketch
+```
+
+`units` changes only what the user interface and equations show; every value the API takes and
+returns stays SI. SOLIDWORKS ignores an unknown material name without an error, so
+`set_material` reads the result back and raises `ValueError` (with close matches) instead.
+`delete_features` refuses a feature others depend on unless `children=True`.
+
 ## Dimensions
 
 Dimensions are addressed by their full name, `"<dimension>@<feature or sketch>"`, and values are SI:

@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from swpy import assembly, build, geometry, props, units  # noqa: E402  (import without SOLIDWORKS)
+from swpy import assembly, build, documents, geometry, props, units  # noqa: E402  (import without SOLIDWORKS)
 from swpy import swconst as c                            # noqa: E402
 
 T = c.swCustomInfoType_e
@@ -415,3 +415,24 @@ def test_toolbox_values_follow_the_database():
         assert toolbox.options("GB/T 5782", "M10")["length"][0] == "45"        # shorter: GB/T 5783
     finally:
         toolbox._db = None
+
+
+# ------------------------------------------------------------------ documents
+@pytest.mark.parametrize("call,error", [
+    (lambda: documents.new("drawing"), ValueError),
+    (lambda: documents.new("part", units="mmgs"), ValueError),
+    (lambda: documents.new("part", r"C:\no\such.prtdot"), FileNotFoundError),
+    (lambda: documents.open_doc(r"C:\x\bracket.step"), ValueError),
+    (lambda: documents.open_doc(r"C:\no\such.SLDPRT"), FileNotFoundError),
+    (lambda: documents.close(Untouchable(), save=True, discard=True), ValueError),
+    (lambda: documents.set_units(Untouchable(), "mmgs"), ValueError),
+    (lambda: build.delete_features(Untouchable(), []), ValueError),
+])
+def test_document_arguments_rejected(call, error):
+    with pytest.raises(error):
+        call()
+
+
+def test_document_unit_names():
+    assert set(documents.UNITS) == {"mm", "cm", "m", "inch"}
+    assert documents.UNITS["mm"] == c.swUnitSystem_e.swUnitSystem_MMGS

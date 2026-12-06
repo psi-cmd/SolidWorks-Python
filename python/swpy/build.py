@@ -1968,6 +1968,60 @@ def suppress(model, features, *, suppressed: bool = True, configurations=None, d
             raise FeatureError(f"feature suppression failed: {feature.Name}")
 
 
+def delete_features(model, features, *, children=False, absorbed=False):
+    """Delete features (IFeature, names or closed Sketch objects). Features that depend on them
+    raise FeatureError unless children=True deletes them too (native deletion would leave them
+    failing); absorbed=True also deletes the sketches a feature consumed. Built-in features
+    (folders, default planes, origin) are refused before anything changes. Returns the names of
+    every deleted feature in tree order."""
+    features = [features] if isinstance(features, str) else _as_list(features)
+    if not features:
+        raise ValueError("no features to delete")
+    doc = model.doc
+    items = []
+    for f in features:
+        if isinstance(f, str):
+            name, f = f, doc.FeatureByName(f)
+            if f is None:
+                raise KeyError(name)
+        elif isinstance(f, Sketch):
+            if f.feature is None:
+                raise ValueError("close the sketch before deleting it")
+            f = f.feature
+        items.append(f)
+    tree = [f.Name for f in model.features()]
+    origin = next((i for i, f in enumerate(model.features()) if f.GetTypeName2() == "OriginProfileFeature"), -1)
+    builtin = [f.Name for f in items if f.Name not in tree or tree.index(f.Name) <= origin]
+    if builtin:
+        raise FeatureError(f"built-in features cannot be deleted: {', '.join(builtin)}")
+    names = {f.Name for f in items}
+    dependents, todo = set(), list(items)
+    while todo:
+        for c in todo.pop().GetChildren() or []:
+            if c.Name not in names and c.Name not in dependents:
+                dependents.add(c.Name)
+                todo.append(c)
+    if dependents and not children:
+        raise FeatureError(f"{', '.join(sorted(names))}: features {', '.join(sorted(dependents))} depend on "
+                           "it; pass children=True to delete them too")
+    option = _c.swDeleteSelectionOptions_e.swDelete_Absorbed if absorbed else 0
+    # One at a time, last in the tree first (dependents before what they depend on): a multiple
+    # selection deletes only part of it, and the children option refuses consumed sketches.
+    for name in sorted(names | dependents, key=tree.index, reverse=True):
+        f = doc.FeatureByName(name)
+        if f is None:
+            continue                       # already gone with an absorbing feature
+        doc.ClearSelection2(True)
+        try:
+            ok = f.Select2(False, 0) and doc.Extension.DeleteSelection2(option)
+        finally:
+            doc.ClearSelection2(True)
+        if not ok or doc.FeatureByName(name) is not None:
+            raise FeatureError(f"SOLIDWORKS did not delete {name}")
+    after = {f.Name for f in model.features()}
+    return [n for n in tree if n not in after]
+
+
 def modify_feature(model, feature, edit, *, component=None):
     """Edit a native FeatureData object via callback, then commit ModifyDefinition.
 
