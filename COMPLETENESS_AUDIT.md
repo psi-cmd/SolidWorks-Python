@@ -935,6 +935,8 @@ must be established individually. Do not expand horizontally before P0 is addres
 
 Status after Batch 40: every P0 row is done; options deliberately not exposed are named in
 the row with the native reason (assembly-context options are P2).
+Batch 41: the high-value P1 group (S04, S05, S06, S07, S12, F08, F11, F14, D01, U12) is done;
+the remaining P1/P2 rows are left for when a real task needs them.
 
 1. Reproduce C01/C04/C05/C06 and audit direction/selection semantics first.
    Isolate C02/C03 and do not block all other completion on them.
