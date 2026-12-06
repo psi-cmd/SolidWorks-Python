@@ -4056,3 +4056,94 @@ def test_sketch_trim_on_planes(r, plane):
     assert len(r("msgs")) == 2 and r("unchanged") == [[0, 30], [1, semi]]
     assert r("extended") == [[0, 10], [0, 20]]
     assert r("split") == [[0, 10], [0, 20]]
+
+
+# --- geometry: closed and missing projections, branches, overlap, closest point on faces (G10, G12, G14)
+
+def test_projection_closed_and_missing(r):
+    """A closed periodic spline around (30, 0, 10) mm in a plane x = 30 projected along -X onto the
+    R20 cylinder: the fitted result is closed and within the tolerance of the analytic projection
+    (sqrt(R^2 - y^2), y, z) at 201 samples. A source reaching past the silhouette (|y| > 20) or
+    touching it (rays tangent at |y| = 20) raises in both modes; natively it was a degenerate curve
+    at the origin, or (tangent) a curve from (0, -20) through (-10, 0) - off the surface."""
+    r("from swpy import geometry as geo\nR=.02\ncyl=geo.cylindrical_surface(sw,(0,0,0),R)\n"
+      "ctrl=[(.03,.005*math.cos(2*math.pi*i/8),.01+.005*math.sin(2*math.pi*i/8)) for i in range(8)]\n"
+      "src=geo.bspline_curve(sw,ctrl,3,periodic=True)\nok,lo,hi,_,_=src.GetEndParams(0.,0.,False,False)\n"
+      "pr=geo.project_curve(sw,src,cyl,(-1,0,0),tolerance=1e-7)\nok,plo,phi,_,_=pr.GetEndParams(0.,0.,False,False)\n"
+      "closed=math.dist(geo.curve_point(pr,plo),geo.curve_point(pr,phi))\nerrs=[]\n"
+      "for i in range(201):\n"
+      "    a=geo.curve_point(src,lo+(hi-lo)*i/200); p=geo.curve_point(pr,plo+(phi-plo)*i/200)\n"
+      "    errs.append(math.dist(p,(math.sqrt(R*R-a[1]**2),a[1],a[2])))\n"
+      "msgs=[]\n"
+      "for y in (.025,.02):\n"
+      "    wide=geo.bspline_curve(sw,[(.03,-y,.01),(.03,0,.01),(.03,y,.01)],2)\n"
+      "    for tol in (1e-6,None):\n"
+      "        try:\n            geo.project_curve(sw,wide,cyl,(-1,0,0),tolerance=tol)\n            msgs.append(None)\n"
+      "        except FeatureError as e:\n            msgs.append(str(e))")
+    assert r("closed") < 1e-12
+    assert r("max(errs)") < 1e-7
+    msgs = r("msgs")
+    assert all(m is not None for m in msgs)
+    assert all("misses" in m for m in msgs)
+
+
+def test_surface_intersection_branches(r):
+    """Two crossing cylinders (R20 about Z, R10 about X) meet in two closed loops, one on each
+    side; a sphere R30 and the R20 cylinder in two circles at z = +-sqrt(500); a plane tangent to
+    the cylinder in its contact line."""
+    r("from swpy import geometry as geo\ncyl=geo.cylindrical_surface(sw,(0,0,0),.02)\n"
+      "cylx=geo.cylindrical_surface(sw,(0,0,.01),.01,axis=(1,0,0),reference=(0,1,0))\n"
+      "on=lambda sf,p: math.dist(p,sf.GetClosestPointOn(*p)[:3])\n"
+      "curves,bounds=geo.surface_intersections(cyl,cylx)\nloops=[]\n"
+      "for i,c in enumerate(curves):\n"
+      "    lo,hi=bounds[2*i],bounds[2*i+1]\n    pts=[geo.curve_point(c,lo+(hi-lo)*k/20) for k in range(21)]\n"
+      "    loops.append((math.dist(pts[0],pts[-1]),max(max(on(cyl,p),on(cylx,p)) for p in pts),\n"
+      "                  sorted({math.copysign(1,round(p[0],9)) for p in pts})))\n"
+      "sph=geo.spherical_surface(sw,(0,0,0),.03)\ncircles,_=geo.surface_intersections(sph,cyl)\n"
+      "zs=sorted(c.CircleParams[2] for c in circles if c.IsCircle())\n"
+      "tangent,_=geo.surface_intersections(cyl,geo.plane(sw,(.02,0,0),(1,0,0),reference=(0,1,0)))\n"
+      "contact=[list(c.LineParams) for c in tangent if c.IsLine()]")
+    loops = r("loops")
+    assert len(loops) == 2
+    assert all(closed < 1e-12 and err < 1e-12 for closed, err, _ in loops)
+    assert sorted(tuple(side) for _, _, side in loops) == [(-1.0,), (1.0,)]
+    assert r("zs") == pytest.approx([-math.sqrt(5e-4), math.sqrt(5e-4)])
+    assert r("len(tangent)") == 1
+    contact = r("contact")[0]
+    assert contact[:3] == pytest.approx([.02, 0, 0], abs=1e-12) and abs(contact[5]) == pytest.approx(1)
+
+
+def test_curve_on_surface_is_refused(r):
+    """A line lying in a plane, or along a cylinder generator, comes back natively as its two end
+    points with UV (-1, -1); curve_surface_intersections raises instead of reporting crossings.
+    A line crossing the plane still gives its single hit."""
+    r("from swpy import geometry as geo\nmsgs=[]\n"
+      "for sf,ln,b in ((geo.plane(sw,(0,0,0),(0,0,1)),geo.line(sw,(0,0,0),(1,0,0)),((-.01,0,0),(.01,0,0))),\n"
+      "                (geo.cylindrical_surface(sw,(0,0,0),.02),geo.line(sw,(.02,0,0),(0,0,1)),((.02,0,-.01),(.02,0,.01)))):\n"
+      "    try:\n        geo.curve_surface_intersections(sf,ln,bounds=b)\n        msgs.append(None)\n"
+      "    except FeatureError as e:\n        msgs.append(str(e))\n"
+      "hit=geo.curve_surface_intersections(geo.plane(sw,(0,0,0),(0,0,1)),geo.line(sw,(0,0,-.01),(0,0,1)),bounds=((0,0,-.01),(0,0,.01)))")
+    assert all(m and "lies on the surface" in m for m in r("msgs"))
+    hit = r("hit")
+    assert len(hit) == 1 and hit[0][0] == pytest.approx([0, 0, 0], abs=1e-12)
+
+
+@pytest.mark.shared_doc
+def test_closest_point_on_trimmed_face(r):
+    """Right half of an R20 cylinder, 20 mm high: from outside, face and surface agree; from behind
+    (x < 0) the face gives its boundary line at (0, 20), the surface the far side; above the top,
+    the face's top edge. Non-finite or 2D points are refused before the native call."""
+    r(based("cpf", NEW_PART.format(name="cpf") + "opened.append(cpf)\n"
+            "with cpf.sketch(cpf.planes.front) as s0:\n    s0.arc((0,0),(0,-20*mm),(0,20*mm))\n    s0.line((0,20*mm),(0,-20*mm))\n"
+            "cpf.extrude(s0,20*mm)\n") +
+      "from swpy import geometry as geo\nface=cpf.faces.cylindrical()[0]\nsurf=face.GetSurface()\nout={}\n"
+      "for k,p in {'outside':(30*mm,5*mm,10*mm),'behind':(-30*mm,5*mm,10*mm),'above':(10*mm,10*mm,50*mm)}.items():\n"
+      "    out[k]=([x/mm for x in geo.closest_point(face,p)],[x/mm for x in geo.closest_point(surf,p)])\n"
+      "bad=[]\nfor p in ((float('nan'),0,0),(0,0),(float('inf'),0,0)):\n"
+      "    try:\n        geo.closest_point(face,p)\n    except ValueError:\n        bad.append(True)")
+    out = r("out")
+    s = 20 / math.hypot(30, 5)
+    assert out["outside"][0] == pytest.approx([30 * s, 5 * s, 10]) and out["outside"][1] == pytest.approx(out["outside"][0])
+    assert out["behind"][0] == pytest.approx([0, 20, 10], abs=1e-6) and out["behind"][1] == pytest.approx([-30 * s, 5 * s, 10])
+    assert out["above"][0] == pytest.approx([20 / math.sqrt(2), 20 / math.sqrt(2), 20]) and out["above"][1][2] == pytest.approx(50)
+    assert r("bad") == [True, True, True]

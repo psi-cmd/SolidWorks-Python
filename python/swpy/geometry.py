@@ -239,8 +239,11 @@ def project_curve(app, curve, surface, direction: tuple[float, float, float], *,
     span against ray hits; this is a sampled error criterion, not a certified
     global bound. Its parameter is normalized source parameter (0..1), and
     smoothness at span joins is not guaranteed. Missing rays or an exhausted
-    subdivision budget raise FeatureError. For a parametric sketch-on-face
-    curve see Model.projected_curve.
+    subdivision budget raise FeatureError; a ray tangent to the surface counts
+    as a miss. A closed source gives a closed result. The native default first
+    checks 17 sample rays (missed or grazing rays gave a degenerate or
+    off-surface curve) and that its result starts and ends on the surface. For a parametric sketch-on-face curve see
+    Model.projected_curve.
     """
     if not curve.IsBcurve() and not curve.IsTrimmedCurve():
         raise ValueError("projection requires a B-spline or a finite trimmed analytic curve")
@@ -249,8 +252,25 @@ def project_curve(app, curve, surface, direction: tuple[float, float, float], *,
             raise ValueError("positive finite tolerance and max_depth between 0 and 16 required")
         return _fit_projected_curve(app,curve,surface,direction,tolerance,max_depth)
     spline = curve if curve.IsBcurve() else _check(curve.MakeBsplineCurve2(), "convert projection curve")
-    vector = app.GetMathUtility().CreateVector(_doubles(_unit(direction)))
-    return _check(_modeler(app).ProjectCurveOnSurface(spline, surface, vector), "project curve")
+    mu = app.GetMathUtility()
+    vector = mu.CreateVector(_doubles(_unit(direction)))
+    # Natively, rays that miss or graze the surface give a degenerate or off-surface curve
+    # (verified), so every one of 17 sample rays must hit first.
+    ok, lo, hi, _, _ = spline.GetEndParams(0., 0., False, False)
+    if not ok:
+        raise FeatureError("projection requires a finite source parameter interval")
+    for i in range(17):
+        t = lo + (hi - lo) * i / 16
+        if surface.GetProjectedPointOn(mu.CreatePoint(_doubles(curve_point(spline, t))), vector) is None:
+            raise FeatureError(f"projection ray misses surface at normalized parameter {i / 16}")
+    result = _check(_modeler(app).ProjectCurveOnSurface(spline, surface, vector), "project curve")
+    # Rays that miss gave a degenerate curve at the origin instead of a failure (verified).
+    ok, lo, hi, _, _ = result.GetEndParams(0., 0., False, False)
+    ends = [curve_point(result, t) for t in (lo, hi)] if ok else []
+    if (not ends or result.GetLength3(lo, hi) <= 0
+            or any(math.dist(p, surface.GetClosestPointOn(*p)[:3]) > 1e-6 for p in ends)):
+        raise FeatureError("native projection failed: its result does not start and end on the surface")
+    return result
 
 
 def _fit_projected_curve(app, curve, surface, direction, tolerance, max_depth):
@@ -484,8 +504,15 @@ def edge_length(edge):
 
 
 def closest_point(entity, point):
-    """Closest point on a native curve, surface, or face; return (x,y,z)."""
-    result = entity.GetClosestPointOn(*point)
+    """Closest point on a native curve, surface, or face; return (x,y,z).
+
+    On a face the point stays within its trimmed boundary (a point behind a half
+    cylinder gets the nearest boundary edge point), on a surface it does not.
+    """
+    point = tuple(point)
+    if len(point) != 3 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in point):
+        raise ValueError("closest_point needs a finite 3D point (m)")
+    result = entity.GetClosestPointOn(*map(float, point))
     if result is None:
         raise FeatureError("closest point failed")
     return tuple(result[:3])
@@ -644,9 +671,13 @@ def classify_point(model, body, point, *, tolerance=1e-8):
 def surface_intersections(first, second):
     """Intersection curves of two underlying surfaces, with native bounds.
 
-    Not trimmed to topological faces. Returns (curves, bounds).
-    Empty lists mean successful native query without discrete intersection
-    curves (including parallel or coincident planes). Native failure raises.
+    Not trimmed to topological faces. Returns (curves, bounds); bounds is the
+    flat native list [start, end, start, end, ...], one pair per curve. Several
+    branches come back as several curves (two crossing cylinders: two closed
+    loops; a sphere and a cylinder through its centre: two circles; a plane
+    tangent to a cylinder: the contact line). Empty lists mean successful native
+    query without discrete intersection curves (including parallel or
+    coincident surfaces). Native failure raises.
     """
     ok, curves, bounds = first.IntersectSurface(second, None, None)
     if not ok:
@@ -664,7 +695,8 @@ def curve_surface_intersections(surface, curve, *,
     trimmed to them first. Without bounds, curve must be trimmed or a
     B-spline with a finite native parameter domain.
     Parameters refer to the curve actually intersected (possibly the trimmed copy).
-    A successful intersection with no points returns []; native failure raises.
+    A successful intersection with no points returns []; native failure raises,
+    and so does a curve that lies on the surface (natively its end points).
     """
     from System import Array, Double
     if bounds is not None:
@@ -685,7 +717,15 @@ def curve_surface_intersections(surface, curve, *,
     points, ts, uvs = points or [], ts or [], uvs or []
     if len(points) != 3*len(ts) or len(uvs) != 2*len(ts):
         raise FeatureError("inconsistent curve-surface intersection result")
-    return [(tuple(points[3*i:3*i+3]), t, tuple(uvs[2*i:2*i+2])) for i, t in enumerate(ts)]
+    hits = [(tuple(points[3*i:3*i+3]), t, tuple(uvs[2*i:2*i+2])) for i, t in enumerate(ts)]
+    # A curve lying on the surface comes back as its end points with UV (-1, -1) (verified).
+    for (p, t, uv), (q, t2, uv2) in zip(hits, hits[1:]):
+        if uv == (-1., -1.) or uv2 == (-1., -1.):
+            mid = curve_point(curve, (t + t2) / 2)
+            if math.dist(mid, surface.GetClosestPointOn(*mid)[:3]) <= 1e-9:
+                raise FeatureError("the curve lies on the surface between parameters "
+                                   f"{t} and {t2} (coincident overlap, no discrete intersections)")
+    return hits
 
 
 def contains_point(face, point: tuple[float, float, float], *, tolerance: float = 1e-8) -> bool:

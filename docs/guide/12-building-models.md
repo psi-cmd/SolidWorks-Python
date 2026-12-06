@@ -163,7 +163,10 @@ Insert only the final results with `insert_body`.
 Geometry queries: `curve_point(curve,t)`, `curve_tangent(curve,t)`, `edge_length(edge)`,
 `closest_point(entity,point)`, `surface_point(surface,u,v)`, and
 `surface_intersections(first,second)`. Parameters use native curve/UV units, not a
-normalized 0..1 domain. Surface intersections concern underlying surfaces, not trimmed faces.
+normalized 0..1 domain. Surface intersections concern underlying surfaces, not trimmed faces;
+each branch is its own curve (two crossing cylinders give two loops) and `bounds` is the flat
+native list `[start, end, ...]`, one pair per curve. `closest_point` on a face stays within the
+face's trimmed boundary, on a surface it does not; non-finite or 2D points raise ValueError.
 
 | Method | Creates |
 |---|---|
@@ -237,7 +240,8 @@ document identities and can disappear during rebuild.
 `(point_xyz, curve_parameter, surface_uv)` tuples. Use a live, already trimmed curve,
 or provide two distinct model-space endpoints as `bounds=((x1,y1,z1),(x2,y2,z2))`
 to trim it first. The parameters refer to the intersected curve. Empty results mean
-successful evaluation without intersections; native failure raises `FeatureError`.
+successful evaluation without intersections; native failure raises `FeatureError`, and so
+does a curve lying on the surface (natively reported as its two end points with UV (-1, -1)).
 This intersects the underlying surface, not the trimmed topological face.
 
 For finite topology, use `geo.contains_point(face, point, tolerance=1e-8)`,
@@ -662,7 +666,10 @@ Tolerance is in metres; each fitted span checks five additional interior
 samples. This is not a certified global error bound, and higher-order
 continuity at joins is not guaranteed. Output parameter 0..1 corresponds
 to normalized source parameter. Missed sampled rays and exhausted max_depth
-raise FeatureError. Omitting tolerance retains the native approximate mode.
+raise FeatureError; a ray tangent to the surface counts as a miss. Closed
+sources give closed results. Omitting tolerance retains the native approximate
+mode, which first checks 17 sample rays (natively, missed rays gave a
+degenerate curve at the origin and grazing rays an off-surface one).
 Cylinder tests compare 201 independent samples against analytic ray hits.
 
 `geometry.trimmed_sheet(surface, curves, tolerance=1e-6)` accepts a single

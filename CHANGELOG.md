@@ -22,6 +22,10 @@ All notable changes to this project are documented here. The format follows
   where SOLIDWORKS expects sketch coordinates: on the top and right planes (and faces) they trimmed
   or split the wrong portion (a whole circle instead of half). The trim/extend point must now pick
   the given segment.
+- `geometry.project_curve` without tolerance raised nothing when rays missed the surface and returned
+  a degenerate or off-surface curve; it now checks sample rays first. `curve_surface_intersections`
+  raises for a curve lying on the surface instead of reporting its end points as crossings;
+  `closest_point` refuses non-finite and 2D points.
 - `Sketch.dimension` no longer leaves a driven dimension behind when a driving one would
   over-define the sketch: it is removed and FeatureError raised.
 

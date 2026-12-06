@@ -160,11 +160,11 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | G07 P1 | planar_body / polyhedron / insert_body | partial | B7 | Multi-loop/hole protocol, curved trim, tolerance degeneracies. |
 | G08 P1 | boolean, transforms | partial | B8 | Containment, near-tangency, curved bodies. |
 | G09 P1 | interference | partial | B8 | Containment, near-tangency, face ownership; coincident flag does not report touching as interference. |
-| G10 P0 | project_curve | partial | B7 | Sampled (not certified) bound; general surfaces, grazing rays, disconnected branches, closed/periodic curves, finite-face clipping. Native projection approximation retained by default. |
+| G10 P0 | project_curve | done | B7, B39 | Closed sources, missed and grazing rays in both modes, native result checked (B39). By design: a sampled (not certified) bound; underlying surfaces, not faces (clip with contains_point). |
 | G11 P1 | curve evaluation | partial | B12 | High-order rational/periodic, degenerate parameters. |
-| G12 P0 | edge_length / closest_point | partial | B18 | Length verified via C04. Left: closest_point on curved trimmed faces, invalid points. |
+| G12 P0 | edge_length / closest_point | done | B18, B39 | Curved trimmed face vs surface, invalid points refused (B39). |
 | G13 P1 | surface_point, surface_normal | partial | B12 | Freeform/singular parameterisations, transformed faces, tolerance cases. |
-| G14 P0 | surface/curve intersections | partial | B12 | Curved surface-surface multiple branches, native failures, coincident overlap. |
+| G14 P0 | surface/curve intersections | done | B12, B39 | Multiple curved branches, tangent contact, coincident curve refused (B39). Native failure path not provoked (raises FeatureError by contract). |
 | G15 P1 | contains_point, edge/face intersections | partial | B12 | Transient topology references; grazing/touching, assemblies, sheet/wire cases. |
 | G16 P1 | Tracker | untouched | — | Named definition lifecycle, no-arg app, repeated definitions, all topology kinds. |
 | G17 P1 | PersistentReference / safe_entity / selection_scope | untouched | — | Deleted/ambiguous IDs, topology changes, nested scopes, restoration after exception. |
@@ -883,6 +883,14 @@ drawing finds them.
 | --- | --- | --- |
 | S08 | sketch_dimension_angle_and_overdefined (top plane): auto dimension on two lines is angular (type 1), 45 degrees drives the lines to 45.000; a second horizontal driving dimension on a dimensioned line: SOLIDWORKS adds it driven (DrivenState 1) and SetSystemValue3 returns 3 - now removed (annotation Select3 + EditDelete) and FeatureError raised, the line keeps 25 mm and only angle, length and the driven dimension remain; driven=True measures 25. sketch_dimension_configurations (3 configurations, right plane): default value only in the active one (others keep the drawn 10 mm), configurations="all" everywhere, ["Alt"] only there (SetSystemValue3 options 1/2/3). | Dimensions between sketch and model geometry. |
 | S11 | Found: SketchTrim, SketchExtend, SplitOpenSegment / SplitClosedSegment take the pick in sketch coordinates; swpy passed model coordinates, identical on the front plane only. On the top plane the circle trim removed the whole circle, on the right plane the line trim removed the middle instead of the end. Fixed (trim, extend, split, trim_picks entity_point); SelectByID2 picks stay in model coordinates. sketch_trim_on_planes x front/top/right: R10 circle and a 40 mm line - trim the upper half (semicircle 10 pi), the line outside (30), extend 10 -> 20, split 30 -> 10 + 20; a pick 30/30 mm off any segment and a pick on the arc for the line are refused with the sketch unchanged (a far pick used to delete the whole arc: SketchTrim uses the preselected segment). | Closest-trim fallback when two segments overlap at the pick (C09). |
+
+### Batch 39 — rt55 (P0 backlog: projection, closest point, intersections)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| G10 | projection_closed_and_missing: a periodic cubic spline (8 controls, closed loop of radius 5 mm around (30, 0, 10) mm) projected along -X onto the R20 cylinder with tolerance 1e-7: closed (end gap < 1e-12) and within 1e-7 of the analytic (sqrt(R^2 - y^2), y, z) at 201 samples (4.3e-8 in the probe); natively closed but 0.1 mm off radially. A source to |y| = 25 mm (past the silhouette) and one to exactly 20 mm (tangent rays at its ends): the fitted mode raised for the missed ray, the native mode returned a degenerate curve at the origin resp. a curve from (0, -20) through (-10, 0) to (0, 20) - off the surface - without error. The native mode now checks 17 sample rays and that the result starts and ends on the surface. | Certified bound, finite-face clipping (by design: surfaces). |
+| G12 | closest_point_on_trimmed_face: right half of an R20 cylinder: outside point - face and surface agree (20/sqrt(925) (30, 5)); behind it the face gives its boundary line (0, 20, 10), the surface the far side; above it the face's top edge (14.14, 14.14, 20), the surface stays at z 50. NaN / inf / 2D points: natively "closest point failed" or a TypeError, now ValueError before the call. | |
+| G14 | surface_intersection_branches: cylinders R20 about Z and R10 about X (offset 10 mm): two closed loops, one each side (x > 0, x < 0), on both surfaces to 1e-12; sphere R30 and the R20 cylinder: circles at z = +-sqrt(500) mm; a plane tangent to the cylinder: the one contact line. curve_on_surface_is_refused: a line in a plane and a cylinder generator came back as their end points with UV (-1, -1); now FeatureError ("lies on the surface"), a crossing line still gives its single hit. | Native failure not provoked. |
 
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
