@@ -2314,6 +2314,115 @@ def circular_pattern(model, features, axis, count, angle=None, reverse=False, ge
     return _skip_pattern(model, feature, skip)
 
 
+CURVE_ALIGNMENTS = {"tangent": _c.swCurveDrivenPatternAlignment_e.swCurvePatternTangentToCurve,
+                    "seed": _c.swCurveDrivenPatternAlignment_e.swCurvePatternAlignToSeed}
+CURVE_METHODS = {"transform": _c.swCurveDrivenPatternCurveMethod_e.swCurvePatternTransformCurve,
+                 "offset": _c.swCurveDrivenPatternCurveMethod_e.swCurvePatternOffsetCurve}
+
+
+def _pattern_made(model, feature, what, seeds=None, copies=None):
+    """The pattern feature. SOLIDWORKS keeps a pattern whose copies fell off the body (or past the
+    curve's end) silently: one with no geometry, or with fewer faces than `copies` copies of the
+    `seeds` features would have, is removed and raises FeatureError."""
+    feature = _check(feature, what)
+    faces = feature.GetFaceCount()
+    per = sum(f.GetFaceCount() for f in seeds) if seeds and copies else 0
+    if not faces or (per and faces < per * copies):
+        _delete_feature(model.doc, feature)
+        made = f"about {faces // per} of {copies}" if faces else "no"
+        raise FeatureError(f"{what} made {made} copies (do they all land on the body"
+                           f"{' and the curve' if what == 'curve pattern' else ''}?)", what=what)
+    return feature
+
+
+def curve_pattern(model, features, curve, count, spacing=None, *, reverse=False, geometry=False,
+                  alignment="tangent", method="transform"):
+    """Pattern features along a curve: an edge, a sketch segment or a sketch (one chain). count
+    includes the seed; spacing: distance between instances (m), or None to space `count` instances
+    equally from the seed to the curve's end (round a closed curve). reverse runs the other way along the curve. alignment: 'tangent'
+    (each copy turns with the curve) or 'seed' (copies keep the seed's orientation); method:
+    'transform' (copies follow the curve moved to the seed) or 'offset' (they keep the seed's
+    distance from the curve)."""
+    if not isinstance(count, int) or count < 2:
+        raise ValueError("curve pattern needs count >= 2")
+    if spacing is not None and (not math.isfinite(spacing) or spacing <= 0):
+        raise ValueError("spacing must be positive (or None for equal spacing over the curve)")
+    if alignment not in CURVE_ALIGNMENTS:
+        raise ValueError(f"unknown alignment {alignment!r} (use {', '.join(CURVE_ALIGNMENTS)})")
+    if method not in CURVE_METHODS:
+        raise ValueError(f"unknown curve method {method!r} (use {', '.join(CURVE_METHODS)})")
+    features = _as_list(features)
+    if not features or any(f is None for f in features):
+        raise ValueError("give the features to pattern")
+    doc = model.doc
+    _marked(doc, features, 4, False)
+    _marked(doc, curve, 1)
+    fm = doc.FeatureManager
+    data = fm.CreateDefinition(_c.swFeatureNameID_e.swFmCurvePattern)
+    data.D1InstanceCount = count
+    data.D1IsEqualSpaced = spacing is None
+    if spacing is not None:
+        data.D1Spacing = float(spacing)
+    data.D1ReverseDirection = bool(reverse)
+    data.D1AlignmentMethod = CURVE_ALIGNMENTS[alignment]
+    data.D1CurveMethod = CURVE_METHODS[method]
+    data.GeometryPattern = bool(geometry)
+    feature = fm.CreateFeature(data)
+    doc.ClearSelection2(True)
+    return _pattern_made(model, feature, "curve pattern", features, count - 1)
+
+
+def sketch_pattern(model, features, sketch, *, centroid=True, geometry=False):
+    """Pattern features to the sketch points of a sketch: each copy's reference point lands on one. Reference point: the seed's centroid (centroid=True) or the
+    seed sketch's selected point (False). A sketch point on the seed's own reference makes no extra
+    copy."""
+    features = _as_list(features)
+    if not features or any(f is None for f in features):
+        raise ValueError("give the features to pattern")
+    if isinstance(sketch, Sketch):
+        if sketch.feature is None:
+            raise ValueError("close the sketch before patterning to it")
+        sketch = sketch.feature
+    if sketch is None:
+        raise ValueError("give the sketch whose points the copies go to")
+    doc = model.doc
+    _marked(doc, features, 4, False)
+    _marked(doc, sketch, 64)
+    feature = doc.FeatureManager.FeatureSketchDrivenPattern(bool(centroid), bool(geometry))
+    doc.ClearSelection2(True)
+    return _pattern_made(model, feature, "sketch pattern")
+
+
+def table_pattern(model, features, points, coordinate_system, *, centroid=True, geometry=False):
+    """Pattern features to a table of points: (x, y, z) in metres in `coordinate_system`'s axes, the
+    positions of each copy's reference point (the seed's centroid with centroid=True). The seed
+    stays where it is and is not listed."""
+    pts = [tuple(p) for p in _as_list(points)] if not isinstance(points, tuple) else [points]
+    if not pts:
+        raise ValueError("give the points of the copies")
+    for p in pts:
+        if len(p) != 3 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in p):
+            raise ValueError(f"table point {p!r} must be (x, y, z) in metres")
+    if len(set(pts)) != len(pts):
+        raise ValueError("table points must be distinct")
+    if coordinate_system is None:
+        raise ValueError("give the coordinate system the points are in")
+    features = _as_list(features)
+    if not features or any(f is None for f in features):
+        raise ValueError("give the features to pattern")
+    doc = model.doc
+    _marked(doc, features, 4, False)
+    _marked(doc, coordinate_system, 16)
+    fm = doc.FeatureManager
+    data = fm.CreateDefinition(_c.swFeatureNameID_e.swFmTablePattern)
+    data.GeometryPattern = bool(geometry)
+    data.UseCentroid = bool(centroid)
+    data.PointArray = [float(v) for p in pts for v in p]
+    feature = fm.CreateFeature(data)
+    doc.ClearSelection2(True)
+    return _pattern_made(model, feature, "table pattern", features, len(pts))
+
+
 def face_fillet(model, first, second, radius=None, *, center=None, propagate=True):
     """Face fillet between two face sets, or full-round with a center face set.
 

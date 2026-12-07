@@ -5752,3 +5752,69 @@ def test_weldment_trim_caps_gusset(r):
     assert nends == 3 and v2 - v1 == pytest.approx(3 * .036 * .036 * .005, rel=1e-9)
     assert v3 - v2 == pytest.approx(.06 * .06 / 2 * .005, rel=1e-9)
     assert qty == nb == 6                                                  # 2 members, 3 caps, 1 gusset
+
+
+# ------------------------------------------------------------------ curve / sketch / table patterns
+DRIVEN_PLATE = (
+    "def plate(seed=(-.035, -.025)):\n"
+    "    p = Model.new_part(units='mm')\n    opened.append(p)\n"
+    "    with p.sketch(p.planes.front) as s:\n        s.rect((0, 0), .1, .08)\n"
+    "    p.extrude(s, .005)\n"
+    "    with p.sketch(p.planes.front) as s2:\n        s2.circle(seed, .003)\n"
+    "    return p, p.cut(s2)\n"
+    "def centres(p):\n"
+    "    return sorted((round((c.GetBox()[0] + c.GetBox()[3]) / 2, 6), round((c.GetBox()[1] + c.GetBox()[4]) / 2, 6))"
+    " for c in p.faces.cylindrical())\n"
+    "def bottom(p):\n"
+    "    return min(p.edges.parallel((1, 0, 0)), key=lambda e: e.GetCurve().LineParams[1] + e.GetCurve().LineParams[2])\n"
+    "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__ + ': ' + str(e)\n")
+
+
+def test_curve_pattern(r):
+    """A 6 mm hole 15 mm in from the bottom-left of a 100 x 80 plate, patterned along the bottom edge
+    (x from -50 to 50 mm): 4 at 20 mm lands at x -35, -15, 5, 25; equal spacing of 5 spreads them from
+    the seed to the edge's end (21.25 mm apart; the last hole, at the plate's edge, is cut in half);
+    round a 20 mm circle 6 are 60 degrees apart. Copies past the curve's end, or a reversed run off
+    the plate, raise and leave no feature."""
+    r(DRIVEN_PLATE +
+      "p1, h1 = plate()\np1.curve_pattern(h1, bottom(p1), 4, .02)\n"
+      "p2, h2 = plate()\np2.curve_pattern(h2, bottom(p2), 5)\n"
+      "p3, h3 = plate((.02, 0))\n"
+      "with p3.sketch(p3.planes.front) as c:\n    c.circle((0, 0), .02)\n"
+      "p3.curve_pattern(h3, c, 6)\n"
+      "p4, h4 = plate()\nn4 = len(p4.features())\n"
+      "e_far = err(lambda: p4.curve_pattern(h4, bottom(p4), 4, .04))\n"
+      "e_rev = err(lambda: p4.curve_pattern(h4, bottom(p4), 4, .02, reverse=True))\n"
+      "got = [centres(p1), centres(p2), centres(p3), e_far, e_rev, len(p4.features()) - n4]")
+    c1, c2, c3, e_far, e_rev, extra = r("got")
+    assert c1 == [[x, -.025] for x in (-.035, -.015, .005, .025)]
+    assert [x for x, _ in c2] == pytest.approx([-.035, -.01375, .0075, .02875, .0485])  # last: half a hole
+    s = math.sqrt(3) / 2 * .02
+    want = sorted([(.02, 0), (-.02, 0), (.01, s), (.01, -s), (-.01, s), (-.01, -s)])
+    assert [v for c in c3 for v in c] == pytest.approx([v for c in want for v in c], abs=1e-6)
+    assert e_far.startswith("FeatureError") and "of 3 copies" in e_far
+    assert e_rev.startswith("FeatureError") and "no copies" in e_rev
+    assert extra == 0
+
+
+def test_sketch_and_table_patterns(r):
+    """Sketch-driven: the hole's centre lands on each of three sketch points. Table-driven: points
+    (0, 0, 0) and (20, 10, 0) mm in a coordinate system at (10, 5) mm put holes at (10, 5) and
+    (30, 15); a point off the plate is refused by SOLIDWORKS; bad points are refused here."""
+    r(DRIVEN_PLATE +
+      "p1, h1 = plate()\n"
+      "with p1.sketch(p1.planes.front) as s:\n"
+      "    for pt in ((0, 0), (.03, .02), (.035, -.025)):\n        s.point(pt)\n"
+      "f1 = p1.sketch_pattern(h1, s)\n"
+      "p2, h2 = plate()\ncs = p2.coordinate_system((.01, .005, 0))\n"
+      "f2 = p2.table_pattern(h2, [(0, 0, 0), (.02, .01, 0)], cs)\n"
+      "e_off = err(lambda: p2.table_pattern(h2, [(.5, 0, 0)], cs))\n"
+      "e_dup = err(lambda: p2.table_pattern(h2, [(0, 0, 0), (0, 0, 0)], cs))\n"
+      "e_2d = err(lambda: p2.table_pattern(h2, [(0, 0)], cs))\n"
+      "got = [centres(p1), centres(p2), f1.GetTypeName2(), f2.GetTypeName2(), e_off, e_dup, e_2d]")
+    c1, c2, k1, k2, e_off, e_dup, e_2d = r("got")
+    assert c1 == [[-.035, -.025], [0, 0], [.03, .02], [.035, -.025]]
+    assert c2 == [[-.035, -.025], [.01, .005], [.03, .015]]
+    assert (k1, k2) == ("SketchPattern", "TablePattern")
+    assert e_off.startswith("FeatureError") and "disjoint" in e_off
+    assert e_dup.startswith("ValueError") and e_2d.startswith("ValueError")

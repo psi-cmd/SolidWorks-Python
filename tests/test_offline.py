@@ -688,3 +688,26 @@ from swpy import weldments  # noqa: E402
 def test_weldment_arguments_rejected(call):
     with pytest.raises(ValueError):
         call()
+
+
+# ------------------------------------------------------------------ curve / sketch / table patterns
+@pytest.mark.parametrize("call", [
+    lambda: build.curve_pattern(_U, E, E, 1),
+    lambda: build.curve_pattern(_U, E, E, 2.0),
+    lambda: build.curve_pattern(_U, E, E, 3, 0),
+    lambda: build.curve_pattern(_U, E, E, 3, float("inf")),
+    lambda: build.curve_pattern(_U, E, E, 3, alignment="normal"),
+    lambda: build.curve_pattern(_U, E, E, 3, method="project"),
+    lambda: build.curve_pattern(_U, [], E, 3),
+    lambda: build.sketch_pattern(_U, [], E),
+    lambda: build.sketch_pattern(_U, E, None),
+    lambda: build.table_pattern(_U, E, [], E),
+    lambda: build.table_pattern(_U, E, [(0, 0)], E),
+    lambda: build.table_pattern(_U, E, [(0, 0, float("nan"))], E),
+    lambda: build.table_pattern(_U, E, [(0, 0, 0), (0, 0, 0)], E),
+    lambda: build.table_pattern(_U, E, [(0, 0, 0)], None),
+    lambda: build.table_pattern(_U, None, [(0, 0, 0)], E),
+])
+def test_driven_pattern_arguments_rejected(call):
+    with pytest.raises(ValueError):
+        call()

@@ -72,6 +72,9 @@ methods.
 | `mirror(features, plane, merge=True, geometry=False, *, knit=False)` | Feature mirror (`geometry=True`: faces only); bodies mirror as bodies (`merge` joins a copy touching the plane, `knit` joins mirrored sheets). A mirror with nothing to attach to raises with SOLIDWORKS' reason |
 | `linear_pattern(features, direction, count, spacing, reverse=False, geometry=False, *, direction2=None, count2=1, spacing2=0, reverse2=False, seed_only2=False, skip=None)` | One/two-direction feature pattern |
 | `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, symmetric=False, skip=None)` | Circular pattern by total span or increment; second direction or symmetric mirror |
+| `curve_pattern(features, curve, count, spacing=None, *, reverse=False, geometry=False, alignment="tangent", method="transform")` | Pattern along a curve; equal spacing with `spacing=None` |
+| `sketch_pattern(features, sketch, *, centroid=True, geometry=False)` | Pattern to a sketch's points |
+| `table_pattern(features, points, coordinate_system, *, centroid=True, geometry=False)` | Pattern to a table of points in a coordinate system |
 | `fillet(edges, radius, *, propagate=True, distance2=None, distance2_face=None, conic_rho=None, conic_radius=None, curvature_continuous=False)` | Uniform radius or one constant radius per edge; asymmetric, conic or curvature-continuous profile |
 | `face_fillet(first, second, radius=None, *, center=None, propagate=True)` | Face fillet or full round with center face set |
 | `chamfer(edges, distance, angle=None, *, distance2=None, distance3=None, distance_face=None, propagate=True)` | Distance-angle (45° default, other leg distance·tan(angle)) or two distances; `distance_face` takes `distance` (default: the edge's second adjacent face). Vertices: three distances along `vertex.GetEdges()`. An oversized chamfer is a plane cut, not an error |
@@ -138,6 +141,23 @@ second-direction instances are refused (SOLIDWORKS drops them silently). Every p
 includes the seed, also an incremental circular second direction (natively it does not).
 `circular_pattern(symmetric=True)` mirrors the first direction. Linear "up to reference" spacing is
 not exposed: setting it through the feature data is stored but the instances keep count and spacing.
+
+Driven patterns place copies by a curve, a sketch's points or a table:
+
+```python
+hole = plate.cut(s)                                   # a 6 mm hole near one corner
+plate.curve_pattern(hole, bottom_edge, 4, 20*mm)      # 4 holes 20 mm apart along the edge
+plate.curve_pattern(hole, circle_sketch, 6)           # 6 equally round a circle
+plate.sketch_pattern(hole, points_sketch)             # one copy on each sketch point
+cs = plate.coordinate_system((10*mm, 5*mm, 0))
+plate.table_pattern(hole, [(0, 0, 0), (20*mm, 10*mm, 0)], cs)
+```
+
+With `spacing=None` a curve pattern spreads its copies from the seed to the curve's end, not over the
+whole curve. SOLIDWORKS keeps a curve or table pattern whose copies fall off the body or past the
+curve's end with some or none of them; swpy removes it and raises `FeatureError` ("made about 1 of 3
+copies"). Fill patterns are not exposed: creating one through the feature data (with every property
+of the API example set) ended the SOLIDWORKS process twice.
 
 For subtraction, pass the tool bodies as `bodies` and the retained target as `main`.
 

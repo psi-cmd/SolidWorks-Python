@@ -181,6 +181,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
 | M06 P1 | new/open/activate/close, units, material, delete_features | done | B42 | Per-body material (IBody2.SetMaterialProperty returned 1 and changed nothing in a first probe), assembly component materials, custom material databases. |
 | M07 P1 | configurations: derived, info, rename, description/comment/BOM part number, parameters; design tables | done | B48 | Linked (external) design tables, InsertFamilyTableOpen (returned False for every file tried), deleting table rows, configuration-specific properties beyond $PRP, display states. |
+| F17 P1 | curve / sketch / table patterns | done | B51 | Fill pattern (the process ended twice), curve pattern second direction, skip lists, vary sketch. |
 | W01 P1 | weldments: structural members, trim, end caps, gussets, cut list | done | B50 | Fillet / cosmetic weld beads (no native result), custom profiles, sub-weld folders, end-cap chamfer and inward caps, polygon gussets. |
 | A01 P1 | components / mates / bom / interference | partial | B9, B23 | Nested and lightweight/virtual components; interference bodies not returned. |
 | A02 P1 | add_component | partial | B9, B31 | Constrained transforms, first fixed occurrence. The assembly is active again after insertion (B31). |
@@ -201,7 +202,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | Split body | partial (B14) | Multiple/nonplanar cutters, multibody, missed cutter, save/consume variants. |
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface, parametric projected curve | blocked (C02, C03) | See C rows. |
-| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, mold tools, jogs / closed corners / gussets (other sheet metal done, B44), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (B28, B49) | not started | Establish native availability and protocol individually. |
+| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, fill patterns (curve/sketch/table B51), mold tools, jogs / closed corners / gussets (other sheet metal done, B44), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (B28, B49) | not started | Establish native availability and protocol individually. |
 | api-reference.md | done | Every public name documented; test_docs passes (22, 2026-12-06). |
 
 ## 1. Batch log (evidence)
@@ -990,13 +991,18 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | W01 | New swpy.weldments with Model wrappers. Profiles are read from the configured weldment-profile folder (9 standards here: iso, GB, DIN, ...), sizes from the library part's configurations (sw.GetConfigurationNames on the closed file). InsertWeldmentFeature, then CreateStructuralMemberGroup with Segments as a dispatch array (a plain list was not taken) and InsertStructuralWeldment5(path, 1, True, groups, size). A rectangle's 4 segments in one group with end mitres: 4 bodies, volume = section area (from a straight member, 534.80 mm2 for ISO 40 x 40 x 4) x 1.4 m to 1.8e-5 (13 mm3 more on 749 cm3); cut list 2 x 440, 2 x 340 mm. Two segments in two groups of one feature: SOLIDWORKS trims the later group against the earlier one itself; made in two features they overlap, and InsertWeldmentTrimFeature2(swEndConditionTrim, WeldGap, 0, [upright], [crossbar]) removes exactly area x 20 mm. My first probe picked the upright as "the body that is not the crossbar" from a second bodies() call - new wrappers, so it was sometimes the crossbar itself, which the trim recorded as None (feature error 1, nothing trimmed, about half the runs); trim now refuses a body in both lists. InsertEndCapFeature2 (thickness, given offset, offset) on 3 end faces: 3 x 36 x 36 x 5 mm3 exactly; InsertGussetFeature2 with a triangle (BIsProfile False - True means polygon, which with no polygon sizes made nothing) 60 x 60 x 5: 9000 mm3 exactly. Cut list: SolidBodyFolder.UpdateCutList, CutListFolder items, properties through CustomPropertyManager.Get6 (LENGTH is display text: 0.439928 m in an inch part). InsertFilletBeadFeature3 (with the API example's arguments, with and without the faces also selected) and InsertCosmeticWeldBead2 returned None for two touching members. weldment_frame_and_cut_list, weldment_trim_caps_gusset (+2, both twice), weldment_arguments_rejected (+13). | Weld beads, custom profiles, inward / chamfered end caps, polygon gussets, sub-weld folders, cut-list templates in drawings. |
 
-## 8. Separate capability backlog (not missing arguments of existing functions)
+### Batch 51 — curve, sketch and table patterns
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| F17 | `curve_pattern`, `sketch_pattern`, `table_pattern` in swpy.build with Model wrappers. Curve: features at mark 4, the curve at mark 1, CreateDefinition(swFmCurvePattern) with D1InstanceCount, D1Spacing or D1IsEqualSpaced, D1ReverseDirection, alignment and curve method. A 6 mm hole at (-35, -25) mm on a 100 x 80 plate along the bottom edge: 4 at 20 mm gives x -35, -15, 5, 25 exactly; equal spacing of 5 spreads them from the seed to the edge's end (21.25 mm apart), not over the whole edge; 6 round a 20 mm circle are 60 degrees apart. A first probe on an edge picked by its direction alone patterned nothing (1 hole) - the copies ran off the plate. 4 at 40 mm makes 2 of the 3 copies and a reversed run none, both kept silently: the pattern's face count is checked against the seed's times the copies, and a short pattern is deleted and raises. Sketch: FeatureSketchDrivenPattern(centroid, geometry) with the sketch at mark 64: holes on the 3 points exactly. Table: coordinate system at mark 16, PointArray flat (x, y, z) triples in the coordinate system's axes (pairs were read as triples), the copies' centroid positions, the seed not listed: (0, 0, 0) and (20, 10, 0) in a system at (10, 5) give holes at (10, 5) and (30, 15); a point off the plate fails with SOLIDWORKS' "disjoint" warning. Fill (swFmFillPattern, face 16384, direction edge 1, square layout by spacing, then every property of the API example) ended the SOLIDWORKS process both times (RPC failed): not exposed. curve_pattern, sketch_and_table_patterns (+2), driven_pattern_arguments_rejected (+15). | Fill pattern, curve second direction, skip lists, vary-sketch, body patterns. |
+ (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),
 parametric projected curve (C03), equation-driven sketch curves, conics, freeform
 surface, arbitrary trim loops/curved B-Rep, modeler sweep/loft/knit, ray intersections,
 solid containment, face replacement, split body/line, Hole Wizard/advanced hole
-(first set B29), thread (cosmetic, B29), Toolbox parts (B29), curve/sketch/fill/table patterns, weldments, mold tools, other sheet-metal
+(first set B29), thread (cosmetic, B29), Toolbox parts (B29), fill patterns (curve/sketch/table: B51), weldments (B50), mold tools, other sheet-metal
 features, advanced assembly mates/patterns, drawing annotation/BOM
 (configuration management: B48). Native availability and valid call protocols
 must be established individually. Do not expand horizontally before P0 is addressed.
@@ -1012,6 +1018,7 @@ Batches 43-47: tier 2 - advanced mates and component patterns (A03, A07), sheet-
 Batch 48: configurations and design tables (M07).
 Batch 49: drawing annotation, second set (N02).
 Batch 50: weldments (W01).
+Batch 51: curve, sketch and table patterns (F17); fill patterns crash SOLIDWORKS.
 
 1. Reproduce C01/C04/C05/C06 and audit direction/selection semantics first.
    Isolate C02/C03 and do not block all other completion on them.

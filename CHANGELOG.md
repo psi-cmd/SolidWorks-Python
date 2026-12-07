@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Curve, sketch and table patterns**: `curve_pattern` (spacing or equal spacing, along an edge, segment or
+  sketch, tangent or seed alignment), `sketch_pattern` (to a sketch's points) and `table_pattern` (to
+  points in a coordinate system); a pattern that made fewer copies than asked raises instead of staying.
 - **Weldments** (`swpy.weldments`): structural members from SOLIDWORKS' profile library (`profiles()`,
   `profile_sizes()`; mitre/butt corner treatment, groups), `weldment_trim`, `end_cap`, `gusset` and
   `cut_list()` (quantities, lengths, descriptions).

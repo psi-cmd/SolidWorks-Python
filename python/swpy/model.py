@@ -1206,6 +1206,28 @@ class Model:
                                       count2=count2, angle2=angle2, equal_spacing2=equal_spacing2,
                                       symmetric=symmetric, skip=skip)
 
+    def curve_pattern(self, features, curve, count, spacing=None, *, reverse=False, geometry=False,
+                      alignment="tangent", method="transform") -> "IFeature":
+        """Pattern along an edge, sketch segment or sketch; count includes the seed; spacing (m)
+        between copies, or None for equal spacing from the seed to the curve's end (round a closed one). alignment 'tangent'/'seed',
+        method 'transform'/'offset'."""
+        from swpy import build
+        return build.curve_pattern(self, features, curve, count, spacing, reverse=reverse, geometry=geometry,
+                                   alignment=alignment, method=method)
+
+    def sketch_pattern(self, features, sketch, *, centroid=True, geometry=False) -> "IFeature":
+        """Pattern to the points of a sketch (the seed's centroid lands on each)."""
+        from swpy import build
+        return build.sketch_pattern(self, features, sketch, centroid=centroid, geometry=geometry)
+
+    def table_pattern(self, features, points, coordinate_system, *, centroid=True,
+                      geometry=False) -> "IFeature":
+        """Pattern to a table of (x, y, z) points (m) in a coordinate system's axes; the seed is not
+        listed."""
+        from swpy import build
+        return build.table_pattern(self, features, points, coordinate_system, centroid=centroid,
+                                   geometry=geometry)
+
     def chamfer(self, edges, distance, angle=None, *, distance2=None, distance3=None, distance_face=None,
                 propagate=True) -> "IFeature":
         """Chamfer edges (distance-angle, 45 degrees default, or two distances in metres; distance_face
