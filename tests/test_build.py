@@ -5440,6 +5440,54 @@ def test_motion_analysis_force(r, torque):
         assert turn == pytest.approx(0, abs=1e-9)
 
 
+@pytest.mark.parametrize("kind", ["analysis", "basic"])
+def test_motion_spring(r, kind):
+    """A 0.1 N/m spring from the fixed pin's top face to the free pin's bottom face, 20 mm apart,
+    with a free length of 30 mm pushes the free pin up 10 (1 - cos w t) mm, w = sqrt(k / m) (no
+    damping): Motion Analysis follows it to ~10 um at the 0.12, 0.28 and 0.56 s frames; Basic Motion
+    (its own spring type) rises the same way but only roughly, and differently from run to run."""
+    code = ("bottom=lambda c: min((f for f in a.faces if f.GetComponent()==c and f.GetSurface().IsPlane()),key=lambda f: f.GetBox()[2])\n"
+            "sp=st.spring(top(c1),bottom(c2),0.1,0.03)\nst.duration=0.6\nst.calculate()\n"
+            "P=st.poses([0,0.12,0.28,0.56],[c2])\ngot=[sp.GetTypeName2(),[x['time'] for x in P],dz(P),m]")
+    if kind == "analysis":
+        _analysis(r, code)
+    else:
+        r(MOTION_ASM + ANALYSIS.replace("kind='analysis'", "kind='basic'") + code)
+    spring, times, rise, m = r("got")
+    assert spring == "AEMLinearSpring"
+    w = math.sqrt(0.1 / m)
+    expected = [0.01 * (1 - math.cos(w * t)) for t in times]
+    if kind == "analysis":
+        assert rise == pytest.approx(expected, abs=2e-5)
+    else:
+        assert rise[0] == 0 and rise[1] < rise[2] < rise[3]
+        assert 0.5 * expected[3] < rise[3] < 1.1 * expected[3]   # 13.4 to 17.9 mm seen for 20
+
+
+def test_motion_analysis_history(r):
+    """history() records every solver step (~1.6 ms) of a Motion Analysis study, where the native
+    results give only the end after the calculation: a 0.1 N force pushes the pin along its axis F t2 /
+    2 m with speed F t / m at each step, while its mate carries its weight (gravity -Y) with a torque
+    about the origin that grows with the pin's height. The last step agrees with end_state; history
+    needs something to record."""
+    _analysis(r, "st.gravity('-y')\nst.force(top(c2),0.1)\nst.duration=0.2\nmate=a.mates()[0]\n"
+              "H=st.history([c2],[mate])\nend=st.end_state(c2)\n"
+              "try:\n    st.history()\n    err=None\nexcept ValueError as e:\n    err=str(e)\n"
+              "got=[[(h['time'],h['components'][c2.Name2]['position'][2],h['components'][c2.Name2]['velocity'][2],\n"
+              "       h['mates'][mate.Name]['force'],h['mates'][mate.Name]['torque']) for h in H],end['position'][2],m,err]")
+    rows, end_z, m, err = r("got")
+    weight, f = m * 9.80665, 0.1
+    times = [row[0] for row in rows]
+    assert len(rows) > 100 and times == sorted(times) and times[-1] == pytest.approx(0.2)
+    for t, z, v, force, torque in rows:
+        z_cm = 0.03 + f * t * t / (2 * m)
+        assert z == pytest.approx(z_cm, abs=1e-6) and v == pytest.approx(f * t / m, abs=1e-6)
+        assert [abs(x) for x in force] == pytest.approx([0, weight, 0], abs=1e-9)
+        assert [abs(x) for x in torque] == pytest.approx([weight * z_cm, 0, 0], rel=1e-4, abs=1e-9)
+    assert rows[-1][1] == pytest.approx(end_z, abs=1e-12)
+    assert "record" in err
+
+
 def test_motion_analysis_mate_load_and_motor(r):
     """Gravity along -Y on the pin held by its concentric mate: the mate carries its weight m g =
     0.030808 N along Y, with the torque of that force at the centre of mass (z 30 mm) about the

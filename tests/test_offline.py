@@ -525,6 +525,10 @@ _STUDY = motion.MotionStudy(Untouchable(), Untouchable(), Untouchable())
     lambda: _STUDY.force(None, 1.0),
     lambda: _STUDY.mate_load(None),
     lambda: _STUDY.mate_load(E),                                     # an edge, not a mate
+    lambda: _STUDY.spring(E, E, 0, 0.02),
+    lambda: _STUDY.spring(E, E, 1.0, 0),
+    lambda: _STUDY.spring(E, E, float("inf"), 0.02),
+    lambda: _STUDY.spring(None, E, 1.0, 0.02),
     lambda: motion.rotation_about([1, 0, 0, 0, 1, 0, 0, 0, 1], [1, 0, 0, 0, 1, 0, 0, 0, 1], (0, 0, 0)),
 ])
 def test_motion_arguments_rejected(call):

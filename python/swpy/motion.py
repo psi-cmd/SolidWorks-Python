@@ -1,5 +1,6 @@
-"""Motion studies: motors, gravity, forces, calculation, component poses over time, and (Motion
-Analysis) end-of-study velocities and mate loads. Used through `Model.motion_study`.
+"""Motion studies: motors, gravity, forces, springs, calculation, component poses over time, and
+(Motion Analysis) velocities and mate loads at the end or at every solver step. Used through
+`Model.motion_study`.
 
     study = asm.motion_study("Spin")                 # a new study (or the existing one of that name)
     study.motor(face, 10.0)                          # rotary motor, 10 rad/s about the face's axis
@@ -10,9 +11,10 @@ Analysis) end-of-study velocities and mate loads. Used through `Model.motion_stu
     study.close()                                    # back to the Model tab (components return)
 
 Poses come from the component transforms at each output frame (Basic Motion 16, Motion Analysis 25
-frames/s). Motion Analysis (kind='analysis') needs the SOLIDWORKS Motion add-in loaded; its results
-object gives the values at the end of the study only (the native time argument is ignored) - see
-`end_state` and `mate_load`. In Basic Motion the results object reads zeros.
+frames/s). Motion Analysis (kind='analysis') needs the SOLIDWORKS Motion add-in loaded. Its results
+object ignores the time it is given: after a calculation it gives the end of the study (`end_state`,
+`mate_load`); during one, the current solver step, which `history` records. In Basic Motion the
+results object reads zeros.
 """
 import math
 
@@ -24,6 +26,7 @@ _MODEL_TAB = "Model"
 _KIND_NAMES = {v: k for k, v in KINDS.items()}
 GRAVITY = {"x": (0, False), "-x": (0, True), "y": (1, False), "-y": (1, True), "z": (2, False), "-z": (2, True)}
 _MOTORS = ("AEMRotationalMotor", "AEMLinearMotor")
+_RAD = math.pi / 180                                    # angular results come in degrees
 
 
 def _manager(model):
@@ -205,6 +208,32 @@ class MotionStudy:
         return self._create(data, ("AEMTorque",) if torque else ("AEMLinearForce",),
                             "torque" if torque else "force")
 
+    def spring(self, end1, end2, stiffness, free_length):
+        """Linear spring (stiffness N/m, free_length m) between two faces, edges or vertices on
+        different components; it pushes or pulls along the line between them by stiffness times the
+        difference between their distance and free_length. Motion Analysis follows the spring exactly;
+        Basic Motion only roughly (about 10 % off over a period). Returns the spring."""
+        for value, what in ((stiffness, "stiffness"), (free_length, "free_length")):
+            if not (isinstance(value, (int, float)) and math.isfinite(value) and value > 0):
+                raise ValueError(f"{what} must be a positive number")
+        if end1 is None or end2 is None:
+            raise ValueError("a spring needs two faces, edges or vertices")
+        self._activate()
+        analysis = self.kind == "analysis"
+        # Motion Analysis takes the coiled spring (its coil sizes only draw it; BaseComponent, if set,
+        # makes it do nothing); Basic Motion moves only with the plain linear spring
+        kind = (_c.swFeatureNameID_e.swFmAEMLinearMotionSpring if analysis
+                else _c.swFeatureNameID_e.swFmAEMLinearSpring)
+        data = self.study.CreateDefinition(kind)
+        if data is None:
+            raise FeatureError("spring definition failed (is the study active?)")
+        data.SetEndPoints(end1, end2)
+        if analysis:
+            data.CoilDiameter, data.NumberOfCoils, data.WireDiameter = 0.0102, 3, 0.00152
+        data.SpringConstant = float(stiffness)
+        data.FreeLength = float(free_length)
+        return self._create(data, ("AEMLinearSpring",), "spring")
+
     def calculate(self):
         """Run the study over its duration."""
         self._activate()
@@ -244,38 +273,92 @@ class MotionStudy:
             raise FeatureError("no results: calculate() first")
         return results
 
-    def end_state(self, component):
-        """The component at the end of the study (Motion Analysis): {"position" (centre of mass, m),
-        "velocity" (m/s), "acceleration" (m/s2), "angular_velocity" (rad/s), "angular_acceleration"
-        (rad/s2), "euler_angles" (rad)}. The native results take a time but give the end values
-        whatever it is, so only the end is offered; use poses() over time."""
+    def _component(self, component):
         from swpy import assembly
         if isinstance(component, str):
             name, component = component, assembly.component(self.model, component)
             if component is None:
                 raise ValueError(f"no component {name!r}")
-        results = self._results()
-        t = self.duration
+        if component is None or "IComponent2" not in getattr(component, "interfaces", ()):
+            raise ValueError("expected a component or a component name")
+        return component
 
+    @staticmethod
+    def _mate(mate):
+        if mate is None or "IFeature" not in getattr(mate, "interfaces", ()):
+            raise ValueError("expected a mate feature")
+        return mate
+
+    @staticmethod
+    def _state(results, t, component):
         def get(method, scale=1.0):
             value = getattr(results, method)(t, component)
             return None if value is None else [x * scale for x in value.ArrayData]
-        rad = math.pi / 180                        # angular results come in degrees
         return {"position": get("GetCMPosition"), "velocity": get("GetLinearVelocity"),
-                "acceleration": get("GetLinearAcceleration"), "angular_velocity": get("GetAngularVelocity", rad),
-                "angular_acceleration": get("GetAngularAcceleration", rad),
-                "euler_angles": get("GetEulerAngles", rad)}
+                "acceleration": get("GetLinearAcceleration"), "angular_velocity": get("GetAngularVelocity", _RAD),
+                "angular_acceleration": get("GetAngularAcceleration", _RAD),
+                "euler_angles": get("GetEulerAngles", _RAD)}
+
+    @staticmethod
+    def _load(results, t, mate):
+        force, torque = results.GetForceFromMate(t, mate), results.GetTorqueFromMate(t, mate)
+        return {"force": None if force is None else list(force.ArrayData),
+                "torque": None if torque is None else list(torque.ArrayData)}
+
+    def end_state(self, component):
+        """The component at the end of the study (Motion Analysis): {"position" (centre of mass, m),
+        "velocity" (m/s), "acceleration" (m/s2), "angular_velocity" (rad/s), "angular_acceleration"
+        (rad/s2), "euler_angles" (rad)}. The native results take a time but give the end values
+        whatever it is; history() records every step."""
+        component = self._component(component)
+        return self._state(self._results(), self.duration, component)
 
     def mate_load(self, mate):
         """Reaction of a mate at the end of the study (Motion Analysis): {"force" (N), "torque" (N m,
         about the assembly origin)}, as SOLIDWORKS reports them."""
-        if mate is None or "IFeature" not in getattr(mate, "interfaces", ()):
-            raise ValueError("mate_load takes a mate feature")
-        results = self._results()
-        t = self.duration
-        force, torque = results.GetForceFromMate(t, mate), results.GetTorqueFromMate(t, mate)
-        return {"force": None if force is None else list(force.ArrayData),
-                "torque": None if torque is None else list(torque.ArrayData)}
+        mate = self._mate(mate)
+        return self._load(self._results(), self.duration, mate)
+
+    def history(self, components=(), mates=()):
+        """Calculate (Motion Analysis) and record every solver step: [{"time", "components": {name:
+        state as in end_state}, "mates": {name: load as in mate_load}}]. The steps come about 600 a
+        second, finer than the output frames. The native results give the current
+        step only while the calculation runs, so they are read from its step event."""
+        if self.kind != "analysis":
+            raise FeatureError("history needs a Motion Analysis study (kind='analysis')")
+        wanted = [self._component(c) for c in components]
+        loads = [self._mate(m) for m in mates]
+        if not wanted and not loads:
+            raise ValueError("give components and/or mates to record")
+        import SolidWorks.Interop.swmotionstudy as _msi
+        from swpy.com import unwrap
+        self._activate()
+        rows, errors = [], []
+
+        def on_step(t):
+            try:
+                results = self.study.GetResults(self.study.StudyType)
+                rows.append({"time": t,
+                             "components": {c.Name2: self._state(results, t, c) for c in wanted},
+                             "mates": {m.Name: self._load(results, t, m) for m in loads}})
+            except Exception as e:                  # never raise into SOLIDWORKS' solver
+                errors.append(e)
+            return 0
+        events = _msi.DMotionStudyEvents_Event(unwrap(self.study))
+        handler = _msi.DMotionStudyEvents_OutputTimeStepChangeNotifyEventHandler(on_step)
+        events.OutputTimeStepChangeNotify += handler
+        fire = self.study.GetFireOutputTimeStepEvents()
+        self.study.SetFireOutputTimeStepEvents(True)   # left False, the step event does not come
+        try:
+            self.calculate()
+        finally:
+            events.OutputTimeStepChangeNotify -= handler
+            self.study.SetFireOutputTimeStepEvents(fire)
+        if errors:
+            raise FeatureError(f"reading the results at a step failed: {errors[0]}") from errors[0]
+        if not rows:
+            raise FeatureError("the calculation reported no steps")
+        return rows
 
     def close(self):
         """Back to the Model tab: the components return to their model positions."""

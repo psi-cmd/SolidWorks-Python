@@ -459,6 +459,7 @@ methods; `KINDS` maps the study kinds to `swMotionStudyType_e`, `GRAVITY` the gr
 | `motor(face, speed=None, *, linear=False, distance=None, start=0.0, duration=None, amplitude=None, frequency=None, reverse=False, direction=None)` | Rotary (or `linear=True`) motor on the component owning `face`: constant `speed` (rad/s, m/s), a `distance` over `duration` s from `start`, or an oscillation `amplitude` at `frequency` Hz; returns the motor feature |
 | `gravity(direction="-z", strength=9.80665)` | Gravity along `"x"`, `"-x"`, `"y"`, `"-y"`, `"z"`, `"-z"` (m/s2) |
 | `force(face, magnitude, *, torque=False, direction=None, reverse=False)` | Constant action-only force (N) along the face normal or axis, or torque (N m); Motion Analysis |
+| `spring(end1, end2, stiffness, free_length)` | Linear spring (N/m, m) between faces, edges or vertices of two components; exact in Motion Analysis, rough in Basic Motion; returns the spring feature |
 | `motors()` | The study's motor features |
 | `duration` | Study length in s (settable) |
 | `calculate()` | Run the study |
@@ -466,6 +467,7 @@ methods; `KINDS` maps the study kinds to `swMotionStudyType_e`, `GRAVITY` the gr
 | `poses(times, components=None)` | `[{"time", "transforms": {name: Transform2 ArrayData}}]` at the output frame at or before each time (`"time"` is the frame's), for the components (default all) |
 | `end_state(component)` | Motion Analysis, at the end of the study: `{"position" (centre of mass), "velocity", "acceleration", "angular_velocity", "angular_acceleration", "euler_angles"}` in SI and radians |
 | `mate_load(mate)` | Motion Analysis, at the end of the study: `{"force" (N), "torque" (N m about the assembly origin)}` |
+| `history(components=(), mates=())` | Motion Analysis: calculates and records every solver step (~600/s): `[{"time", "components": {name: end_state-like}, "mates": {name: mate_load-like}}]` |
 | `close()` / `delete()` | Back to the Model tab (components return) / close and delete the study |
 
 `rotation_about(transform0, transform1, axis)` gives the signed angle (rad, -pi..pi) a component

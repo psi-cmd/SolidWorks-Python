@@ -479,16 +479,22 @@ Motion Analysis adds physics and results:
 study = asm.motion_study(kind="analysis")
 study.gravity("-z")                              # 9.80665 m/s2 along -Z
 study.force(top_face, 0.1)                       # N along the face normal; torque=True for N m
+study.spring(base_top, slider_bottom, 0.1, 0.03) # 0.1 N/m, free length 30 mm
 study.duration = 0.4
 study.calculate()
 study.poses([0.3])[0]["time"]                    # 0.28: the 25 frames/s output frame at or before 0.3
 study.end_state(slider)["velocity"]              # m/s at the end of the study
 study.mate_load(asm.mates()[0])                  # {"force": N, "torque": N m about the origin}
+steps = study.history([slider], [asm.mates()[0]])  # recalculates, every solver step
+steps[10]["components"][slider.Name2]["velocity"]
 ```
 
-The native results ignore the time they are given and return the values at the end of the study, so
-`end_state` and `mate_load` report the end; over time use `poses`. Angular results come in degrees
-natively and are converted to radians. Springs are not wrapped: the API makes one that moves nothing.
+The native results ignore the time they are given: after a calculation they hold the end of the
+study (`end_state`, `mate_load`), during it the current solver step. `history` reads them from the
+step event the calculation fires, about 600 times a second. Angular results come in degrees natively
+and are converted to radians. A spring pushes or pulls by stiffness times the difference between the
+distance of its ends and its free length (no force when the two are equal); Motion Analysis follows
+it exactly, Basic Motion uses a plain spring type and is about 10-35 % off and varies between runs.
 
 ### Checking a design reading
 
