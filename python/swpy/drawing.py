@@ -317,7 +317,7 @@ def _ratio(scale):
 
 _DIMENSION = {"smart": "AddDimension2", "horizontal": "AddHorizontalDimension2",
               "vertical": "AddVerticalDimension2", "diameter": "AddDiameterDimension2",
-              "radius": "AddRadialDimension2"}
+              "radius": "AddRadialDimension2", "angular": "AddDimension2", "chamfer": None}
 
 
 def _entity_point(view, entity):
@@ -358,31 +358,127 @@ def _dimension_place(view, entities, kind):
     return px, min([y0 - _GAP] + [y - _STEP for _, y in taken if y < y0])
 
 
+def _line_sheet(view, edge):
+    """End points of a straight edge on the sheet."""
+    c = edge.GetCurve()
+    if not c.IsLine():
+        raise ValueError("angular and chamfer dimensions need straight edges")
+    lo, hi = c.GetEndParams()[1:3]
+    return to_sheet(view, c.Evaluate2(lo, 0)[:3]), to_sheet(view, c.Evaluate2(hi, 0)[:3])
+
+
+def _angle_place(view, a, b, reach=0.015):
+    """Text position for the angle the two segments form: on the bisector from their intersection
+    towards both segments."""
+    (p1, p2), (q1, q2) = _line_sheet(view, a), _line_sheet(view, b)
+    d1 = (p2[0] - p1[0], p2[1] - p1[1])
+    d2 = (q2[0] - q1[0], q2[1] - q1[1])
+    den = d1[0] * d2[1] - d1[1] * d2[0]
+    if abs(den) < 1e-12:
+        raise ValueError("an angular dimension needs two edges that are not parallel")
+    t = ((q1[0] - p1[0]) * d2[1] - (q1[1] - p1[1]) * d2[0]) / den
+    x, y = p1[0] + t * d1[0], p1[1] + t * d1[1]
+    u = []
+    for s, e in ((p1, p2), (q1, q2)):
+        m = ((s[0] + e[0]) / 2 - x, (s[1] + e[1]) / 2 - y)
+        n = math.hypot(*m) or 1.0
+        u.append((m[0] / n, m[1] / n))
+    bx, by = u[0][0] + u[1][0], u[0][1] + u[1][1]
+    n = math.hypot(bx, by) or 1.0
+    return x + reach * bx / n, y + reach * by / n
+
+
+def _chamfer_place(view, chamfer, reach=0.012):
+    """Outside the chamfer edge, away from the view's centre."""
+    (p1, p2) = _line_sheet(view, chamfer)
+    x0, y0, x1, y1 = _outline(view)
+    mx, my = (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2
+    ox, oy = mx - (x0 + x1) / 2, my - (y0 + y1) / 2
+    n = math.hypot(ox, oy) or 1.0
+    return mx + reach * ox / n, my + reach * oy / n
+
+
 def dimension(model, view, *entities, at=None, kind="smart"):
     """Dimension one or two entities shown in `view`: edges, faces or vertices of the view's model (e.g.
     `part.edges.radius(5*mm)`, or `view_edges(view)`). kind: 'smart' (what SOLIDWORKS picks: length,
-    distance, radius of an arc), 'horizontal', 'vertical', 'diameter', 'radius'. at: text position on the
-    sheet (default: circles get a 45 deg leader, others go outside the view beyond the dimensions already
-    on that side). Returns the IDisplayDimension;
-    `dimension_value(dd)` reads it in m."""
+    distance, radius of an arc), 'horizontal', 'vertical', 'diameter', 'radius', 'angular' (two straight
+    edges; the angle they form towards `at`, default the angle between the segments themselves),
+    'chamfer' (the chamfer edge, then the edge the angle is measured from: dimension 0 is the angle,
+    dimension 1 the chamfer edge's length). at: text position
+    on the sheet (default: circles get a 45 deg leader, others go outside the view beyond the
+    dimensions already on that side). Returns the IDisplayDimension; `dimension_value(dd)` reads it
+    in m or rad."""
     if kind not in _DIMENSION:
         raise ValueError(f"unknown dimension kind {kind!r} (use {', '.join(_DIMENSION)})")
-    if not 1 <= len(entities) <= 2:
+    if kind in ("angular", "chamfer"):
+        if len(entities) != 2:
+            raise ValueError(f"a {kind} dimension needs two straight edges")
+    elif not 1 <= len(entities) <= 2:
         raise ValueError("dimension needs one or two entities")
     _activate(model)
     if at is None:
-        at = _dimension_place(view, entities, kind)
+        at = (_angle_place(view, *entities) if kind == "angular" else
+              _chamfer_place(view, entities[0]) if kind == "chamfer" else
+              _dimension_place(view, entities, kind))
     drw = _drawing(model)
     drw.ActivateView(view.Name)
     model.doc.ClearSelection2(True)
     for i, e in enumerate(entities):
         if not view.SelectEntity(e, i > 0):
             raise FeatureError(f"entity {i + 1} is not shown in view {view.Name!r}")
-    dd = getattr(model.doc, _DIMENSION[kind])(at[0], at[1], 0)
+    if kind == "chamfer":
+        dd = model.doc.Extension.AddSpecificDimension(at[0], at[1], 0, _c.swDimensionType_e.swChamferDimension, 0)
+        dd = dd[0] if isinstance(dd, tuple) else dd
+    else:
+        dd = getattr(model.doc, _DIMENSION[kind])(at[0], at[1], 0)
     model.doc.ClearSelection2(True)
     if dd is None:
         raise FeatureError(f"{kind} dimension of the selected entities failed")
+    want = {"angular": _c.swDimensionType_e.swAngularDimension,
+            "chamfer": _c.swDimensionType_e.swChamferDimension}.get(kind)
+    if want is not None and dd.Type2 != want:
+        dd.GetAnnotation().Select3(False, None)
+        model.doc.EditDelete()
+        raise FeatureError(f"the edges gave no {kind} dimension (type {dd.Type2})")
     return dd
+
+
+_TOLERANCES = {"none": _c.swTolType_e.swTolNONE, "basic": _c.swTolType_e.swTolBASIC,
+               "bilateral": _c.swTolType_e.swTolBILAT, "limit": _c.swTolType_e.swTolLIMIT,
+               "symmetric": _c.swTolType_e.swTolSYMMETRIC, "min": _c.swTolType_e.swTolMIN,
+               "max": _c.swTolType_e.swTolMAX, "fit": _c.swTolType_e.swTolFIT,
+               "fit_with_tolerance": _c.swTolType_e.swTolFITWITHTOL,
+               "fit_tolerance_only": _c.swTolType_e.swTolFITTOLONLY}
+
+
+def tolerance(display_dimension, kind="bilateral", lower=None, upper=None, *, hole_fit="", shaft_fit=""):
+    """Tolerance of a drawing dimension. kind: 'bilateral' (lower, upper: signed deviations in m or rad,
+    e.g. -0.02*mm, +0.05*mm), 'symmetric' (upper: the +- value), 'limit', 'min', 'max', 'basic', 'none',
+    'fit' / 'fit_with_tolerance' / 'fit_tolerance_only' (hole_fit='H7' and/or shaft_fit='g6').
+    Returns {"kind", "lower", "upper"} as SOLIDWORKS stores them."""
+    if kind not in _TOLERANCES:
+        raise ValueError(f"unknown tolerance kind {kind!r} (use {', '.join(_TOLERANCES)})")
+    if kind == "symmetric":
+        if upper is None or upper <= 0:
+            raise ValueError("a symmetric tolerance needs upper > 0")
+        lower = -upper
+    if kind in ("bilateral", "limit", "fit_with_tolerance"):
+        if lower is None or upper is None or lower > upper:
+            raise ValueError(f"a {kind} tolerance needs lower <= upper")
+    if kind.startswith("fit") and not (hole_fit or shaft_fit):
+        raise ValueError("a fit tolerance needs hole_fit and/or shaft_fit")
+    for v in (lower, upper):
+        if v is not None and not math.isfinite(v):
+            raise ValueError("tolerance values must be finite")
+    t = display_dimension.GetDimension2(0).Tolerance
+    t.Type = _TOLERANCES[kind]
+    if kind.startswith("fit") and not t.SetFitValues(hole_fit, shaft_fit):
+        raise FeatureError(f"SOLIDWORKS refused the fit {hole_fit!r}/{shaft_fit!r}")
+    if lower is not None or upper is not None:
+        # SetValues2 returns False on drawing dimensions; SetValues applies
+        if not t.SetValues(float(lower or 0.0), float(upper or 0.0)):
+            raise FeatureError("SOLIDWORKS refused the tolerance values")
+    return {"kind": kind, "lower": t.GetMinValue(), "upper": t.GetMaxValue()}
 
 
 def dimension_value(display_dimension):
@@ -531,18 +627,24 @@ _BOM_KINDS = {"parts": _c.swBomType_e.swBomType_PartsOnly, "top": _c.swBomType_e
               "indented": _c.swBomType_e.swBomType_Indented}
 
 
-def _bom_template():
+def _table_template(name, location):
+    """A table template from the configured folder (file location `location`), else the installation's
+    lang folder."""
     sw = _sw()
-    roots = [p for p in (sw.GetUserPreferenceStringValue(_c.swUserPreferenceStringValue_e.swFileLocationsBOMTemplates)
-                         or "").split(";") if p]
+    roots = [p for p in (sw.GetUserPreferenceStringValue(location) or "").split(";") if p]
     root = _install_dir(sw)
     roots.append(os.path.join(root, "lang", sw.GetCurrentLanguage() or "english"))
     roots.append(os.path.join(root, "lang", "english"))
     for root in roots:
-        path = os.path.join(root, "bom-standard.sldbomtbt")
+        path = os.path.join(root, name)
         if os.path.isfile(path):
             return path
-    raise FeatureError("no BOM template found: pass template=")
+    raise FeatureError(f"no table template {name!r} found: pass template=")
+
+
+def _bom_template():
+    return _table_template("bom-standard.sldbomtbt",
+                           _c.swUserPreferenceStringValue_e.swFileLocationsBOMTemplates)
 
 
 def bom_table(model, view, at, *, kind="top", template=None, config=None):
@@ -631,6 +733,232 @@ def title_block(model, **fields):
             out.setdefault(name, n.GetText())
         n = n.GetNext()
     return out
+
+
+# ---------------------------------------------------------------- symbols
+
+def _select_in_view(model, view, entity):
+    _activate(model)
+    _drawing(model).ActivateView(view.Name)
+    model.doc.ClearSelection2(True)
+    if entity is not None and not view.SelectEntity(entity, False):
+        raise FeatureError(f"the entity is not shown in view {view.Name!r}")
+
+
+_FINISH = {"machined": _c.swSFSymType_e.swSFMachining_Req, "basic": _c.swSFSymType_e.swSFBasic,
+           "not_machined": _c.swSFSymType_e.swSFDont_Machine}
+
+
+def surface_finish(model, view, entity, at, roughness, *, kind="machined", method="", sampling=""):
+    """Surface-finish symbol on an edge or face shown in `view`, leader to `at` (sheet position).
+    roughness: the text over the symbol ('Ra 1.6'); kind: 'machined' (material removal required),
+    'basic', 'not_machined'; method: production method; sampling: sampling length. Returns ISFSymbol."""
+    if kind not in _FINISH:
+        raise ValueError(f"unknown surface finish kind {kind!r} (use {', '.join(_FINISH)})")
+    if not roughness:
+        raise ValueError("give the roughness text")
+    _select_in_view(model, view, entity)
+    sym = model.doc.Extension.InsertSurfaceFinishSymbol3(
+        _FINISH[kind], _c.swLeaderStyle_e.swSTRAIGHT, at[0], at[1], 0, 0, 0,
+        "", method, sampling, "", str(roughness), "", "")
+    model.doc.ClearSelection2(True)
+    if sym is None:
+        raise FeatureError(f"surface finish symbol in {view.Name!r} failed")
+    return sym
+
+
+def datum(model, view, entity, label, at):
+    """Datum feature symbol `label` ('A') on an edge or face shown in `view`, placed at `at`.
+    Returns IDatumTag."""
+    if not label:
+        raise ValueError("give the datum label")
+    _select_in_view(model, view, entity)
+    tag = model.doc.InsertDatumTag2()
+    model.doc.ClearSelection2(True)
+    if tag is None:
+        raise FeatureError(f"datum {label} in {view.Name!r} failed")
+    tag.SetLabel(label)
+    tag.GetAnnotation().SetPosition2(at[0], at[1], 0)
+    if tag.GetLabel() != label:
+        raise FeatureError(f"datum label {label!r} not taken")
+    return tag
+
+
+_G = _c.swGtolGeomCharSymbol_e
+GTOL_SYMBOLS = {"straightness": _G.swGcsSTRAIGHT, "flatness": _G.swGcsFLAT, "circularity": _G.swGcsROUND,
+                "cylindricity": _G.swGcsCYL, "line_profile": _G.swGcsLINEPROF,
+                "surface_profile": _G.swGcsSURFPROF, "angularity": _G.swGcsANG,
+                "perpendicularity": _G.swGcsPERP, "parallelism": _G.swGcsPARALLEL,
+                "position": _G.swGcsPOSITION, "concentricity": _G.swGcsCONC, "symmetry": _G.swGcsSYMMETRY,
+                "circular_runout": _G.swGcsCIRCRUNOUT, "total_runout": _G.swGcsTOTALRUNOUT}
+_M = _c.swGtolMatCondition_e
+_MATERIAL = {None: _M.swMcNONE, "mmc": _M.swMcMMC, "lmc": _M.swMcLMC, "rfs": _M.swMcRFS}
+_UNIT = {0: 1e-3, 1: 1e-2, 2: 1.0, 3: 0.0254}            # swLengthUnit_e: mm, cm, m, inch
+
+
+def _length_text(model, value):
+    """A length in m as text in the drawing's units ('0.02')."""
+    if isinstance(value, str):
+        return value
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("a tolerance value must be positive")
+    unit = model.doc.GetUserPreferenceIntegerValue(_c.swUserPreferenceIntegerValue_e.swUnitsLinear)
+    return f"{value / _UNIT.get(unit, 1e-3):.6g}"
+
+
+def geometric_tolerance(model, view, entity, symbol, value, datums=(), *, at, diameter=False, material=None):
+    """Feature control frame: `symbol` (see GTOL_SYMBOLS: 'flatness', 'parallelism', 'position', ...),
+    tolerance `value` (m, or text as shown), up to three datum labels, attached with a leader to an edge
+    or face shown in `view` (entity None: a free frame), placed at `at`. diameter: a diameter zone;
+    material: 'mmc', 'lmc', 'rfs'. Returns IGtol."""
+    if symbol not in GTOL_SYMBOLS:
+        raise ValueError(f"unknown tolerance symbol {symbol!r} (use {', '.join(GTOL_SYMBOLS)})")
+    if material not in _MATERIAL:
+        raise ValueError("material must be None, 'mmc', 'lmc' or 'rfs'")
+    datums = [datums] if isinstance(datums, str) else list(datums)
+    if len(datums) > 3 or any(not d for d in datums):
+        raise ValueError("up to three nonempty datum labels")
+    text = _length_text(model, value)
+    _select_in_view(model, view, entity)
+    g = model.doc.InsertGtol()
+    model.doc.ClearSelection2(True)
+    if g is None:
+        raise FeatureError(f"geometric tolerance in {view.Name!r} failed")
+    g.SetFrameSymbols(1, GTOL_SYMBOLS[symbol], bool(diameter), _MATERIAL[material], False, 0, 0, 0, 0)
+    d = (datums + ["", "", ""])[:3]
+    if not g.SetFrameValues2(1, text, "", d[0], d[1], d[2]):
+        raise FeatureError("SOLIDWORKS refused the tolerance frame values")
+    g.GetAnnotation().SetPosition2(at[0], at[1], 0)
+    return g
+
+
+# ---------------------------------------------------------------- tables
+
+_TOP_LEFT, _TOP_RIGHT = 1, 2      # swBOMConfigurationAnchorType_e
+
+
+def table(model, rows, at, *, template=""):
+    """General table with `rows` (lists of texts; the first row is a row like the others), top-left at
+    sheet position `at`. Returns the ITableAnnotation."""
+    rows = [[("" if v is None else str(v)) for v in row] for row in rows]
+    if not rows or not max(map(len, rows)):
+        raise ValueError("give at least one nonempty row")
+    width = max(map(len, rows))
+    _activate(model)
+    _sheet_mode(model)
+    t = _drawing(model).InsertTableAnnotation2(False, at[0], at[1], _TOP_LEFT, template or "", len(rows), width)
+    if t is None:
+        raise FeatureError("inserting the table failed")
+    for i, row in enumerate(rows):
+        for j, v in enumerate(row):
+            if v:
+                t.set_Text(i, j, v)
+    return t
+
+
+def _column(texts, *names):
+    for i, h in enumerate(texts):
+        if h.strip().upper() in names:
+            return i
+    return None
+
+
+def revision(model, description, *, revision=None, approved="", at=None, template=None):
+    """Add a revision row to the sheet's revision table (made first if missing: top-right at `at`,
+    default the sheet's top-right corner, from the standard template). revision: the label (default:
+    SOLIDWORKS' next). Returns the table's rows (`table_text`)."""
+    _activate(model)
+    _sheet_mode(model)
+    sheet = _drawing(model).GetCurrentSheet()
+    rt = sheet.RevisionTable
+    if rt is None:
+        if at is None:
+            w, h = sheet.GetSize()[1:3]
+            at = (w - 0.01, h - 0.01)
+        tpl = template or _table_template("standard revision block.sldrevtbt",
+                                          _c.swUserPreferenceStringValue_e.swFileLocationsRevisionTableTemplates)
+        sheet.InsertRevisionTable2(False, at[0], at[1], _TOP_RIGHT, tpl,
+                                   _c.swRevisionTableSymbolShape_e.swRevisionTable_CircleSymbol, True)
+        rt = sheet.RevisionTable                   # the insert can return None and still make it
+        if rt is None:
+            raise FeatureError("inserting the revision table failed")
+    rid = rt.AddRevision(revision or "")
+    if not rid:
+        raise FeatureError(f"adding revision {revision!r} failed")
+    t = rt.as_("ITableAnnotation")
+    row = rt.GetRowNumberForId(rid)
+    head = next((r for r in table_text(t) if _column(r, "DESCRIPTION", "描述", "说明") is not None), None)
+    if head is None:
+        raise FeatureError("the revision table has no DESCRIPTION column")
+    t.set_Text(row, _column(head, "DESCRIPTION", "描述", "说明"), description)
+    col = _column(head, "APPROVED", "批准")
+    if approved and col is not None:
+        t.set_Text(row, col, approved)
+    return table_text(t)
+
+
+def hole_table(model, view, at, *, origin=None, holes=None, start="A", template=None):
+    """Hole table of the holes shown in `view` (holes: their circular edges, default every circular edge
+    shown), positions measured from `origin` (a vertex shown in the view; default the lower-left one),
+    top-left at sheet position `at`, tags from `start`. Returns the ITableAnnotation."""
+    from swpy.model import Edges
+    _activate(model)
+    _drawing(model).ActivateView(view.Name)
+    if origin is None:
+        verts = view.GetVisibleEntities2(None, _c.swViewEntityType_e.swViewEntityType_Vertex) or []
+        if not verts:
+            raise FeatureError(f"no vertex in view {view.Name!r} for the origin: pass origin=")
+        origin = min(verts, key=lambda v: (round(to_sheet(view, v.GetPoint())[0], 6), to_sheet(view, v.GetPoint())[1]))
+    holes = list(holes) if holes is not None else [e for e in view_edges(view) if e.GetCurve().IsCircle()]
+    if not holes:
+        raise FeatureError(f"no holes in view {view.Name!r}")
+    model.doc.ClearSelection2(True)
+    sm = model.doc.SelectionManager
+    data = sm.CreateSelectData()
+    data.Mark = 1
+    data.View = view
+    if not origin.Select4(False, data):
+        raise FeatureError("cannot select the origin vertex")
+    for e in holes:
+        data = sm.CreateSelectData()
+        data.Mark = 2
+        data.View = view
+        if not e.Select4(True, data):
+            raise FeatureError("cannot select a hole edge")
+    tpl = template or _table_template("standard hole table--letters.sldholtbt",
+                                      _c.swUserPreferenceStringValue_e.swFileLocationsHoleTableTemplates)
+    t = view.InsertHoleTable2(False, at[0], at[1], _TOP_LEFT, start, tpl)
+    model.doc.ClearSelection2(True)
+    if t is None:
+        raise FeatureError(f"inserting the hole table in {view.Name!r} failed")
+    return t.as_("ITableAnnotation")
+
+
+# ---------------------------------------------------------------- views
+
+def projected_view(model, view, at):
+    """View projected from `view` towards sheet position `at` (left, right, above, below or diagonal,
+    as SOLIDWORKS picks from the direction). Returns the IView."""
+    _activate(model)
+    model.doc.ClearSelection2(True)
+    if not model.doc.Extension.SelectByID2(view.Name, "DRAWINGVIEW", 0, 0, 0, False, 0, None, 0):
+        raise FeatureError(f"cannot select view {view.Name!r}")
+    v = _drawing(model).CreateUnfoldedViewAt3(at[0], at[1], 0, False)
+    model.doc.ClearSelection2(True)
+    if v is None:
+        raise FeatureError(f"projected view of {view.Name!r} failed")
+    return v
+
+
+def auxiliary_view(model, view, edge, at, label="C", *, flip=False):
+    """Auxiliary view looking square onto a straight edge shown in `view`, placed towards `at`.
+    Returns the IView."""
+    _select_in_view(model, view, edge)
+    v = _drawing(model).CreateAuxiliaryViewAt2(at[0], at[1], 0, False, label, True, bool(flip))
+    model.doc.ClearSelection2(True)
+    if v is None:
+        raise FeatureError(f"auxiliary view of {view.Name!r} failed (give a straight edge)")
+    return v
 
 
 from swpy.build import _diagnose_module  # noqa: E402

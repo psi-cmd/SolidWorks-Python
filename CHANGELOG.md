@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Drawing annotation, second set**: angular and chamfer dimensions, dimension tolerances (bilateral,
+  symmetric, limit, fits), surface-finish symbols, datum features, geometric tolerances (feature control
+  frames), general tables, revision rows (the sheet's revision table made on first use), hole tables,
+  projected and auxiliary views.
 - **Configurations and design tables** (`swpy.configurations`): derived configurations
   (`add_configuration(parent=)`), `configuration_info`, `rename_configuration`, `update_configuration`
   (description, comment, BOM part number), `configuration_params` / `set_configuration_params` (design-table

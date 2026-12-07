@@ -2367,8 +2367,93 @@ def test_drawing_section_detail_dimensions(r):
     assert len({(round(x, 4), round(y, 4)) for x, y in pos}) == 4            # no two texts on top of each other
     assert pos[1][1] > box[3] and pos[2][1] > pos[1][1]                       # stacked above the view
     assert pos[3][0] < box[0] or pos[3][0] > box[2]                           # beside it
-    msg = r("try:\n    dd.dimension(front, e[0], kind='angular')\n    m = 'no error'\nexcept ValueError as e:\n    m = str(e)\nm")
+    msg = r("try:\n    dd.dimension(front, e[0], kind='ordinate')\n    m = 'no error'\nexcept ValueError as e:\n    m = str(e)\nm")
     assert "unknown dimension kind" in msg
+
+
+CHAMFERED_BLOCK = (DRAWN_BLOCK.replace("dpath = dblk.save(os.path.join(out, 'dblk.SLDPRT'))\n", "") +
+                   "corner = [x for x in dblk.edges.parallel(Z) if x.GetCurve().LineParams[0] > .019"
+                   " and x.GetCurve().LineParams[1] > .014]\ndblk.chamfer(corner, .004)\n"
+                   "dpath = dblk.save(os.path.join(out, 'dblk_ch.SLDPRT'))\n")
+
+
+def test_drawing_tolerances_angles_symbols(r):
+    """A 40 x 30 block with a 10 mm hole and a 4 mm chamfer on one corner: the hole diameter takes a
+    bilateral -0.02/+0.05, then an H7 fit; a length a symmetric +-0.1. The angle between the chamfer and
+    the top edge is the 135 deg the segments form; the chamfer dimension gives 45 deg and the chamfer
+    edge's 4 sqrt2 mm; parallel edges are refused for an angle. A surface finish, datum A and a
+    parallelism frame 0.02 to A (from a length in m, shown in mm) attach to the top edge; a position
+    frame with a diameter zone at MMC to A and B."""
+    r(CHAMFERED_BLOCK + "from swpy import drawing as D\n"
+      "dt = dblk.create_drawing('gb', units='mm')\nopened.append(dt)\nfront = dt.views()[0]\n"
+      "e = D.view_edges(front)\nlines = [x for x in e if x.GetCurve().IsLine()]\n"
+      "ch = [x for x in lines if abs(abs(x.GetCurve().LineParams[3]) - abs(x.GetCurve().LineParams[4])) < 1e-6"
+      " and abs(x.GetCurve().LineParams[3]) > .1][0]\n"
+      "top = [x for x in lines if abs(x.GetCurve().LineParams[4]) < 1e-9 and x.GetCurve().LineParams[1] > .014][0]\n"
+      "bottom = [x for x in lines if abs(x.GetCurve().LineParams[4]) < 1e-9 and x.GetCurve().LineParams[1] < -.014][0]\n"
+      "dia = dt.dimension(front, e.circular()[0], kind='diameter')\n"
+      "t1 = dt.tolerance(dia, 'bilateral', -.02 * mm, .05 * mm)\n"
+      "t2 = dt.tolerance(dia, 'fit', hole_fit='H7')\nfit = dia.GetDimension2(0).Tolerance.Type\n"
+      "ln = dt.dimension(front, top)\nt3 = dt.tolerance(ln, 'symmetric', upper=.1 * mm)\n"
+      "ang = dt.dimension(front, ch, top, kind='angular')\n"
+      "cha = dt.dimension(front, ch, top, kind='chamfer')\n"
+      "try:\n    dt.dimension(front, top, bottom, kind='angular')\n    perr = None\nexcept ValueError as x:\n    perr = str(x)\n"
+      "sf = dt.surface_finish(front, top, (.12, .2), 'Ra 1.6')\n"
+      "dat = dt.datum(front, bottom, 'A', (.1, .12))\n"
+      "par = dt.geometric_tolerance(front, top, 'parallelism', .02 * mm, 'A', at=(.13, .21))\n"
+      "pos = dt.geometric_tolerance(front, None, 'position', '0.05', ['A', 'B'], at=(.13, .23), diameter=True, material='mmc')\n"
+      "got = [t1, t2['kind'], fit, t3, D.dimension_value(ang), cha.GetDimension2(0).SystemValue,"
+      " cha.GetDimension2(1).SystemValue, perr,"
+      " sf.GetText(swconst.swSurfaceFinishSymbolText_e.swSFSymbolMaximumRoughness), sf.GetSymbol(),"
+      " len(sf.GetAnnotation().GetAttachedEntities3() or []), dat.GetLabel(),"
+      " list(par.GetFrameValues(1)), list(par.GetFrameSymbols(1))[:2], len(par.GetAnnotation().GetAttachedEntities3() or []),"
+      " list(pos.GetFrameValues(1)), list(pos.GetFrameSymbols(1))[:3]]")
+    (t1, t2, fit, t3, ang, cha_angle, cha_len, perr, ra, sym, sf_att, label, par_v, par_s, par_att,
+     pos_v, pos_s) = r("got")
+    assert t1 == {"kind": "bilateral", "lower": pytest.approx(-2e-5), "upper": pytest.approx(5e-5)}
+    assert t2 == "fit" and fit == swconst_value(r, "swTolType_e.swTolFIT")
+    assert t3["lower"] == pytest.approx(-1e-4) and t3["upper"] == pytest.approx(1e-4)
+    assert ang == pytest.approx(3 * math.pi / 4)
+    assert cha_angle == pytest.approx(math.pi / 4) and cha_len == pytest.approx(.004 * math.sqrt(2))
+    assert "not parallel" in perr
+    assert ra == "Ra 1.6" and sym == swconst_value(r, "swSFSymType_e.swSFMachining_Req") and sf_att == 1
+    assert label == "A"
+    assert par_v[:3] == ["0.02", "", "A"] and par_s == [swconst_value(r, "swGtolGeomCharSymbol_e.swGcsPARALLEL"), 0]
+    assert par_att == 1
+    assert pos_v[:4] == ["0.05", "", "A", "B"]
+    assert pos_s == [swconst_value(r, "swGtolGeomCharSymbol_e.swGcsPOSITION"), 1,
+                     swconst_value(r, "swGtolMatCondition_e.swMcMMC")]
+
+
+def test_drawing_tables_and_views(r):
+    """Hole table of the block's hole from the lower-left corner: A1 at X 20, Y 15, 10 mm thru. A
+    general table keeps its texts. Two revisions go into one revision table (made on the first),
+    with descriptions. A view projected to the right of the front view is beside it; an auxiliary view
+    of the chamfer edge is a new auxiliary view."""
+    r(CHAMFERED_BLOCK + "from swpy import drawing as D\n"
+      "dv = dblk.create_drawing('gb', units='mm')\nopened.append(dv)\nfront = dv.views()[0]\n"
+      "e = D.view_edges(front)\n"
+      "ch = [x for x in e if x.GetCurve().IsLine() and abs(abs(x.GetCurve().LineParams[3]) - abs(x.GetCurve().LineParams[4])) < 1e-6"
+      " and abs(x.GetCurve().LineParams[3]) > .1][0]\n"
+      "holes = D.table_text(dv.hole_table(front, (.25, .1)))\n"
+      "gen = D.table_text(dv.table([['Part', 'Qty'], ['blk', 1]], (.05, .08)))\n"
+      "rev1 = dv.revision('first issue', approved='LB')\nrev2 = dv.revision('hole 10 mm')\n"
+      "n = len(dv.views())\nbox = front.GetOutline()\n"
+      "proj = dv.projected_view(front, (box[2] + .08, (box[1] + box[3]) / 2))\n"
+      "aux = dv.auxiliary_view(front, ch, (.3, .05))\n"
+      "got = [holes, gen, rev1, rev2, len(dv.views()) - n, list(box), list(proj.GetOutline()), proj.Type, aux.Type]")
+    holes, gen, rev1, rev2, added, box, pbox, ptype, atype = r("got")
+    assert holes[0][:4] == ["TAG", "X LOC", "Y LOC", "SIZE"]
+    assert holes[1][:3] == ["A1", "20", "15"] and "10" in holes[1][3] and "THRU" in holes[1][3]
+    assert gen == [["Part", "Qty"], ["blk", "1"]]
+    head = next(row for row in rev2 if "DESCRIPTION" in row)
+    col = head.index("DESCRIPTION")
+    body = rev2[rev2.index(head) + 1:]
+    assert [row[col] for row in body] == ["first issue", "hole 10 mm"]
+    assert len(rev1) == len(rev2) - 1 and body[0][head.index("APPROVED")] == "LB"
+    assert added == 2 and pbox[0] > box[2]                                     # to the right
+    assert ptype == swconst_value(r, "swDrawingViewTypes_e.swDrawingProjectedView")
+    assert atype == swconst_value(r, "swDrawingViewTypes_e.swDrawingAuxiliaryView")
 
 
 def test_drawing_model_items_marks_notes_title(r):

@@ -1404,7 +1404,7 @@ class Model:
 
     def dimension(self, view, *entities, at=None, kind="smart") -> "IDisplayDimension":
         """Drawing: dimension one or two edges/faces/vertices shown in `view` (kind smart/horizontal/
-        vertical/diameter/radius)."""
+        vertical/diameter/radius/angular/chamfer)."""
         from swpy import drawing
         return drawing.dimension(self, view, *entities, at=at, kind=kind)
 
@@ -1442,6 +1442,54 @@ class Model:
         """Drawing: balloon each component in `view` once (after `bom_table`). Returns (number, component)."""
         from swpy import drawing
         return drawing.balloons(self, view, layout=layout)
+
+    def tolerance(self, display_dimension, kind="bilateral", lower=None, upper=None, *, hole_fit="",
+                  shaft_fit="") -> dict:
+        """Drawing: tolerance of a dimension (bilateral/symmetric/limit/min/max/basic/none/fit...; SI)."""
+        from swpy import drawing
+        return drawing.tolerance(display_dimension, kind, lower, upper, hole_fit=hole_fit, shaft_fit=shaft_fit)
+
+    def surface_finish(self, view, entity, at, roughness, *, kind="machined", method="", sampling="") -> "ISFSymbol":
+        """Drawing: surface-finish symbol on an edge/face in `view`, leader to `at` ('Ra 1.6')."""
+        from swpy import drawing
+        return drawing.surface_finish(self, view, entity, at, roughness, kind=kind, method=method, sampling=sampling)
+
+    def datum(self, view, entity, label, at) -> "IDatumTag":
+        """Drawing: datum feature symbol on an edge/face in `view`."""
+        from swpy import drawing
+        return drawing.datum(self, view, entity, label, at)
+
+    def geometric_tolerance(self, view, entity, symbol, value, datums=(), *, at, diameter=False,
+                            material=None) -> "IGtol":
+        """Drawing: feature control frame (symbol from swpy.drawing.GTOL_SYMBOLS, value in m, datums)."""
+        from swpy import drawing
+        return drawing.geometric_tolerance(self, view, entity, symbol, value, datums, at=at,
+                                           diameter=diameter, material=material)
+
+    def table(self, rows, at, *, template="") -> "ITableAnnotation":
+        """Drawing: general table of text rows, top-left at `at`."""
+        from swpy import drawing
+        return drawing.table(self, rows, at, template=template)
+
+    def revision(self, description, *, revision=None, approved="", at=None, template=None) -> list:
+        """Drawing: add a revision row (the revision table is made if missing); returns its rows."""
+        from swpy import drawing
+        return drawing.revision(self, description, revision=revision, approved=approved, at=at, template=template)
+
+    def hole_table(self, view, at, *, origin=None, holes=None, start="A", template=None) -> "ITableAnnotation":
+        """Drawing: hole table of the holes in `view`, measured from a vertex (default lower-left)."""
+        from swpy import drawing
+        return drawing.hole_table(self, view, at, origin=origin, holes=holes, start=start, template=template)
+
+    def projected_view(self, view, at) -> "IView":
+        """Drawing: view projected from `view` towards sheet position `at`."""
+        from swpy import drawing
+        return drawing.projected_view(self, view, at)
+
+    def auxiliary_view(self, view, edge, at, label="C", *, flip=False) -> "IView":
+        """Drawing: auxiliary view square onto a straight edge of `view`."""
+        from swpy import drawing
+        return drawing.auxiliary_view(self, view, edge, at, label, flip=flip)
 
     def title_block(self, **fields) -> dict:
         """Drawing: set title-block properties; returns {property: shown text} of the sheet format."""

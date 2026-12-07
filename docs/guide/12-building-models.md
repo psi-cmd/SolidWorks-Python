@@ -606,6 +606,12 @@ d.title_block(DrawnBy="Li", Material="ABS")                              # {prop
 | `bom_table(view, at, *, kind="top", template=None, config=None)` | BOM of the assembly in the view (`top`, `parts`, `indented`); `drawing.table_text(table)` reads its rows |
 | `balloons(view, *, layout="square")` | One balloon per component, numbered from the BOM: `[(number, component), ...]` |
 | `title_block(**fields)` | Set the drawing's custom properties; returns what the sheet format's linked notes show |
+| `dimension(view, a, b, kind="angular")` / `kind="chamfer"` | The angle two straight edges form (text towards `at`, default between the segments) / chamfer "4 X 45°" (chamfer edge first) |
+| `tolerance(dd, "bilateral", -0.02*mm, 0.05*mm)` | Also `"symmetric"` (`upper=`), `"limit"`, `"min"`, `"max"`, `"basic"`, `"fit"` (`hole_fit="H7"`) |
+| `surface_finish(view, edge, at, "Ra 1.6")`, `datum(view, edge, "A", at)` | Surface-finish symbol and datum feature on an edge or face |
+| `geometric_tolerance(view, edge, "parallelism", 0.02*mm, "A", at=...)` | Feature control frame; `diameter=True`, `material="mmc"`, up to three datums |
+| `hole_table(view, at)`, `revision("first issue", approved="Li")`, `table(rows, at)` | Hole table from the lower-left vertex; a revision row (table made on first use); a general table |
+| `projected_view(view, at)`, `auxiliary_view(view, edge, at, "C")` | Projected view towards `at`; auxiliary view square onto an edge |
 
 Sketch coordinates inside an active drawing view are model-size and relative to the model origin, not
 sheet positions; `section_view` and `detail_view` convert for you (`drawing.to_sheet(view, point)` goes

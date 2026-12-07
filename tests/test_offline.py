@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from swpy import assembly, build, configurations, documents, geometry, motion, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
+from swpy import assembly, build, configurations, documents, drawing, geometry, motion, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
 from swpy import swconst as c                            # noqa: E402
 
 T = c.swCustomInfoType_e
@@ -631,3 +631,36 @@ def test_configuration_arguments_rejected(call):
 def test_design_table_columns():
     assert [configurations._column(i) for i in (0, 1, 25, 26, 27, 701, 702)] == \
         ["A", "B", "Z", "AA", "AB", "ZZ", "AAA"]
+
+
+# ------------------------------------------------------------------ drawing annotations
+_U = Untouchable()
+
+
+@pytest.mark.parametrize("call", [
+    lambda: drawing.tolerance(_U, "loose"),
+    lambda: drawing.tolerance(_U, "bilateral", 0.1),                      # no upper
+    lambda: drawing.tolerance(_U, "bilateral", 0.2, 0.1),                 # lower > upper
+    lambda: drawing.tolerance(_U, "symmetric"),
+    lambda: drawing.tolerance(_U, "symmetric", upper=-1e-4),
+    lambda: drawing.tolerance(_U, "fit"),                                 # no fit class
+    lambda: drawing.tolerance(_U, "limit", float("nan"), 1e-4),
+    lambda: drawing.dimension(_U, _U, E, kind="angular"),                 # one edge
+    lambda: drawing.dimension(_U, _U, E, kind="chamfer"),
+    lambda: drawing.dimension(_U, _U, E, kind="ordinate"),
+    lambda: drawing.surface_finish(_U, _U, E, (0, 0), "Ra 1.6", kind="ground"),
+    lambda: drawing.surface_finish(_U, _U, E, (0, 0), ""),
+    lambda: drawing.datum(_U, _U, E, "", (0, 0)),
+    lambda: drawing.geometric_tolerance(_U, _U, E, "wobble", 1e-5, at=(0, 0)),
+    lambda: drawing.geometric_tolerance(_U, _U, E, "flatness", 1e-5, at=(0, 0), material="max"),
+    lambda: drawing.geometric_tolerance(_U, _U, E, "position", 1e-5, ["A", "B", "C", "D"], at=(0, 0)),
+    lambda: drawing.table(_U, [], (0, 0)),
+    lambda: drawing.table(_U, [[]], (0, 0)),
+])
+def test_drawing_arguments_rejected(call):
+    with pytest.raises(ValueError):
+        call()
+
+
+def test_gtol_symbols_complete():
+    assert {"flatness", "parallelism", "perpendicularity", "position", "total_runout"} <= set(drawing.GTOL_SYMBOLS)
