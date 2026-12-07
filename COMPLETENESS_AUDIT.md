@@ -180,6 +180,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | M04 P1 | dims/globals/rebuild/batch | partial | B10 | Inactive-config read without activation, suppressed dimensions, failed rebuild, invalid values, equation rollback, scoped Add3 (returned -1, not exposed). |
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
 | M06 P1 | new/open/activate/close, units, material, delete_features | done | B42 | Per-body material (IBody2.SetMaterialProperty returned 1 and changed nothing in a first probe), assembly component materials, custom material databases. |
+| M07 P1 | configurations: derived, info, rename, description/comment/BOM part number, parameters; design tables | done | B48 | Linked (external) design tables, InsertFamilyTableOpen (returned False for every file tried), deleting table rows, configuration-specific properties beyond $PRP, display states. |
 | A01 P1 | components / mates / bom / interference | partial | B9, B23 | Nested and lightweight/virtual components; interference bodies not returned. |
 | A02 P1 | add_component | partial | B9, B31 | Constrained transforms, first fixed occurrence. The assembly is active again after insertion (B31). |
 | A03 P1 | mate / drive | partial | B11, B24, B31, B43 | Limits and LockRotation are held by the mate solver under `drive` (B31). Gear (B24), screw and rack-pinion (B31), width, slot, symmetric, hinge, linear coupler, universal joint, profile center, lock (B43) done. Cam: CreateMate and AddMate5 crash SOLIDWORKS (B43); path: no CreateMateData; hinge angle limits not exposed. Motion studies: A08 (B45). |
@@ -199,7 +200,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | Split body | partial (B14) | Multiple/nonplanar cutters, multibody, missed cutter, save/consume variants. |
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface, parametric projected curve | blocked (C02, C03) | See C rows. |
-| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, jogs / closed corners / gussets (other sheet metal done, B44), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (first set B28), configuration management | not started | Establish native availability and protocol individually. |
+| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, curve/sketch/fill/table patterns, weldments, mold tools, jogs / closed corners / gussets (other sheet metal done, B44), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (first set B28) | not started | Establish native availability and protocol individually. |
 | api-reference.md | done | Every public name documented; test_docs passes (22, 2026-12-06). |
 
 ## 1. Batch log (evidence)
@@ -969,6 +970,13 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | A08 springs, history | Correction to B46: the spring did work - in the B46 probe its ends were exactly its 20 mm free length apart, so it carried no force. With free length 30 mm (10 mm compressed) and 0.1 N/m a Motion Analysis spring (swFmAEMLinearMotionSpring, coil sizes as in the API example) pushes the 3.1416 g pin 10 (1 - cos w t) mm, w = sqrt(k/m): 2.20 / 10.08 / 20.00 mm at 0.12 / 0.28 / 0.56 s. Setting BaseComponent makes it do nothing, so it is left unset. In Basic Motion that type moves nothing; the plain swFmAEMLinearSpring (no coil sizes) moves, but roughly (13.4 to 17.9 mm where 20 is due, varying between runs). Results over time: SetTime before GetResults, or a fresh results object, still gives the end of the study, against the API help ("at the specified time"); but DMotionStudyEvents.OutputTimeStepChangeNotify, with SetFireOutputTimeStepEvents(True) (left False no event came), fires about every 1.6 ms during Calculate and the results read in it are the current step's (free fall matched g t2/2 to 1e-6 at each). pythonnet attaches the handler on the interop event interface. motion_spring (2): analysis to 2e-5 m of the formula, basic rising and 0.5 to 1.1 of it at 0.5625 s; motion_analysis_history: >100 steps to 0.2 s, position F t2/2m and speed F t/m at every step (1e-6), mate force m g and torque m g z_cm (rel 1e-4) at every step, last step = end_state; motion_arguments_rejected (+4). | Dampers, contact, step / harmonic / expression forces, AVI. |
 
+### Batch 48 — configurations and design tables
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| M07 configurations | AddConfiguration2 with a parent makes a derived configuration (IsDerived, GetParent, parent's GetChildren); IConfiguration.Name renames (the active one too); Description, Comment, AlternateName + UseAlternateNameInBOM (BOMPartNoSource 8; cleared back to 1). SetConfigurationParams takes design-table headers and text: a dimension without a unit is in document units, "0.03m" / "1in" are converted; $STATE S/U; an unknown header or state value returns False (the error names the refused headers, found one by one). GetConfigurationParams returns text in document units plus $COLOR. A configuration that SetConfigurationParams creates is a design-table configuration: a later table update listed it in a modal "Delete Configurations?" prompt (seen twice; one created with AddConfiguration2 first was not listed), so set_configuration_params creates it first. Assembly: $CONFIGURATION@comp<n> and $STATE@comp<n> (R/S) set component configuration and suppression. configuration_management (inch template: text in inches), offline value conversion, component_ref, argument rejection (+25). | Configuration-specific properties beyond $PRP, display states, BOM child display. |
+| M07 design tables | InsertFamilyTableNew leaves the table open in place with one placeholder row ("First Instance", no configuration made); UpdateTable(2, True) closes it. Edits: Attach, then cells through the IDesignTable.Worksheet (late-bound Range.Value2), UpdateModel, Detach, with Windows messages pumped (DoEvents) between steps; in-place EditTable2(False) deadlocked SOLIDWORKS and Excel (Server Busy / OLE wait) on a repeat. Cells take unit text ("0.015m" gave 15 mm). GetTotalRowCount / GetEntryText do not see rows added after creation (the exported workbook had them), so rows are read from the worksheet's UsedRange. SaveAsExcelFile exports; DeleteDesignTable keeps the configurations. InsertFamilyTableOpen returned False for every .xlsx / .xls tried (saved part, long and short paths). On this machine the ChemDraw for Excel add-in (machine-wide COM add-in, LoadBehavior 3) raises VBA error 80010108 "Method 'Name' of object '_Workbook' failed" or "Code execution has been interrupted" in some embedded workbooks, which blocks the call until the dialog is closed; a per-user LoadBehavior override did not stop it loading. design_table_part (SI, unit text, $STATE bools, update with a new row, export, second table refused, delete), design_table_assembly (component configuration and suppression by set_configuration_params and by a table). | Linked tables, row deletion, table options (allow model edits, warnings). |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),
@@ -976,8 +984,8 @@ parametric projected curve (C03), equation-driven sketch curves, conics, freefor
 surface, arbitrary trim loops/curved B-Rep, modeler sweep/loft/knit, ray intersections,
 solid containment, face replacement, split body/line, Hole Wizard/advanced hole
 (first set B29), thread (cosmetic, B29), Toolbox parts (B29), curve/sketch/fill/table patterns, weldments, mold tools, other sheet-metal
-features, advanced assembly mates/patterns, drawing annotation/BOM,
-configuration creation/management. Native availability and valid call protocols
+features, advanced assembly mates/patterns, drawing annotation/BOM
+(configuration management: B48). Native availability and valid call protocols
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 ## 9. Execution order and acceptance
@@ -988,6 +996,7 @@ Batch 41: the high-value P1 group (S04, S05, S06, S07, S12, F08, F11, F14, D01, 
 the remaining P1/P2 rows are left for when a real task needs them.
 Batch 42: the raw COM calls scripts used most (documents, units, material, deleting features) are wrapped (M06).
 Batches 43-47: tier 2 - advanced mates and component patterns (A03, A07), sheet-metal features (D13), motion studies with Motion Analysis, springs and per-step results (A08).
+Batch 48: configurations and design tables (M07).
 
 1. Reproduce C01/C04/C05/C06 and audit direction/selection semantics first.
    Isolate C02/C03 and do not block all other completion on them.

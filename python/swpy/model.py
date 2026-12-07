@@ -546,15 +546,51 @@ class Model:
     def active_configuration(self):
         return self.doc.ConfigurationManager.ActiveConfiguration.Name
 
-    def add_configuration(self, name, *, activate=True, comment="", description=""):
-        """Create a regular configuration; does not derive or delete others."""
-        if not name or self.doc.GetConfigurationByName(name) is not None:
-            raise ValueError("configuration name must be nonempty and unique")
-        cfg = self.doc.ConfigurationManager.AddConfiguration2(
-            name,comment,"",0 if activate else 128,"",description,True)
-        if cfg is None:
-            raise FeatureError(f"cannot create configuration {name!r}")
-        return cfg
+    def add_configuration(self, name, *, activate=True, comment="", description="", parent=None):
+        """Create a configuration (derived from `parent` if given); does not delete others."""
+        from swpy import configurations
+        return configurations.add(self, name, activate=activate, comment=comment,
+                                  description=description, parent=parent)
+
+    def configuration_info(self, name=None) -> dict:
+        """{"name", "description", "comment", "part_number" (BOM, None = document name), "parent",
+        "children", "derived", "active"} of a configuration (default the active one)."""
+        from swpy import configurations
+        return configurations.info(self, name)
+
+    def rename_configuration(self, old, new):
+        """Rename a configuration (the active one too)."""
+        from swpy import configurations
+        configurations.rename(self, old, new)
+
+    def update_configuration(self, name, **changes) -> dict:
+        """Set description=, comment= and part_number= (BOM part number; None: the document name)."""
+        from swpy import configurations
+        return configurations.update(self, name, **changes)
+
+    def configuration_params(self, name=None) -> dict:
+        """The configuration's parameters as design-table text: {"D1@Boss-Extrude1": "25.000000",
+        "$STATE@Cut-Extrude1": "S", "$DESCRIPTION": ...}. See swpy.configurations."""
+        from swpy import configurations
+        return configurations.params(self, name)
+
+    def set_configuration_params(self, name, values: dict) -> dict:
+        """Set design-table parameters of a configuration, creating it if missing, without Excel:
+        floats on dimensions are SI, bools on $STATE mean suppressed, text passes as is ("25mm").
+        Returns configuration_params(name). See swpy.configurations."""
+        from swpy import configurations
+        return configurations.set_params(self, name, values)
+
+    def design_table(self) -> "swpy.configurations.DesignTable | None":
+        """The document's design table (rows(), headers(), update(), export(), delete()) or None."""
+        from swpy import configurations
+        return configurations.design_table(self)
+
+    def create_design_table(self, rows: dict) -> "swpy.configurations.DesignTable":
+        """Insert a design table {configuration: {header: value}}; needs Excel. Values as in
+        set_configuration_params. See swpy.configurations."""
+        from swpy import configurations
+        return configurations.create_design_table(self, rows)
 
     def activate_configuration(self, name):
         """Activate a configuration. Reacquire features and topology afterwards."""

@@ -52,7 +52,10 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `mass` | `dict` with `mass` (kg), `volume` (m³), `area` (m²), `center` (`Vec`), `density` (kg/m³) |
 | `mass_properties(items=None, *, include_hidden=True, coordinate_system=None, accuracy="medium")` | Explicit SI mass properties (`IMassProperty2`), same keys as `mass`. `items` restricts it to bodies/components; `coordinate_system` (a coordinate-system feature or `IMathTransform`) changes the reported centre; `accuracy` is `"lower"`, `"medium"` or `"higher"`. The selection must be empty (else `FeatureError`); the method does not change it |
 | `configurations()`, `active_configuration` | Names of the document's configurations; name of the active one |
-| `add_configuration(name, *, activate=True, comment="", description="")`, `activate_configuration(name)`, `delete_configuration(name)` | Create a regular configuration (name must be non-empty and unique, else `ValueError`); activate one (`KeyError` if missing; reacquire features and topology afterwards); delete an inactive one (the active one cannot be deleted) |
+| `add_configuration(name, *, activate=True, comment="", description="", parent=None)`, `activate_configuration(name)`, `delete_configuration(name)` | Create a configuration (derived from `parent` if given) (name must be non-empty and unique, else `ValueError`); activate one (`KeyError` if missing; reacquire features and topology afterwards); delete an inactive one (the active one cannot be deleted) |
+| `configuration_info(name=None)`, `rename_configuration(old, new)`, `update_configuration(name, *, description=, comment=, part_number=)` | `{"name", "description", "comment", "part_number", "parent", "children", "derived", "active"}` (default the active configuration); rename (the active one too; names must be unique); set description, comment, BOM part number (`None`: the document name) |
+| `configuration_params(name=None)`, `set_configuration_params(name, values)` | A configuration's design-table parameters as text (`{"D1@Boss-Extrude1": "25.000000", "$STATE@Cut-Extrude1": "S", "$DESCRIPTION": ...}`, dimensions in document units); set them without Excel, creating the configuration if missing. Floats on dimensions are SI, a bool on `$STATE` means suppressed, text passes as is (`"25mm"`). Headers SOLIDWORKS refuses raise `FeatureError` naming them. See [swpy.configurations](#swpyconfigurations) |
+| `design_table()`, `create_design_table(rows)` | The document's [`DesignTable`](#class-designtable) or `None`; insert one from `{configuration: {header: value}}` (needs Excel; `ValueError` if there is one already) |
 | `Model.new_part(template=None, *, units=None)`, `Model.new_assembly(template=None, *, units=None)` | New document from a template path (default: the SOLIDWORKS default template); `units` `"mm"`, `"cm"`, `"m"` or `"inch"` (default: the template's) |
 | `Model.open(path, *, configuration=None, read_only=False)` | Open a part, assembly or drawing silently; an open document is returned as is. Missing file `FileNotFoundError`, native load errors `FeatureError` |
 | `activate()`, `close(*, save=False, discard=False)` | Make the document active; close it. Unsaved changes raise `FeatureError` unless `save=True` (saved first) or `discard=True` |
@@ -472,6 +475,29 @@ methods; `KINDS` maps the study kinds to `swMotionStudyType_e`, `GRAVITY` the gr
 
 `rotation_about(transform0, transform1, axis)` gives the signed angle (rad, -pi..pi) a component
 turned about a unit axis between two `Transform2` arrays.
+
+## swpy.configurations
+Configurations through the configuration API (no Excel) and design tables (an Excel workbook
+embedded in the document) behind the `Model` methods. Headers are SOLIDWORKS' design-table
+parameters: `D1@Feature` dimensions, `$STATE@feature` (S/U), `$STATE@comp<n>` (R/S),
+`$CONFIGURATION@comp<n>`, `$DESCRIPTION`, `$PARTNUMBER`, `$COMMENT`, `$PRP@property`, `$COLOR`, ...
+`component_ref(component)` gives the `comp<n>` part (`bracket<2>` for component `bracket-2`).
+Values are converted as in `set_configuration_params`; cells read back as stored (`"0.015m"`,
+`"25mm"`, `"S"`).
+
+### `class DesignTable`
+| Member | Description |
+| --- | --- |
+| `rows()`, `headers()` | `{configuration: {header: text}}` read from the embedded worksheet (stops at the first empty header or name); the header row |
+| `update(rows)` | Merge rows: new headers and configurations are appended, `None` clears a cell; SOLIDWORKS creates the configurations and applies the table. Returns `rows()` |
+| `export(path)` | Save as `.xlsx` / `.xls`; returns the absolute path |
+| `delete()` | Delete the table; its configurations stay |
+
+Each call opens the embedded workbook in Excel from SOLIDWORKS' thread (a few seconds to create).
+An Excel add-in that raises a dialog while the workbook opens (a VBA error) stalls the call until the
+dialog is closed: disable it in Excel. A configuration made by `SetConfigurationParams` directly
+(not through `set_configuration_params`, which creates it first) is a table configuration that a
+later table update offers to delete in a modal prompt.
 
 ## swpy.analysis
 

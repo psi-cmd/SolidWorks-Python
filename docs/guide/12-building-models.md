@@ -865,6 +865,33 @@ retain native evaluated units. Scoped creation and equation error handling
 remain incomplete. Drawing add_view(config=...) was verified against two
 configurations with distinct geometric depth.
 
+Configurations can also be driven by design-table parameters, without Excel:
+
+```python
+part.add_configuration("Kid", parent="Default", activate=False)    # derived
+part.rename_configuration("Kid", "Short")
+part.update_configuration("Short", part_number="BR-015", description="short bracket")
+part.set_configuration_params("Long", {          # creates "Long"
+    "D1@Boss-Extrude1": 25 * mm,                 # SI float -> "0.025m"
+    "$STATE@Cut-Extrude1": True,                 # suppressed
+    "$DESCRIPTION": "long bracket"})
+part.configuration_params("Long")                # {"D1@Boss-Extrude1": "25.000000", ...} (mm part)
+```
+
+A design table keeps the same rows in an Excel workbook inside the document (Excel required):
+
+```python
+dt = part.create_design_table({
+    "T1": {"D1@Boss-Extrude1": 15 * mm, "$STATE@Cut-Extrude1": False},
+    "T2": {"D1@Boss-Extrude1": "25mm",  "$STATE@Cut-Extrude1": True}})
+dt.update({"T3": {"D1@Boss-Extrude1": 35 * mm}})  # appends a row -> configuration T3
+dt.rows(); dt.export("bracket_family.xlsx"); dt.delete()   # configurations stay
+```
+
+In an assembly, `component_ref(c)` (from `swpy.configurations`) names a component in a header:
+`{"$CONFIGURATION@" + component_ref(c1): "Long", "$STATE@" + component_ref(c2): True}`.
+An Excel add-in that pops up a dialog while the embedded workbook opens stalls the call; disable it.
+
 ### Body rotation and additional mate options
 
 Move/copy-body rotation uses model XYZ angle components in radians, applied

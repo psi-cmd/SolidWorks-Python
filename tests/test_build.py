@@ -5505,3 +5505,109 @@ def test_motion_analysis_mate_load_and_motor(r):
     assert t == pytest.approx(0.24) and turn == pytest.approx(-2.4, abs=1e-6)
     assert w == pytest.approx([0, 0, -10], abs=1e-5)
     assert "mate" in err
+
+
+# ------------------------------------------------------------------ configurations / design tables
+_CFG_PART = ("with {n}.sketch({n}.planes.front) as s:\n    s.rect((0,0),.04,.02)\n"
+             "{n}.extrude(s,.01)\nwith {n}.sketch({n}.planes.front) as s2:\n    s2.circle((0,0),.005)\n"
+             "cut={n}.cut(s2).Name\n"
+             "def state(m):\n    out={{}}\n    orig=m.active_configuration\n"
+             "    for c in m.configurations():\n        m.activate_configuration(c)\n"
+             "        f=[x for x in m.features() if x.Name==cut][0]\n"
+             "        out[c]=[round(m.dims['D1@Boss-Extrude1'],9),bool(f.IsSuppressed())]\n"
+             "    m.activate_configuration(orig)\n    return out\n")
+
+
+def _excel_installed():
+    try:
+        import winreg
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"Excel.Application\CLSID"))
+        return True
+    except OSError:
+        return False
+
+
+needs_excel = pytest.mark.skipif(not _excel_installed(), reason="design tables need Excel")
+
+
+def test_configuration_management(r):
+    """Without Excel: a derived configuration knows its parent and the parent its child; rename,
+    description/comment/BOM part number round-trip; set_configuration_params creates a configuration
+    with an SI dimension, a suppressed cut and a description, read back as design-table text; a
+    header SOLIDWORKS does not know is named in the error."""
+    r(NEW_PART.format(name="cfgm") + "opened.append(cfgm)\n" + _CFG_PART.format(n="cfgm") +
+      "orig=cfgm.active_configuration\n"
+      "cfgm.add_configuration('Kid',parent=orig,activate=False,description='d')\n"
+      "kid=cfgm.configuration_info('Kid')\nroot=cfgm.configuration_info()\n"
+      "cfgm.rename_configuration('Kid','Child')\n"
+      "upd=cfgm.update_configuration('Child',part_number='PN-1',comment='c')\n"
+      "cleared=cfgm.update_configuration('Child',part_number=None)['part_number']\n"
+      "params=cfgm.set_configuration_params('Long',{'D1@Boss-Extrude1':.025,'$STATE@'+cut:True,'$DESCRIPTION':'long'})\n"
+      "st=state(cfgm)\n"
+      "try:\n    cfgm.set_configuration_params('Long',{'Nope@X':'5'})\n    err=None\nexcept FeatureError as e:\n    err=str(e)\n"
+      "got=[kid,root,upd,cleared,params,st,err,cfgm.configurations(),cfgm.configuration_info('Long')['description']]")
+    kid, root, upd, cleared, params, st, err, names, desc = r("got")
+    orig = root["name"]
+    assert kid["parent"] == orig and kid["derived"] is True and kid["active"] is False
+    assert kid["description"] == "d" and "Kid" in root["children"] and root["derived"] is False
+    assert upd["name"] == "Child" and upd["comment"] == "c" and upd["part_number"] == "PN-1"
+    assert cleared is None
+    unit = {"mm": .001, "cm": .01, "m": 1, "inch": .0254}[r("cfgm.units")]   # text in document units
+    assert float(params["D1@Boss-Extrude1"]) * unit == pytest.approx(.025)
+    assert params["$STATE@" + r("cut")] == "S" and params["$DESCRIPTION"] == "long"
+    assert st == {orig: [0.01, False], "Child": [0.01, False], "Long": [0.025, True]}
+    assert "Nope@X" in err and names == [orig, "Child", "Long"] and desc == "long"
+
+
+@needs_excel
+def test_design_table_part(r):
+    """A design table made from rows: SI and unit-text dimensions, $STATE bools and a description
+    drive new configurations; update() edits a cell and appends a row that rows() reads back; the
+    table exports to .xlsx and deletion keeps its configurations. A configuration made by
+    set_configuration_params beforehand is not offered for deletion (that modal prompt would stall
+    the update)."""
+    r(NEW_PART.format(name="dtp") + "opened.append(dtp)\n" + _CFG_PART.format(n="dtp") +
+      "dtp.set_configuration_params('Pre',{'D1@Boss-Extrude1':.02})\n"
+      "dt=dtp.create_design_table({'T1':{'D1@Boss-Extrude1':.015,'$STATE@'+cut:False,'$DESCRIPTION':'short'},\n"
+      "                            'T2':{'D1@Boss-Extrude1':'25mm','$STATE@'+cut:True}})\n"
+      "rows1=dt.rows()\nst1=state(dtp)\n"
+      "rows2=dt.update({'T2':{'$DESCRIPTION':'long'},'T3':{'D1@Boss-Extrude1':.035}})\nst2=state(dtp)\n"
+      "x=os.path.join(out,'dtp.xlsx')\nif os.path.exists(x):\n    os.remove(x)\n"
+      "exported=os.path.getsize(dt.export(x))>0\n"
+      "try:\n    dtp.create_design_table({'T9':{'D1@Boss-Extrude1':.01}})\n    twice=None\nexcept ValueError as e:\n    twice=str(e)\n"
+      "dt.delete()\n"
+      "got=[rows1,st1,rows2,st2,exported,twice,dtp.design_table(),dtp.configurations()]")
+    rows1, st1, rows2, st2, exported, twice, after, names = r("got")
+    cut = "$STATE@" + r("cut")
+    assert rows1 == {"T1": {"D1@Boss-Extrude1": "0.015m", cut: "U", "$DESCRIPTION": "short"},
+                     "T2": {"D1@Boss-Extrude1": "25mm", cut: "S", "$DESCRIPTION": ""}}
+    assert st1["T1"] == [0.015, False] and st1["T2"] == [0.025, True] and st1["Pre"] == [0.02, False]
+    assert rows2["T2"]["$DESCRIPTION"] == "long" and rows2["T3"]["D1@Boss-Extrude1"] == "0.035m"
+    assert st2["T3"] == [0.035, False] and set(st2) == set(st1) | {"T3"}
+    assert exported is True and "already" in twice
+    assert after is None and {"Pre", "T1", "T2", "T3"} <= set(names)
+
+
+@needs_excel
+def test_design_table_assembly(r):
+    """Assembly headers name components with component_ref: $CONFIGURATION picks the part's
+    configuration and a $STATE bool suppresses, through set_configuration_params and a design table."""
+    r(NEW_PART.format(name="dtc") + "opened.append(dtc)\n"
+      "with dtc.sketch(dtc.planes.front) as s:\n    s.rect((0,0),.04,.02)\ndtc.extrude(s,.01)\n"
+      "dtc.set_configuration_params('Long',{'D1@Boss-Extrude1':.03})\n"
+      "p=os.path.join(out,'dt_component.SLDPRT')\ndtc.save(p)\n"
+      "from swpy.configurations import component_ref\n"
+      "a=Model.new_assembly(units='mm')\nopened.append(a)\n"
+      "c1=a.add_component(p,(0,0,0))\nc2=a.add_component(p,(.06,0,0))\nr1,r2=component_ref(c1),component_ref(c2)\n"
+      "a.set_configuration_params('P',{'$CONFIGURATION@'+r1:'Long','$STATE@'+r2:True})\n"
+      "a.create_design_table({'A1':{'$CONFIGURATION@'+r1:'Long','$STATE@'+r2:False},\n"
+      "                       'A2':{'$CONFIGURATION@'+r1:'Default','$STATE@'+r2:True}})\n"
+      "res={}\nfor c in a.configurations():\n    a.activate_configuration(c)\n"
+      "    res[c]=sorted((x.Name2,x.ReferencedConfiguration,bool(x.IsSuppressed())) for x in a.doc.GetComponents(True))\n"
+      "got=[r1,r2,res]")
+    r1, r2, res = r("got")
+    assert r1.endswith("<1>") and r2.endswith("<2>")
+    n1, n2 = r("[c1.Name2,c2.Name2]")
+    assert res["P"] == sorted([[n1, "Long", False], [n2, "Default", True]])
+    assert res["A1"] == sorted([[n1, "Long", False], [n2, "Default", False]])
+    assert res["A2"] == sorted([[n1, "Default", False], [n2, "Default", True]])

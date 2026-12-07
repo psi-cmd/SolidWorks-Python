@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from swpy import assembly, build, documents, geometry, motion, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
+from swpy import assembly, build, configurations, documents, geometry, motion, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
 from swpy import swconst as c                            # noqa: E402
 
 T = c.swCustomInfoType_e
@@ -555,3 +555,79 @@ def test_rotation_about(angle, axis):
 def test_document_unit_names():
     assert set(documents.UNITS) == {"mm", "cm", "m", "inch"}
     assert documents.UNITS["mm"] == c.swUnitSystem_e.swUnitSystem_MMGS
+
+
+# ------------------------------------------------------------------ configurations / design tables
+class _Dim:
+    def __init__(self, kind):
+        self.kind = kind
+
+    def GetType(self):
+        return self.kind
+
+
+class _DimModel:
+    """Model stand-in whose document knows one linear (D1@Boss) and one angular (A1@Sketch) dimension."""
+
+    class doc:
+        @staticmethod
+        def Parameter(name):
+            return {"D1@Boss": _Dim(0), "A1@Sketch": _Dim(1)}.get(name)
+
+
+@pytest.mark.parametrize("header,value,text", [
+    ("D1@Boss", 0.025, "0.025m"),
+    ("D1@Boss", "25mm", "25mm"),
+    ("A1@Sketch", math.pi / 6, f"{math.degrees(math.pi / 6)!r}deg"),
+    ("$STATE@Cut-Extrude1", True, "S"),
+    ("$STATE@Cut-Extrude1", False, "U"),
+    ("$STATE@bracket<2>", False, "R"),
+    ("$state@bracket<2>", True, "S"),
+    ("$COLOR", 15000804, "15000804"),
+    ("$DESCRIPTION", None, ""),
+])
+def test_configuration_value_text(header, value, text):
+    """Python values become design-table text: SI floats on dimensions carry their unit, a bool on
+    $STATE means suppressed (U or R otherwise, by feature or component), None clears."""
+    assert configurations._text(_DimModel(), header, value) == text
+
+
+@pytest.mark.parametrize("header,value,error", [
+    ("$DESCRIPTION", True, TypeError),
+    ("D1@Boss", float("nan"), ValueError),
+    ("Missing@Feature", 0.01, KeyError),
+    ("D1@Boss", [1], TypeError),
+])
+def test_configuration_value_rejected(header, value, error):
+    with pytest.raises(error):
+        configurations._text(_DimModel(), header, value)
+
+
+@pytest.mark.parametrize("name,ref", [("bracket-2", "bracket<2>"), ("sub-asm-1", "sub-asm<1>"),
+                                      ("top-1/bolt-3", "bolt<3>")])
+def test_component_ref(name, ref):
+    assert configurations.component_ref(name) == ref
+
+
+def test_component_ref_rejected():
+    with pytest.raises(ValueError):
+        configurations.component_ref("bracket")
+
+
+@pytest.mark.parametrize("call", [
+    lambda: configurations.create_design_table(Untouchable(), {}),
+    lambda: configurations.create_design_table(Untouchable(), {"": {"D1@Boss": 1}}),
+    lambda: configurations.create_design_table(Untouchable(), {"A": {"": 1}}),
+    lambda: configurations.create_design_table(Untouchable(), {"A": [("D1@Boss", 1)]}),
+    lambda: configurations.DesignTable(Untouchable()).update({}),
+    lambda: configurations.set_params(Untouchable(), "", {"D1@Boss": 1}),
+    lambda: configurations.set_params(Untouchable(), "A", {}),
+])
+def test_configuration_arguments_rejected(call):
+    with pytest.raises(ValueError):
+        call()
+
+
+def test_design_table_columns():
+    assert [configurations._column(i) for i in (0, 1, 25, 26, 27, 701, 702)] == \
+        ["A", "B", "Z", "AA", "AB", "ZZ", "AAA"]

@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Configurations and design tables** (`swpy.configurations`): derived configurations
+  (`add_configuration(parent=)`), `configuration_info`, `rename_configuration`, `update_configuration`
+  (description, comment, BOM part number), `configuration_params` / `set_configuration_params` (design-table
+  parameters without Excel: dimensions, feature and component states, component configurations,
+  description, properties), and design tables: `create_design_table(rows)`, `design_table()` with
+  `rows()`, `update()` (cells, new rows and columns), `export()` and `delete()`. Rows read from the
+  worksheet, since the table's own row count is not refreshed after rows are added; configurations
+  are created before their parameters are set, since SetConfigurationParams would make table
+  configurations that a later table update offers to delete in a modal prompt.
 - **Custom properties**: `model.props` - a dictionary of file properties with types from the Python
   value (text, number, yes/no, date), resolved values, `raw()` expressions, `kind()`, `link()` to system
   properties and dimensions, and `props.config(name)` for configuration properties. Works around
