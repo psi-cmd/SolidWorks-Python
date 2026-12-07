@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Weldments** (`swpy.weldments`): structural members from SOLIDWORKS' profile library (`profiles()`,
+  `profile_sizes()`; mitre/butt corner treatment, groups), `weldment_trim`, `end_cap`, `gusset` and
+  `cut_list()` (quantities, lengths, descriptions).
 - **Drawing annotation, second set**: angular and chamfer dimensions, dimension tolerances (bilateral,
   symmetric, limit, fits), surface-finish symbols, datum features, geometric tolerances (feature control
   frames), general tables, revision rows (the sheet's revision table made on first use), hole tables,

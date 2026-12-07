@@ -5696,3 +5696,59 @@ def test_design_table_assembly(r):
     assert res["P"] == sorted([[n1, "Long", False], [n2, "Default", True]])
     assert res["A1"] == sorted([[n1, "Long", False], [n2, "Default", False]])
     assert res["A2"] == sorted([[n1, "Default", False], [n2, "Default", True]])
+
+
+# ------------------------------------------------------------------ weldments
+def test_weldment_frame_and_cut_list(r):
+    """A 400 x 300 mitred frame of ISO square tube 40 x 40 x 4 from SOLIDWORKS' profile library: its
+    volume is the tube's section area (a straight 200 mm member's volume / 0.2) times the 1.4 m centre
+    line, as mitres keep it (to 1.8e-5: 13 mm3 more on 749 cm3); the cut list has two lengths, 440 and 340 mm, two of each. An unknown
+    size is refused with the sizes listed. (Lengths are read at the document's display precision: the part
+    is in mm.)"""
+    r(NEW_PART.format(name="wbar") + "opened.append(wbar)\nfrom swpy import weldments as W\n"
+      "with wbar.sketch(wbar.planes.front) as s:\n    s.line((0, 0), (.2, 0))\n"
+      "wbar.structural_member(s, 'iso', 'square tube', '40 x 40 x 4')\narea = wbar.mass['volume'] / .2\n" +
+      "wfr = Model.new_part(units='mm')\nopened.append(wfr)\n"
+      "with wfr.sketch(wfr.planes.front) as s:\n    s.rect((0, 0), .4, .3)\n"
+      "f = wfr.structural_member(s, 'iso', 'square tube', '40 x 40 x 4')\n"
+      "cl = sorted(((i['length'], i['quantity'], i['description']) for i in wfr.cut_list()), reverse=True)\n"
+      "try:\n    wfr.structural_member(s, 'iso', 'square tube', '41 x 41')\n    err = None\nexcept ValueError as e:\n    err = str(e)\n"
+      "got = [area, wfr.mass['volume'], len(wfr.bodies()), f.GetTypeName2(), cl, err, W.profile_sizes('iso', 'square tube')]")
+    area, vol, nb, kind, cl, err, sizes = r("got")
+    assert 500e-6 < area < 576e-6                                          # 40^2 - 32^2 less the corner radii
+    assert vol == pytest.approx(area * 1.4, rel=1e-4) and nb == 4 and kind == "WeldMemberFeat"   # 1.8e-5 seen
+    assert [(round(l, 9), q) for l, q, _ in cl] == [(.44, 2), (.34, 2)]
+    assert all("40.00 X 40.00 X 4.00" in d for _, _, d in cl)
+    assert "40 x 40 x 4" in sizes and "41 x 41" in err and "40 x 40 x 4" in err
+
+
+def test_weldment_trim_caps_gusset(r):
+    """A T of two members made separately (so they overlap): trimming the upright to the crossbar
+    removes exactly its 20 mm inside it; end caps on the three open ends (2 mm inset, 5 mm thick) add
+    3 x 36 x 36 x 5 mm3; a 60 x 60 triangular gusset 5 mm thick between the crossbar's top and the
+    upright's side adds 9000 mm3; the cut list then has the caps and the gusset as items too. A body
+    in both lists is refused."""
+    r(NEW_PART.format(name="wt") + "opened.append(wt)\n"
+      "with wt.sketch(wt.planes.front) as s:\n    s.line((-.1, 0), (.1, 0))\n    s.line((0, 0), (0, .2))\n"
+      "segs = [x for x in s.feature.GetSpecificFeature2().GetSketchSegments() if not x.ConstructionGeometry]\n"
+      "for g in segs:\n    wt.structural_member([g], 'iso', 'square tube', '40 x 40 x 4')\n"
+      "v0 = wt.mass['volume']\narea = v0 / .4\n"
+      "bar = [b for b in wt.bodies() if b.GetBodyBox()[3] - b.GetBodyBox()[0] > .15][0]\n"
+      "up = [b for b in wt.bodies() if b.GetBodyBox()[4] - b.GetBodyBox()[1] > .15][0]\n"
+      "try:\n    wt.weldment_trim(bar, wt.bodies())\n    self_err = None\nexcept ValueError as e:\n    self_err = str(e)\n"
+      "wt.weldment_trim(up, bar)\nv1 = wt.mass['volume']\n"
+      "ends = [f for f in wt.faces.planar() if abs(f.GetArea() - area) < 1e-9 and max(map(abs, f.GetBox())) > .09]\n"
+      "wt.end_cap(ends, .005, offset=.002)\nv2 = wt.mass['volume']\n"
+      "top = [f for f in wt.faces.planar() if f.Normal[1] > .99 and abs(f.GetBox()[1] - .02) < 1e-6"
+      " and f.GetBox()[3] - f.GetBox()[0] > .15][0]\n"
+      "side = [f for f in wt.faces.planar() if f.Normal[0] > .99 and abs(f.GetBox()[0] - .02) < 1e-6"
+      " and f.GetBox()[4] > .15][0]\n"
+      "wt.gusset(top, side, .005, .06, .06)\nv3 = wt.mass['volume']\n"
+      "items = wt.cut_list()\n"
+      "got = [area, v0, v1, v2, v3, len(ends), sum(i['quantity'] for i in items), len(wt.bodies()), self_err]")
+    area, v0, v1, v2, v3, nends, qty, nb, self_err = r("got")
+    assert "itself" in self_err
+    assert v1 - v0 == pytest.approx(-area * .02, rel=1e-9)
+    assert nends == 3 and v2 - v1 == pytest.approx(3 * .036 * .036 * .005, rel=1e-9)
+    assert v3 - v2 == pytest.approx(.06 * .06 / 2 * .005, rel=1e-9)
+    assert qty == nb == 6                                                  # 2 members, 3 caps, 1 gusset

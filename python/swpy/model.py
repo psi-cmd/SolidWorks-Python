@@ -1293,6 +1293,35 @@ class Model:
         from swpy import motion
         return motion.motion_study(self, name, kind=kind)
 
+    def structural_member(self, path, standard, kind, size, *, corner="miter", angle=0.0, mirror=False,
+                          groups=None) -> "IFeature":
+        """Weldment structural member along a sketch or segments, from SOLIDWORKS' profile library
+        (swpy.weldments.profiles / profile_sizes): corner 'miter'/'butt1'/'butt2'/None."""
+        from swpy import weldments
+        return weldments.structural_member(self, path, standard, kind, size, corner=corner, angle=angle,
+                                           mirror=mirror, groups=groups)
+
+    def weldment_trim(self, bodies, boundary, *, gap=0.0) -> "IFeature":
+        """Weldment: trim/extend bodies to bodies or faces."""
+        from swpy import weldments
+        return weldments.trim(self, bodies, boundary, gap=gap)
+
+    def end_cap(self, faces, thickness, *, offset=0.0) -> "IFeature":
+        """Weldment: end caps on open member ends (outward, inset by offset)."""
+        from swpy import weldments
+        return weldments.end_cap(self, faces, thickness, offset=offset)
+
+    def gusset(self, face1, face2, thickness, d1, d2, *, location="middle", sides="both") -> "IFeature":
+        """Weldment: triangular gusset between two planar member faces (legs d1, d2)."""
+        from swpy import weldments
+        return weldments.gusset(self, face1, face2, thickness, d1, d2, location=location, sides=sides)
+
+    def cut_list(self) -> list:
+        """Weldment cut list: [{"name", "quantity", "length", "description", "material", "bodies",
+        "properties"}]."""
+        from swpy import weldments
+        return weldments.cut_list(self)
+
     def motion_studies(self) -> list:
         """Assembly: names of the motion studies."""
         from swpy import motion

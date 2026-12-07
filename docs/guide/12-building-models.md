@@ -617,6 +617,25 @@ Sketch coordinates inside an active drawing view are model-size and relative to 
 sheet positions; `section_view` and `detail_view` convert for you (`drawing.to_sheet(view, point)` goes
 the other way).
 
+## Weldments
+
+Structural members follow sketch lines with a profile from SOLIDWORKS' weldment profile library
+(`swpy.weldments.profiles()` lists the installed standards and kinds, `profile_sizes("iso", "square tube")`
+the sizes):
+
+```python
+frame = Model.new_part(units="mm")
+with frame.sketch(frame.planes.front) as s:
+    s.rect((0, 0), 400*mm, 300*mm)
+frame.structural_member(s, "iso", "square tube", "40 x 40 x 4")        # mitred corners
+frame.cut_list()   # [{"name": "TUBE, SQUARE 40.00 X 40.00 X 4.00<1>", "quantity": 2, "length": 0.44, ...}, ...]
+```
+
+`weldment_trim(bodies, boundary)` trims members made in separate features against each other,
+`end_cap(faces, 5*mm, offset=2*mm)` closes open ends and `gusset(face1, face2, 5*mm, 60*mm, 60*mm)` adds a
+triangular plate where two members meet. Fillet beads are not available: InsertFilletBeadFeature3 and
+InsertCosmeticWeldBead2 made nothing for the faces of two touching members.
+
 ## Holes, threads and standard parts
 
 Hole Wizard holes and cosmetic threads are sized from the standards tables SOLIDWORKS ships

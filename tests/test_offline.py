@@ -664,3 +664,27 @@ def test_drawing_arguments_rejected(call):
 
 def test_gtol_symbols_complete():
     assert {"flatness", "parallelism", "perpendicularity", "position", "total_runout"} <= set(drawing.GTOL_SYMBOLS)
+
+
+# ------------------------------------------------------------------ weldments
+from swpy import weldments  # noqa: E402
+
+
+@pytest.mark.parametrize("call", [
+    lambda: weldments.structural_member(_U, E, "iso", "pipe", "x", corner="round"),
+    lambda: weldments.structural_member(_U, E, "iso", "pipe", "x", angle=float("nan")),
+    lambda: weldments.structural_member(_U, None, "iso", "pipe", "x"),
+    lambda: weldments.structural_member(_U, [], "iso", "pipe", "x"),
+    lambda: weldments.trim(_U, [], E),
+    lambda: weldments.trim(_U, E, E, gap=-1),
+    lambda: weldments.end_cap(_U, [], .005),
+    lambda: weldments.end_cap(_U, E, 0),
+    lambda: weldments.end_cap(_U, E, .005, offset=-.001),
+    lambda: weldments.gusset(_U, E, E, .005, .06, .06, location="top"),
+    lambda: weldments.gusset(_U, E, E, .005, .06, .06, sides="left"),
+    lambda: weldments.gusset(_U, E, E, 0, .06, .06),
+    lambda: weldments.gusset(_U, None, E, .005, .06, .06),
+])
+def test_weldment_arguments_rejected(call):
+    with pytest.raises(ValueError):
+        call()

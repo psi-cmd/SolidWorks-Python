@@ -504,6 +504,20 @@ dialog is closed: disable it in Excel. A configuration made by `SetConfiguration
 (not through `set_configuration_params`, which creates it first) is a table configuration that a
 later table update offers to delete in a modal prompt.
 
+## swpy.weldments
+Structural members from SOLIDWORKS' weldment profile library (the `.sldlfp` library parts in the
+configured weldment-profile folder, sizes are their configurations; no dimensions kept here), behind
+the `Model` methods:
+
+| Member | Description |
+| --- | --- |
+| `profiles(standard=None)`, `profile_sizes(standard, kind)` | `{standard: [kinds]}` (or `{kind: path}` for one standard); sizes of a kind (`'40 x 40 x 4'`) |
+| `Model.structural_member(path, standard, kind, size, *, corner="miter", angle=0.0, mirror=False, groups=None)` | Member along a sketch (its non-construction segments) or segments; corner treatment `miter` / `butt1` / `butt2` / `None` where a group's segments meet; `groups` - several segment lists in one feature (later groups are trimmed against earlier ones). Adds the weldment feature first if missing. Unknown standards, kinds and sizes raise `ValueError` listing what is installed |
+| `Model.weldment_trim(bodies, boundary, *, gap=0.0)` | Trim/extend bodies to bodies or faces (a body in both lists is refused) |
+| `Model.end_cap(faces, thickness, *, offset=0.0)` | End caps on open member ends, outward, inset by `offset` |
+| `Model.gusset(face1, face2, thickness, d1, d2, *, location="middle", sides="both")` | Triangular gusset between two planar member faces meeting at an edge |
+| `Model.cut_list()` | Updated cut list: `[{"name", "quantity", "length" (m, at the document's display precision), "description", "material", "bodies", "properties"}]` |
+
 ## swpy.analysis
 
 Design checks on an assembly, kept apart from the API layer: the caller declares the motion groups and
