@@ -1252,7 +1252,8 @@ class Model:
 
     def motion_study(self, name=None, *, kind: str = "basic") -> "swpy.motion.MotionStudy":
         """Assembly: the motion study called name, or a new one, activated ('basic' Basic Motion,
-        'animation', 'analysis'). Add motors, set duration, calculate(), read poses(). See swpy.motion."""
+        'animation', 'analysis' - Motion Analysis, SOLIDWORKS Motion add-in). Add motors, gravity,
+        forces; set duration, calculate(), read poses() / end_state() / mate_load(). See swpy.motion."""
         from swpy import motion
         return motion.motion_study(self, name, kind=kind)
 

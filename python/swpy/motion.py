@@ -1,5 +1,5 @@
-"""Motion studies (Basic Motion or animation): motors, calculation, component poses over time.
-Used through `Model.motion_study`.
+"""Motion studies: motors, gravity, forces, calculation, component poses over time, and (Motion
+Analysis) end-of-study velocities and mate loads. Used through `Model.motion_study`.
 
     study = asm.motion_study("Spin")                 # a new study (or the existing one of that name)
     study.motor(face, 10.0)                          # rotary motor, 10 rad/s about the face's axis
@@ -9,8 +9,10 @@ Used through `Model.motion_study`.
         print(pose["time"], pose["transforms"]["rotor-1"])
     study.close()                                    # back to the Model tab (components return)
 
-The native results object (IMotionStudyResults) gives zeros for Basic Motion, and Motion Analysis
-needs the SOLIDWORKS Motion add-in: poses come from the component transforms at each time.
+Poses come from the component transforms at each output frame (Basic Motion 16, Motion Analysis 25
+frames/s). Motion Analysis (kind='analysis') needs the SOLIDWORKS Motion add-in loaded; its results
+object gives the values at the end of the study only (the native time argument is ignored) - see
+`end_state` and `mate_load`. In Basic Motion the results object reads zeros.
 """
 import math
 
@@ -19,6 +21,9 @@ from swpy.build import FeatureError
 
 KINDS = {"animation": 1, "basic": 2, "analysis": 4}     # swMotionStudyType_e
 _MODEL_TAB = "Model"
+_KIND_NAMES = {v: k for k, v in KINDS.items()}
+GRAVITY = {"x": (0, False), "-x": (0, True), "y": (1, False), "-y": (1, True), "z": (2, False), "-z": (2, True)}
+_MOTORS = ("AEMRotationalMotor", "AEMLinearMotor")
 
 
 def _manager(model):
@@ -60,7 +65,8 @@ def motion_study(model, name=None, *, kind="basic"):
             msm.ActivateMotionStudy(_MODEL_TAB)
             msm.DeleteMotionStudy(study.Name)
         raise FeatureError(f"study type {kind!r} is not available"
-                           + (" (Motion Analysis needs the SOLIDWORKS Motion add-in)" if kind == "analysis" else ""))
+                           + (" (Motion Analysis needs the SOLIDWORKS Motion add-in loaded: Tools > Add-Ins)"
+                              if kind == "analysis" else ""))
     return MotionStudy(model, msm, study)
 
 
@@ -76,9 +82,33 @@ class MotionStudy:
     def name(self):
         return self.study.Name
 
+    @property
+    def kind(self):
+        """'basic', 'animation' or 'analysis'."""
+        return _KIND_NAMES.get(self.study.StudyType, str(self.study.StudyType))
+
+    @property
+    def frame_rate(self):
+        """Output frames per second; poses snap down to frames."""
+        return self.study.GetProperties(self.study.StudyType).GetFrameRate()
+
     def _activate(self):
         if not self.study.IsActive:
             self.study.Activate()
+
+    def _create(self, data, types, what):
+        """Create a simulation feature; the new one is found by name (CreateFeature returns None or an
+        earlier feature for a study's later features, and GetMotionFeatures may miss a new study's
+        first one - the return value is the fallback)."""
+        before = {f.Name for f in (self.study.GetMotionFeatures() or [])}
+        feature = self.study.CreateFeature(data)
+        added = [f for f in (self.study.GetMotionFeatures() or [])
+                 if f.Name not in before and f.GetTypeName2() in types]
+        if added:
+            return added[-1]
+        if feature is None:
+            raise FeatureError(f"{what} failed")
+        return feature
 
     @property
     def duration(self):
@@ -95,8 +125,7 @@ class MotionStudy:
 
     def motors(self):
         """The study's motor features."""
-        return [f for f in (self.study.GetMotionFeatures() or [])
-                if f.GetTypeName2() in ("AEMRotationalMotor", "AEMLinearMotor")]
+        return [f for f in (self.study.GetMotionFeatures() or []) if f.GetTypeName2() in _MOTORS]
 
     def motor(self, face, speed=None, *, linear=False, distance=None, start=0.0, duration=None,
               amplitude=None, frequency=None, reverse=False, direction=None):
@@ -138,16 +167,43 @@ class MotionStudy:
         else:
             data.OscillatingMotor(float(amplitude), float(frequency))
         data.ReverseDirection = bool(reverse)
-        before = {f.Name for f in self.motors()}
-        feature = self.study.CreateFeature(data)
-        added = [f for f in self.motors() if f.Name not in before]
-        # For a study's later motors CreateFeature returns None or an earlier motor although it makes
-        # the new one; GetMotionFeatures may not list a new study's first motor yet
-        if added:
-            return added[-1]
-        if feature is None:
-            raise FeatureError("motor failed: the face, edge or axis must belong to a movable component")
-        return feature
+        return self._create(data, _MOTORS, "motor (the face, edge or axis must belong to a movable component)")
+
+    def gravity(self, direction="-z", strength=9.80665):
+        """Gravity along an assembly axis ('x', '-x', 'y', '-y', 'z', '-z'), strength in m/s2."""
+        if direction not in GRAVITY:
+            raise ValueError(f"unknown gravity direction {direction!r} (use {', '.join(GRAVITY)})")
+        if not (isinstance(strength, (int, float)) and math.isfinite(strength) and strength > 0):
+            raise ValueError("strength must be a positive number (m/s2)")
+        self._activate()
+        data = self.study.CreateDefinition(_c.swFeatureNameID_e.swFmAEMGravity)
+        if data is None:
+            raise FeatureError("gravity definition failed (is the study active?)")
+        data.Axis, data.ReverseDirection = GRAVITY[direction]
+        data.Strength = float(strength)
+        return self._create(data, ("AEMGravity",), "gravity")
+
+    def force(self, face, magnitude, *, torque=False, direction=None, reverse=False):
+        """Constant action-only force (N) at face along its normal or axis, or a torque (N m, torque=True)
+        about it, on the component owning face. direction: another face, edge or axis for the
+        direction; reverse flips it. Motion Analysis only."""
+        if not (isinstance(magnitude, (int, float)) and math.isfinite(magnitude) and magnitude != 0):
+            raise ValueError("magnitude must be a non-zero number")
+        if face is None:
+            raise ValueError("a force needs a face, edge or axis on a component")
+        self._activate()
+        kind = _c.swFeatureNameID_e.swFmAEMTorque if torque else _c.swFeatureNameID_e.swFmAEMLinearForce
+        data = self.study.CreateDefinition(kind)
+        if data is None:
+            raise FeatureError("force definition failed (is the study active?)")
+        data.ActionType = _c.swSimulationForceActionType_e.swSimulationForceAction_ActionOnly
+        data.ForceFunctionType = _c.swSimulationForceFunctionType_e.swSimulationForceFunction_Constant
+        data.ActionLocation = face
+        data.ActionDirection = direction if direction is not None else face
+        data.FunctionConstantValue = float(magnitude)
+        data.ReverseDirection = bool(reverse)
+        return self._create(data, ("AEMTorque",) if torque else ("AEMLinearForce",),
+                            "torque" if torque else "force")
 
     def calculate(self):
         """Run the study over its duration."""
@@ -169,13 +225,57 @@ class MotionStudy:
         if any(c is None for c in wanted):
             raise ValueError(f"no component among {list(components)}")
         self._activate()
+        fps = self.frame_rate
         out = []
         for t in times:
-            self.study.SetTime(t)                  # returns False when the time does not change
-            if abs(self.study.GetTime() - t) > 1e-9:
-                raise FeatureError(f"cannot move the study to {t} s")
-            out.append({"time": t, "transforms": {c.Name2: list(c.Transform2.ArrayData) for c in wanted}})
+            # SetTime shows the last output frame at or before t (and GetTime still says t)
+            frame = math.floor(t * fps + 1e-9) / fps
+            self.study.SetTime(frame)              # returns False when the time does not change
+            if abs(self.study.GetTime() - frame) > 1e-9:
+                raise FeatureError(f"cannot move the study to {frame} s")
+            out.append({"time": frame, "transforms": {c.Name2: list(c.Transform2.ArrayData) for c in wanted}})
         return out
+
+    def _results(self):
+        if self.kind != "analysis":
+            raise FeatureError("results need a Motion Analysis study (kind='analysis'); Basic Motion reads zeros")
+        results = self.study.GetResults(self.study.StudyType)
+        if results is None:
+            raise FeatureError("no results: calculate() first")
+        return results
+
+    def end_state(self, component):
+        """The component at the end of the study (Motion Analysis): {"position" (centre of mass, m),
+        "velocity" (m/s), "acceleration" (m/s2), "angular_velocity" (rad/s), "angular_acceleration"
+        (rad/s2), "euler_angles" (rad)}. The native results take a time but give the end values
+        whatever it is, so only the end is offered; use poses() over time."""
+        from swpy import assembly
+        if isinstance(component, str):
+            name, component = component, assembly.component(self.model, component)
+            if component is None:
+                raise ValueError(f"no component {name!r}")
+        results = self._results()
+        t = self.duration
+
+        def get(method, scale=1.0):
+            value = getattr(results, method)(t, component)
+            return None if value is None else [x * scale for x in value.ArrayData]
+        rad = math.pi / 180                        # angular results come in degrees
+        return {"position": get("GetCMPosition"), "velocity": get("GetLinearVelocity"),
+                "acceleration": get("GetLinearAcceleration"), "angular_velocity": get("GetAngularVelocity", rad),
+                "angular_acceleration": get("GetAngularAcceleration", rad),
+                "euler_angles": get("GetEulerAngles", rad)}
+
+    def mate_load(self, mate):
+        """Reaction of a mate at the end of the study (Motion Analysis): {"force" (N), "torque" (N m,
+        about the assembly origin)}, as SOLIDWORKS reports them."""
+        if mate is None or "IFeature" not in getattr(mate, "interfaces", ()):
+            raise ValueError("mate_load takes a mate feature")
+        results = self._results()
+        t = self.duration
+        force, torque = results.GetForceFromMate(t, mate), results.GetTorqueFromMate(t, mate)
+        return {"force": None if force is None else list(force.ArrayData),
+                "torque": None if torque is None else list(torque.ArrayData)}
 
     def close(self):
         """Back to the Model tab: the components return to their model positions."""

@@ -5374,18 +5374,86 @@ def test_motion_linear_motor(r):
 def test_motion_study_management(r):
     """Studies are named and found again with their motors and duration; a new study starts from the
     model positions (not another study's time); a study's later motor is returned although the native
-    CreateFeature gives None or an earlier motor for it; delete removes a study; Motion Analysis
-    without the SOLIDWORKS Motion add-in is refused and leaves no study behind; times outside the
-    duration and parts are refused."""
+    CreateFeature gives None or an earlier motor for it; delete removes a study; end-of-study results
+    of a Basic Motion study (zeros natively), times outside the duration and parts are refused."""
     r(MOTION_ASM + "st=a.motion_study('Spin')\nst.motor(cyl(c2),10.0)\nst.duration=1.0\nst.calculate()\nst.poses([0.5])\n"
       "st2=a.motion_study('Two')\nst2.motor(cyl(c2),1.0)\nm2=st2.motor(top(c2),0.01,linear=True)\n"
       "got=[a.motion_studies(),list(c2.Transform2.ArrayData)==start,len(st2.motors()),m2.GetTypeName2()]\n"
       "st2.delete()\nagain=a.motion_study('Spin')\ngot+=[a.motion_studies(),len(again.motors()),again.duration]\n"
       "errs=[]\n"
-      "for call in (lambda: a.motion_study('Fast',kind='analysis'),lambda: again.poses([1.5]),lambda: pp.motion_study()):\n"
+      "for call in (lambda: again.end_state(c2),lambda: again.poses([1.5]),lambda: pp.motion_study()):\n"
       "    try:\n        call()\n        errs.append(None)\n    except Exception as e:\n        errs.append(type(e).__name__)\n"
       "got+=[a.motion_studies(),errs]")
     got = r("got")
     assert got[:4] == [["Motion Study 1", "Spin", "Two"], True, 2, "AEMLinearMotor"]
     assert got[4:] == [["Motion Study 1", "Spin"], 1, 1.0, ["Motion Study 1", "Spin"],
                        ["FeatureError", "ValueError", "TypeError"]]
+
+
+
+ANALYSIS = ("try:\n    st=a.motion_study(kind='analysis')\n    skip=None\nexcept FeatureError as e:\n    skip=str(e)\n"
+            "m=math.pi*0.01**2*0.01*1000\n"                  # the pin: R10 x 10, density 1000 kg/m3 (no material)
+            "dz=lambda P: [(x['transforms'][c2.Name2][11]-start[11]) for x in P]\n")
+
+
+def _analysis(r, code):
+    r(MOTION_ASM + ANALYSIS + "if skip is None:\n" + "".join("    " + line + "\n" for line in code.split("\n")))
+    if r("skip") is not None:
+        pytest.skip(r("skip"))
+
+
+@pytest.mark.parametrize("direction,sign", [("-z", -1), ("z", 1)])
+def test_motion_analysis_gravity(r, direction, sign):
+    """Motion Analysis (SOLIDWORKS Motion add-in): the concentric pin slides freely along Z and falls
+    (or rises) g t2 / 2 under gravity - 196.133 mm after 0.2 s, 784.532 after 0.4. Poses snap down to
+    the 25 frames/s output (0.3 s gives the 0.28 s frame). end_state: velocity g x 0.4 and acceleration
+    g at the end, centre of mass 5 mm above the pin origin."""
+    _analysis(r, f"st.gravity({direction!r})\nst.duration=0.4\nst.calculate()\n"
+              "P=st.poses([0,0.2,0.3,0.4],[c2])\nend=st.end_state(c2)\n"
+              "got=[st.kind,st.frame_rate,[x['time'] for x in P],dz(P),end]")
+    kind, fps, times, fall, end = r("got")
+    g = 9.80665
+    assert kind == "analysis" and fps == 25 and times == pytest.approx([0, 0.2, 0.28, 0.4], abs=1e-12)
+    assert fall == pytest.approx([sign * g * t * t / 2 for t in times], abs=1e-6)
+    assert end["velocity"] == pytest.approx([0, 0, sign * g * 0.4], abs=1e-6)
+    assert end["acceleration"] == pytest.approx([0, 0, sign * g], abs=1e-6)
+    assert end["position"] == pytest.approx([0, 0, 0.025 + 0.005 + sign * g * 0.08], abs=1e-6)
+
+
+@pytest.mark.parametrize("torque", [False, True])
+def test_motion_analysis_force(r, torque):
+    """A constant 0.1 N force on the pin's top face (along its normal) moves it F t2 / 2 m: 636.62 mm
+    in 0.2 s for the 3.1416 g pin; a 1e-6 N m torque about its axis turns it T t2 / 2 I (I = m R2 / 2):
+    0.1273 rad, ending at T t / I rad/s (end_state, converted from the native degrees)."""
+    call = "st.force(cyl(c2),1e-6,torque=True)" if torque else "st.force(top(c2),0.1)"
+    _analysis(r, f"f={call}\nst.duration=0.2\nst.calculate()\nP=st.poses([0,0.2],[c2])\nend=st.end_state(c2)\n"
+              "got=[f.GetTypeName2(),dz(P)[-1],motion.rotation_about(start,P[-1]['transforms'][c2.Name2],(0,0,1)),\n"
+              "     end['angular_velocity'],m]")
+    kind, rise, turn, w, m = r("got")
+    if torque:
+        inertia = m * 0.01 ** 2 / 2
+        assert kind == "AEMTorque" and abs(rise) < 1e-9
+        assert abs(turn) == pytest.approx(1e-6 * 0.04 / (2 * inertia), rel=1e-6)
+        assert abs(w[2]) == pytest.approx(1e-6 * 0.2 / inertia, rel=1e-6) and w[2] * turn > 0
+    else:
+        assert kind == "AEMLinearForce" and rise == pytest.approx(0.1 * 0.04 / (2 * m), rel=1e-6)
+        assert turn == pytest.approx(0, abs=1e-9)
+
+
+def test_motion_analysis_mate_load_and_motor(r):
+    """Gravity along -Y on the pin held by its concentric mate: the mate carries its weight m g =
+    0.030808 N along Y, with the torque of that force at the centre of mass (z 30 mm) about the
+    assembly origin. A 10 rad/s motor in Motion Analysis: the 0.25 s pose is the 0.24 s frame (-2.4
+    rad) and end_state gives -10 rad/s about Z. mate_load needs a mate."""
+    _analysis(r, "st.gravity('-y')\nst.motor(cyl(c2),10.0)\nst.duration=0.4\nst.calculate()\n"
+              "load=st.mate_load(a.mates()[0])\nP=st.poses([0,0.25],[c2])\nend=st.end_state('motion_pin-2')\n"
+              "try:\n    st.mate_load(c2)\n    err=None\nexcept ValueError as e:\n    err=str(e)\n"
+              "got=[load,P[-1]['time'],motion.rotation_about(start,P[-1]['transforms'][c2.Name2],(0,0,1)),\n"
+              "     end['angular_velocity'],m,err]")
+    load, t, turn, w, m, err = r("got")
+    weight = m * 9.80665
+    assert [abs(v) for v in load["force"]] == pytest.approx([0, weight, 0], abs=1e-9)
+    assert [abs(v) for v in load["torque"]] == pytest.approx([weight * 0.03, 0, 0], abs=1e-9)
+    assert t == pytest.approx(0.24) and turn == pytest.approx(-2.4, abs=1e-6)
+    assert w == pytest.approx([0, 0, -10], abs=1e-5)
+    assert "mate" in err

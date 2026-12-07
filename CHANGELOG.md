@@ -33,7 +33,10 @@ All notable changes to this project are documented here. The format follows
   `motor()` (rotary or linear; constant speed, distance or oscillating), `duration`, `calculate()`,
   `poses(times, components)` from the component transforms, `close()` / `delete()`, and
   `motion.rotation_about()` (module `swpy.motion`). The motor needs its speed set through the native
-  `ConstantSpeedMotor` - without it (B31) nothing moved.
+  `ConstantSpeedMotor` - without it (B31) nothing moved. Motion Analysis (SOLIDWORKS Motion add-in loaded):
+  `gravity(direction, strength)`, `force(face, magnitude, torque=)`, `end_state(component)` (centre of
+  mass, velocities, accelerations, Euler angles at the end of the study, angular values in radians) and
+  `mate_load(mate)`; `poses()` snaps to the output frames and reports the frame time.
 - `fillet(distance2=, distance2_face=, conic_rho=, conic_radius=, curvature_continuous=)`: asymmetric,
   conic and curvature-continuous profiles.
 - `surface_trim(remove=True)` removes the picked regions instead of keeping them.

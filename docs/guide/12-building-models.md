@@ -452,8 +452,8 @@ the driving mate in error (`MateIlldefined`).
 
 **Motion studies.** `drive` poses a mechanism through its mates; a motion study runs it in time.
 `asm.motion_study(name)` returns a new study (or the existing one of that name) of kind `"basic"`
-(Basic Motion), `"animation"` or `"analysis"` (Motion Analysis, only with the SOLIDWORKS Motion
-add-in):
+(Basic Motion), `"animation"` or `"analysis"` (Motion Analysis, with the SOLIDWORKS Motion add-in
+loaded under Tools > Add-Ins):
 
 ```python
 study = asm.motion_study("Spin")
@@ -472,6 +472,23 @@ Basic Motion integrates the motion at 16 frames per second: constant speeds are 
 motors follow its own profile and vary between calculations. Positions come from the component
 transforms at each time: the native results object (`IMotionStudyResults`) gives zeros in Basic
 Motion.
+
+Motion Analysis adds physics and results:
+
+```python
+study = asm.motion_study(kind="analysis")
+study.gravity("-z")                              # 9.80665 m/s2 along -Z
+study.force(top_face, 0.1)                       # N along the face normal; torque=True for N m
+study.duration = 0.4
+study.calculate()
+study.poses([0.3])[0]["time"]                    # 0.28: the 25 frames/s output frame at or before 0.3
+study.end_state(slider)["velocity"]              # m/s at the end of the study
+study.mate_load(asm.mates()[0])                  # {"force": N, "torque": N m about the origin}
+```
+
+The native results ignore the time they are given and return the values at the end of the study, so
+`end_state` and `mate_load` report the end; over time use `poses`. Angular results come in degrees
+natively and are converted to radians. Springs are not wrapped: the API makes one that moves nothing.
 
 ### Checking a design reading
 

@@ -124,7 +124,7 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `transform_component(component, transform)` | Apply an absolute assembly-space native `IMathTransform` to a component and solve the mates (existing mates may constrain the result; a fixed or suppressed component raises `FeatureError`) |
 | `mate(a, b, kind, align, flip, distance, angle, ratio=None, pitch=None, plane=None, position="center")`, `mates()`, `component_planes(component)` | Mates (`kind="gear"` with `ratio=(teeth_a, teeth_b)`; `"screw"` / `"rack_pinion"` with `pitch=` travel per revolution; `"width"` / `"slot"` with `position`, `"symmetric"` with `plane`, `"hinge"` with entity pairs, `"linear_coupler"` with `ratio`, `"universal_joint"`, `"profile_center"`, `"lock"` - see the building guide). A refused mate is removed |
 | `component_linear_pattern(...)`, `component_circular_pattern(...)`, `component_feature_pattern(components, pattern)`, `component_sketch_pattern(components, sketch, *, reference="center")`, `mirror_components(components, plane)` | Component patterns (linear with an optional second direction, circular over a total angle or by step, pattern-driven, sketch-driven) and mirrored copies; see the building guide |
-| `motion_study(name=None, *, kind="basic")` / `motion_studies()` | Assembly: the motion study called `name` or a new one, activated (`"basic"` Basic Motion, `"animation"`, `"analysis"` needs the SOLIDWORKS Motion add-in) - a `swpy.motion.MotionStudy`; the names of the studies |
+| `motion_study(name=None, *, kind="basic")` / `motion_studies()` | Assembly: the motion study called `name` or a new one, activated (`"basic"` Basic Motion, `"animation"`, `"analysis"` Motion Analysis, with the SOLIDWORKS Motion add-in loaded) - a `swpy.motion.MotionStudy`; the names of the studies |
 | `drive(driver, to=None, *, by=None, step=None, track=())` | Move a mechanism by stepping a distance or angle mate, or a temporary one between a pair of planes, to `to` or by `by`; stops at the first step the mate solver cannot meet (limits, locked rotation, a jammed chain). Returns `{"kind", "start", "value", "target", "complete", "stopped", "path"}` |
 | `bom(top_level=True)` | Bill of materials |
 | `interference(coincident=False)` | Assembly interference detection: `[{"components", "volume"}]`, largest first |
@@ -449,17 +449,23 @@ break-corner kinds to `swBreakCornerTypes_e`.
 
 ## swpy.motion
 `motion_study(model, name=None, *, kind="basic")` and `motion_studies(model)` behind the `Model`
-methods; `KINDS` maps the study kinds to `swMotionStudyType_e`.
+methods; `KINDS` maps the study kinds to `swMotionStudyType_e`, `GRAVITY` the gravity directions to
+`(swSimulationGravityAxisName_e, reversed)`.
 
 ### `class MotionStudy`
 | Member | Description |
 | --- | --- |
 | `name`, `study` | The study's name and its native `IMotionStudy` |
 | `motor(face, speed=None, *, linear=False, distance=None, start=0.0, duration=None, amplitude=None, frequency=None, reverse=False, direction=None)` | Rotary (or `linear=True`) motor on the component owning `face`: constant `speed` (rad/s, m/s), a `distance` over `duration` s from `start`, or an oscillation `amplitude` at `frequency` Hz; returns the motor feature |
+| `gravity(direction="-z", strength=9.80665)` | Gravity along `"x"`, `"-x"`, `"y"`, `"-y"`, `"z"`, `"-z"` (m/s2) |
+| `force(face, magnitude, *, torque=False, direction=None, reverse=False)` | Constant action-only force (N) along the face normal or axis, or torque (N m); Motion Analysis |
 | `motors()` | The study's motor features |
 | `duration` | Study length in s (settable) |
 | `calculate()` | Run the study |
-| `poses(times, components=None)` | `[{"time", "transforms": {name: Transform2 ArrayData}}]` at each time, for the components (default all) |
+| `kind`, `frame_rate` | `"basic"` / `"animation"` / `"analysis"`; output frames per second (16 Basic Motion, 25 Motion Analysis) |
+| `poses(times, components=None)` | `[{"time", "transforms": {name: Transform2 ArrayData}}]` at the output frame at or before each time (`"time"` is the frame's), for the components (default all) |
+| `end_state(component)` | Motion Analysis, at the end of the study: `{"position" (centre of mass), "velocity", "acceleration", "angular_velocity", "angular_acceleration", "euler_angles"}` in SI and radians |
+| `mate_load(mate)` | Motion Analysis, at the end of the study: `{"force" (N), "torque" (N m about the assembly origin)}` |
 | `close()` / `delete()` | Back to the Model tab (components return) / close and delete the study |
 
 `rotation_about(transform0, transform1, axis)` gives the signed angle (rad, -pi..pi) a component
