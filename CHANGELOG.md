@@ -29,6 +29,11 @@ All notable changes to this project are documented here. The format follows
   edges), `miter_flange`, `hem` (open, closed, tear drop, rolled), `sketched_bend` (fixed side by a
   point), `lofted_bend` (formed or bent), `convert_to_sheet_metal`, `break_corner`, `flatten` /
   `flattened`, and `export_flat_pattern` to DXF/DWG with bend lines (module `swpy.sheetmetal`).
+- **Motion studies**: `asm.motion_study(name, kind="basic" | "animation" | "analysis")` with
+  `motor()` (rotary or linear; constant speed, distance or oscillating), `duration`, `calculate()`,
+  `poses(times, components)` from the component transforms, `close()` / `delete()`, and
+  `motion.rotation_about()` (module `swpy.motion`). The motor needs its speed set through the native
+  `ConstantSpeedMotor` - without it (B31) nothing moved.
 - `fillet(distance2=, distance2_face=, conic_rho=, conic_radius=, curvature_continuous=)`: asymmetric,
   conic and curvature-continuous profiles.
 - `surface_trim(remove=True)` removes the picked regions instead of keeping them.

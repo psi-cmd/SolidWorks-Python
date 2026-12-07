@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from swpy import assembly, build, documents, geometry, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
+from swpy import assembly, build, documents, geometry, motion, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
 from swpy import swconst as c                            # noqa: E402
 
 T = c.swCustomInfoType_e
@@ -499,6 +499,47 @@ E = FakeEdge()
 def test_sheet_metal_arguments_rejected(call, error):
     with pytest.raises(error):
         call()
+
+
+# ------------------------------------------------------------------ motion studies
+_STUDY = motion.MotionStudy(Untouchable(), Untouchable(), Untouchable())
+
+
+@pytest.mark.parametrize("call", [
+    lambda: motion.motion_study(Untouchable(), kind="cosmos"),
+    lambda: motion.motion_study(Untouchable(), "Model"),
+    lambda: motion.motion_study(Untouchable(), ""),
+    lambda: _STUDY.motor(None, 1.0),
+    lambda: _STUDY.motor(E),                                         # no mode
+    lambda: _STUDY.motor(E, 1.0, distance=0.1, duration=1),          # two modes
+    lambda: _STUDY.motor(E, distance=0.1),                           # no duration
+    lambda: _STUDY.motor(E, distance=0.1, duration=1, start=-1),
+    lambda: _STUDY.motor(E, amplitude=0.1),                          # no frequency
+    lambda: _STUDY.motor(E, 1.0, duration=1),
+    lambda: _STUDY.motor(E, 0.0),
+    lambda: _STUDY.motor(E, float("nan")),
+    lambda: setattr(_STUDY, "duration", 0),
+    lambda: motion.rotation_about([1, 0, 0, 0, 1, 0, 0, 0, 1], [1, 0, 0, 0, 1, 0, 0, 0, 1], (0, 0, 0)),
+])
+def test_motion_arguments_rejected(call):
+    with pytest.raises(ValueError):
+        call()
+
+
+@pytest.mark.parametrize("angle", [0.0, 0.3, -2.0, 3.0])
+@pytest.mark.parametrize("axis", ["x", "z"])
+def test_rotation_about(angle, axis):
+    """Transform2 rows are the images of the component axes: a turn by angle about the axis from
+    any start orientation is read back with its sign."""
+    c, s = math.cos(angle), math.sin(angle)
+    turn = [[1, 0, 0], [0, c, s], [0, -s, c]] if axis == "x" else [[c, s, 0], [-s, c, 0], [0, 0, 1]]
+    c0, s0 = math.cos(0.7), math.sin(0.7)
+    start = [[c0, s0, 0], [-s0, c0, 0], [0, 0, 1]] if axis == "x" else [[1, 0, 0], [0, c0, s0], [0, -s0, c0]]
+    # a component vector v goes to v R0 at the start; turning the world about the axis: v R0 T
+    end = [[sum(start[i][k] * turn[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    flat = lambda m: [x for row in m for x in row] + [0.1, 0.2, 0.3, 1, 0, 0, 0]
+    vec = (1, 0, 0) if axis == "x" else (0, 0, 1)
+    assert motion.rotation_about(flat(start), flat(end), vec) == pytest.approx(angle, abs=1e-12)
 
 
 def test_document_unit_names():

@@ -374,6 +374,7 @@ print([m.GetTypeName2() for m in asm.mates()])
 | `mirror_components(components, plane)` | Mirrored copies (same parts) about a plane |
 | `mates()` | Mate features |
 | `drive(driver, to=None, *, by=None, step=None, track=())` | Move the mechanism by stepping a distance or angle mate, see below |
+| `motion_study(name=None, *, kind="basic")` | Motion study with motors, calculated over time, see below |
 | `component_planes(component)` | The component's Front/Top/Right planes, for plane mates |
 | `bom(top_level=True)` | `[{"path", "name", "config", "quantity"}]`, suppressed components excluded |
 | `interference(coincident=False)` | Native interference detection over the assembly (hidden bodies ignored): `[{"components": (name, name), "volume": m3}]`, largest first, one row per interfering region. `coincident=True` also reports touching faces (volume 0); tangent contact such as meshing gear flanks can appear as volume 0 either way. A volume-0 row does not prove a clean fit: at an exactly symmetric pose a real overlap can read 0, so recheck at a slightly moved position |
@@ -448,6 +449,29 @@ res["complete"], res["path"][-1]["transforms"][nut.Name2][10]  # the nut moved 4
 
 A limit mate holds the same way: `drive` on a pair past `limits=(lo, hi)` stops at the bound with
 the driving mate in error (`MateIlldefined`).
+
+**Motion studies.** `drive` poses a mechanism through its mates; a motion study runs it in time.
+`asm.motion_study(name)` returns a new study (or the existing one of that name) of kind `"basic"`
+(Basic Motion), `"animation"` or `"analysis"` (Motion Analysis, only with the SOLIDWORKS Motion
+add-in):
+
+```python
+study = asm.motion_study("Spin")
+study.motor(rotor_bore, 10.0)                    # rad/s about the face's axis; reverse=True turns back
+study.motor(slider_face, 0.01, linear=True)      # m/s along the face normal
+study.duration = 2.0
+study.calculate()
+poses = study.poses([0, 0.5, 1.0, 2.0], [rotor])
+turn = motion.rotation_about(poses[0]["transforms"]["rotor-1"], poses[-1]["transforms"]["rotor-1"], (0, 0, 1))
+study.close()                                    # Model tab: components back where they were
+```
+
+Motors also take `distance=` with `duration=` (and `start=`), or `amplitude=` with `frequency=`.
+Basic Motion integrates the motion at 16 frames per second: constant speeds are followed to about
+1e-5, a distance motor's end point too, but intermediate positions of distance and oscillating
+motors follow its own profile and vary between calculations. Positions come from the component
+transforms at each time: the native results object (`IMotionStudyResults`) gives zeros in Basic
+Motion.
 
 ### Checking a design reading
 

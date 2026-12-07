@@ -1250,6 +1250,17 @@ class Model:
         from swpy import assembly
         return assembly.drive(self, driver, to, by=by, step=step, track=track)
 
+    def motion_study(self, name=None, *, kind: str = "basic") -> "swpy.motion.MotionStudy":
+        """Assembly: the motion study called name, or a new one, activated ('basic' Basic Motion,
+        'animation', 'analysis'). Add motors, set duration, calculate(), read poses(). See swpy.motion."""
+        from swpy import motion
+        return motion.motion_study(self, name, kind=kind)
+
+    def motion_studies(self) -> list:
+        """Assembly: names of the motion studies."""
+        from swpy import motion
+        return motion.motion_studies(self)
+
     def component_linear_pattern(self, components, direction, count, spacing, *, reverse=False,
                                  direction2=None, count2=1, spacing2=0.0, reverse2=False) -> "IFeature":
         """Assembly: linear pattern of components along an edge or axis (counts include the seed)."""

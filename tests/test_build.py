@@ -5311,3 +5311,81 @@ def test_flat_pattern_export(r):
     assert set(plain) == outline
     (bend,) = set(with_bends) - outline
     assert sorted(bend[0::2]) == [0, 60] and bend[1] == bend[3] and abs(bend[1]) == pytest.approx(37 + math.pi / 2, abs=1e-4)
+
+
+# --- motion studies: motors, calculation, poses over time (B45) ---------------------------------------
+
+MOTION_ASM = ("from swpy import motion\n"
+              "pp=Model.new_part(units='mm')\nopened.append(pp)\n"
+              "with pp.sketch(pp.planes.front) as s0:\n    s0.circle((0,0),10*mm)\npp.extrude(s0,10*mm)\n"
+              "pin=pp.save(os.path.join(out,'motion_pin.SLDPRT'))\npp.close()\nopened.remove(pp)\n"
+              "a=Model.new_assembly(units='mm')\nopened.append(a)\n"
+              "c1=a.add_component(pin,(0,0,0))\nc2=a.add_component(pin,(0.05,0.02,0.03))\n"
+              "cyl=lambda c: [f for f in a.faces.radius(10*mm) if f.GetComponent()==c][0]\n"
+              "top=lambda c: max((f for f in a.faces if f.GetComponent()==c and f.GetSurface().IsPlane()),key=lambda f: f.GetBox()[5])\n"
+              "a.mate(cyl(c1),cyl(c2),'concentric')\nstart=list(c2.Transform2.ArrayData)\n")
+
+
+@pytest.mark.parametrize("call,angles", [
+    ("10.0", {0.25: -2.5, 0.5: 2 * math.pi - 5, 1.0: 4 * math.pi - 10}),
+    ("1.0,reverse=True", {0.5: 0.5, 1.0: 1.0, 2.0: 2.0}),
+    ("distance=1.0,start=0.5,duration=1.0", {0.25: 0.0, 0.5: 0.0, 2.0: -1.0}),
+    ("amplitude=0.5,frequency=1.0", {0.5: None, 1.0: 0.0, 2.0: 0.0})])
+def test_motion_rotary_motor(r, call, angles):
+    """A pin concentric with a fixed pin, driven by a rotary motor on its cylinder face in a Basic
+    Motion study (2 s): 10 rad/s turns it -2.5 rad by 0.25 s (the native sense about +Z is negative;
+    reverse turns it positive); a distance motor waits until 0.5 s and ends 1 rad on; an oscillating
+    motor is back near 0 (0.01) after each 1 s period, between 0 and -0.5 in it. In-between positions
+    of the last two vary between calculations (Basic Motion's own profile, 16 frames/s): only end
+    points are checked. Angles from the component transforms (the native results object reads 0 in Basic Motion).
+    Closing the study puts the pin back."""
+    r(MOTION_ASM + "st=a.motion_study('Spin')\n"
+      f"m=st.motor(cyl(c2),{call})\nst.duration=2.0\nst.calculate()\n"
+      f"P=st.poses({sorted(angles)!r},[c2])\n"
+      "got=[m.GetTypeName2(),[motion.rotation_about(start,x['transforms'][c2.Name2],(0,0,1)) for x in P],\n"
+      "     [x['transforms'][c2.Name2][9:12] for x in P]]\n"
+      "st.close()\nback=max(abs(x-y) for x,y in zip(start,c2.Transform2.ArrayData))")
+    kind, got, origins = r("got")
+    assert kind == "AEMRotationalMotor"
+    for t, value in zip(sorted(angles), got):
+        if angles[t] is None:
+            assert -0.5 - 1e-3 < value < -0.1
+        else:
+            tolerance = 0.02 if "amplitude" in call else 1e-4
+            assert value == pytest.approx(math.remainder(angles[t], 2 * math.pi), abs=tolerance)
+    assert all(o == pytest.approx([0, 0, 0.025], abs=1e-6) for o in origins)
+    assert r("back") < 1e-9
+
+
+def test_motion_linear_motor(r):
+    """A linear motor on the top face of the concentric pin moves it along the shared axis (the face
+    normal, +Z) at 10 mm/s: 5, 10, 20 mm after 0.5, 1, 2 s (the integrator keeps it within 2 um); the
+    pin does not turn."""
+    r(MOTION_ASM + "st=a.motion_study()\nm=st.motor(top(c2),0.01,linear=True)\nst.duration=2.0\nst.calculate()\n"
+      "P=st.poses([0,0.5,1.0,2.0],['motion_pin-2'])\n"
+      "got=[m.GetTypeName2(),[(x['transforms']['motion_pin-2'][11]-start[11])/mm for x in P],\n"
+      "     [motion.rotation_about(start,x['transforms']['motion_pin-2'],(0,0,1)) for x in P]]")
+    kind, rise, turn = r("got")
+    assert kind == "AEMLinearMotor"
+    assert rise == pytest.approx([0, 5, 10, 20], abs=2e-3)
+    assert turn == pytest.approx([0] * 4, abs=1e-9)
+
+
+def test_motion_study_management(r):
+    """Studies are named and found again with their motors and duration; a new study starts from the
+    model positions (not another study's time); a study's later motor is returned although the native
+    CreateFeature gives None or an earlier motor for it; delete removes a study; Motion Analysis
+    without the SOLIDWORKS Motion add-in is refused and leaves no study behind; times outside the
+    duration and parts are refused."""
+    r(MOTION_ASM + "st=a.motion_study('Spin')\nst.motor(cyl(c2),10.0)\nst.duration=1.0\nst.calculate()\nst.poses([0.5])\n"
+      "st2=a.motion_study('Two')\nst2.motor(cyl(c2),1.0)\nm2=st2.motor(top(c2),0.01,linear=True)\n"
+      "got=[a.motion_studies(),list(c2.Transform2.ArrayData)==start,len(st2.motors()),m2.GetTypeName2()]\n"
+      "st2.delete()\nagain=a.motion_study('Spin')\ngot+=[a.motion_studies(),len(again.motors()),again.duration]\n"
+      "errs=[]\n"
+      "for call in (lambda: a.motion_study('Fast',kind='analysis'),lambda: again.poses([1.5]),lambda: pp.motion_study()):\n"
+      "    try:\n        call()\n        errs.append(None)\n    except Exception as e:\n        errs.append(type(e).__name__)\n"
+      "got+=[a.motion_studies(),errs]")
+    got = r("got")
+    assert got[:4] == [["Motion Study 1", "Spin", "Two"], True, 2, "AEMLinearMotor"]
+    assert got[4:] == [["Motion Study 1", "Spin"], 1, 1.0, ["Motion Study 1", "Spin"],
+                       ["FeatureError", "ValueError", "TypeError"]]
