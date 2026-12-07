@@ -144,7 +144,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | D08 P1 | offset_faces / move_faces | partial | B6 | Multiple/curved faces, reference-driven end conditions, alternate protocols. |
 | D09 P1 | delete_faces | partial | B3 | Complex curved/multiple faces. |
 | D10 P0 | base_flange | done | B18, B37 | Flat-pattern lengths of K-factor, allowance, deduction, sides; open symmetric + reverse (B37). Reliefs do not apply to a lone base flange (no corners); the B3 1800 mm3 run never recurred. |
-| D13 P1 | edge/miter flange, hem, sketched/lofted bend, convert, break corner, flatten, flat-pattern DXF | done | B44 | Double hem (native call returns None), hem reverse (no effect), jog, closed corner, gusset, tab and slot not wrapped; multi-edge edge flanges measure from the inner sharp only. |
+| D13 P1 | edge/miter flange, hem, sketched/lofted bend, convert, break corner, flatten, flat-pattern DXF | done | B44 | Double hem (native call returns None), hem reverse (no effect), tab and slot not wrapped (jog, closed corner, gusset: B52); multi-edge edge flanges measure from the inner sharp only. |
 | D11 P1 | suppress | partial | B5 | Invalid config names, dependent graphs. |
 | D12 P0 | modify_feature | done | B10, B37 | Refused commits, fillet/shell/pattern data, all-configuration scope, component context (B37). |
 
@@ -202,7 +202,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | Split body | partial (B14) | Multiple/nonplanar cutters, multibody, missed cutter, save/consume variants. |
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface, parametric projected curve | blocked (C02, C03) | See C rows. |
-| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, fill patterns (curve/sketch/table B51), mold tools, jogs / closed corners / gussets (other sheet metal done, B44), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (B28, B49) | not started | Establish native availability and protocol individually. |
+| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, fill patterns (curve/sketch/table B51), mold tools (sheet metal: B44, jogs / closed corners / gussets B52), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (B28, B49) | not started | Establish native availability and protocol individually. |
 | api-reference.md | done | Every public name documented; test_docs passes (22, 2026-12-06). |
 
 ## 1. Batch log (evidence)
@@ -996,14 +996,21 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | ID | Implemented / verified | Remaining |
 | --- | --- | --- |
 | F17 | `curve_pattern`, `sketch_pattern`, `table_pattern` in swpy.build with Model wrappers. Curve: features at mark 4, the curve at mark 1, CreateDefinition(swFmCurvePattern) with D1InstanceCount, D1Spacing or D1IsEqualSpaced, D1ReverseDirection, alignment and curve method. A 6 mm hole at (-35, -25) mm on a 100 x 80 plate along the bottom edge: 4 at 20 mm gives x -35, -15, 5, 25 exactly; equal spacing of 5 spreads them from the seed to the edge's end (21.25 mm apart), not over the whole edge; 6 round a 20 mm circle are 60 degrees apart. A first probe on an edge picked by its direction alone patterned nothing (1 hole) - the copies ran off the plate. 4 at 40 mm makes 2 of the 3 copies and a reversed run none, both kept silently: the pattern's face count is checked against the seed's times the copies, and a short pattern is deleted and raises. Sketch: FeatureSketchDrivenPattern(centroid, geometry) with the sketch at mark 64: holes on the 3 points exactly. Table: coordinate system at mark 16, PointArray flat (x, y, z) triples in the coordinate system's axes (pairs were read as triples), the copies' centroid positions, the seed not listed: (0, 0, 0) and (20, 10, 0) in a system at (10, 5) give holes at (10, 5) and (30, 15); a point off the plate fails with SOLIDWORKS' "disjoint" warning. Fill (swFmFillPattern, face 16384, direction edge 1, square layout by spacing, then every property of the API example) ended the SOLIDWORKS process both times (RPC failed): not exposed. curve_pattern, sketch_and_table_patterns (+2), driven_pattern_arguments_rejected (+15). | Fill pattern, curve second direction, skip lists, vary-sketch, body patterns. |
- (not missing arguments of existing functions)
+
+### Batch 52 — sheet metal: jog, closed corner, gusset
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| D13 jog, corner, gusset | `jog`, `closed_corner`, `gusset` in swpy.sheetmetal (Model.jog, closed_corner, sheet_metal_gusset). Jog: there is no feature definition for it; ModelDoc2.InsertSheetMetalJog with the sketch and the fixed face selected returned None and made nothing with the angle in radians (every selection order tried) - it takes degrees: 90 makes a right-angle jog (type Jog). Bend radius None reads the Sheet-Metal feature's. On the 60 x 40 x 2 plate, a 5 mm jog at y = 20: 'inside' (swJogDimensionPositionInsideOffset) shifts the far faces 5 (z 0/-2 to -5/-7), 'outside' 7 (5 clear); 'overall' shifted them 4 and 6 - no clean reading, not exposed. Volume unchanged and the flat pattern 60 x 40 again in all. Closed corner: InsertSheetMetalClosedCorner with the end face to extend at mark 1 and the other flange's end face at mark 1073741824 (as in the API example; with its side face instead nothing is made), then type and gap through the definition (it is created as overlap, gap 0.2). On two 15 mm flanges leaving a 2 x 2 corner gap, gap 0.5: underlap runs the right flange to y 40 and stops the top one at x 57.5; overlap the reverse (60 / 37.5); butt ends both 0.354 = 0.5 / sqrt 2 short (0.5 across the diagonal). Overlap / underlap with 0.1 mm: SOLIDWORKS "intersects itself after bend operations" - refused, feature deleted. Sheet-metal gusset: InsertSheetMetalGussetFeature3 with the two flat faces of the bend, indent-depth dimensioning, offset from the bend's end: a flat back exactly 10 wide centred at 60 - offset; the back is the 45 degree line z = y - 30.343, exactly 5.000 (the depth) from the inner arc's midpoint; the flat pattern unchanged. The SOLIDWORKS process ended once during the probes (several documents open); after a restart all cases ran. jog (3), closed_corner (3), sheet_metal_gusset (3), sheet_metal_jog_corner_gusset_arguments_rejected (+14). | Jog 'overall' dimension, up-to-vertex/surface jog offsets, overlap ratio, open bend region, gusset profile dimensioning (legs / angle), draft and fillets, custom gusset profiles. |
+
+## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface (C02),
 parametric projected curve (C03), equation-driven sketch curves, conics, freeform
 surface, arbitrary trim loops/curved B-Rep, modeler sweep/loft/knit, ray intersections,
 solid containment, face replacement, split body/line, Hole Wizard/advanced hole
 (first set B29), thread (cosmetic, B29), Toolbox parts (B29), fill patterns (curve/sketch/table: B51), weldments (B50), mold tools, other sheet-metal
-features, advanced assembly mates/patterns, drawing annotation/BOM
+features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, drawing annotation/BOM
 (configuration management: B48). Native availability and valid call protocols
 must be established individually. Do not expand horizontally before P0 is addressed.
 
@@ -1019,6 +1026,7 @@ Batch 48: configurations and design tables (M07).
 Batch 49: drawing annotation, second set (N02).
 Batch 50: weldments (W01).
 Batch 51: curve, sketch and table patterns (F17); fill patterns crash SOLIDWORKS.
+Batch 52: sheet-metal jogs, closed corners and gussets (D13).
 
 1. Reproduce C01/C04/C05/C06 and audit direction/selection semantics first.
    Isolate C02/C03 and do not block all other completion on them.

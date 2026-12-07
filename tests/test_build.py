@@ -5818,3 +5818,80 @@ def test_sketch_and_table_patterns(r):
     assert (k1, k2) == ("SketchPattern", "TablePattern")
     assert e_off.startswith("FeatureError") and "disjoint" in e_off
     assert e_dup.startswith("ValueError") and e_2d.startswith("ValueError")
+
+
+# ------------------------------------------------------------------ sheet metal: jog, closed corner, gusset (B52)
+@pytest.mark.parametrize("dimension,angle,zs,ymax", [
+    ("inside", 90, [-7, -5, -2, 0], 36.7168), ("outside", 90, [-9, -7, -2, 0], 34.7168),
+    ("inside", 45, [-7, -5, -2, 0], 38.101)])
+def test_jog(r, dimension, angle, zs, ymax):
+    """A 5 mm jog along the line y = 20 across the 60 x 40 x 2 plate (top face z = 0, R1), the side at
+    y < 20 fixed: 'inside' shifts the far part's faces down 5 (top to -5, bottom to -7), 'outside'
+    leaves 5 clear between the parts (shift 7). The material is kept: same volume, and the flat
+    pattern is the 60 x 40 plate again; a 45 degree web takes less length than 90 degrees."""
+    r(SM_PLATE + "top=[f for f in p.faces if abs(f.Normal[2]-1)<1e-9][0]\n"
+      "with p.sketch(top) as s:\n    s.line((-5*mm,20*mm),(65*mm,20*mm))\n"
+      f"f=p.jog(s,(30*mm,10*mm,0),5*mm,math.radians({angle}),dimension={dimension!r})\n"
+      "zs=sorted({round(x.GetBox()[2]/mm,4) for x in p.faces.planar() if abs(abs(x.Normal[2])-1)<1e-9})\n"
+      "bx=box()\np.flatten()\nflat=box()\np.flatten(False)\n"
+      "got=[f.GetTypeName2(),grew(),zs,bx,flat]")
+    kind, grown, got_zs, bx, flat = r("got")
+    assert kind == "Jog" and grown == pytest.approx(0, abs=1e-3) and got_zs == zs
+    assert bx == pytest.approx([0, 0, zs[0], 60, ymax, 0], abs=1e-4)
+    assert flat == pytest.approx([0, 0, -2, 60, 40, 0], abs=1e-4)
+
+
+@pytest.mark.parametrize("kind,top_end,right_end", [
+    ("underlap", 57.5, 40), ("overlap", 60, 37.5), ("butt", 58 - .5 / math.sqrt(2), 38 - .5 / math.sqrt(2))])
+def test_closed_corner(r, kind, top_end, right_end):
+    """Edge flanges 15 high on the top and right edges leave a 2 x 2 mm gap at the corner (top flange
+    y 38..40 ending at x 58, right flange x 58..60 ending at y 38). Closing it with the top flange's
+    end face extended against the right flange's end face and a 0.5 mm gap: underlap runs the right
+    flange to y 40 and stops the top one 0.5 short of it; overlap the other way round; butt ends both
+    0.5 apart across the diagonal. An overlap with a gap too small to fold is refused by SOLIDWORKS
+    and leaves no feature."""
+    r(SM_PLATE + "p.edge_flange([top_edge(),right_edge()],15*mm,length_from='inner')\n"
+      "ends=lambda: ([x for x in p.faces.planar() if abs(x.Normal[0]-1)<1e-9 and x.GetBox()[4]>.0399 and x.GetBox()[5]>.01],\n"
+      "              [x for x in p.faces.planar() if abs(x.Normal[1]-1)<1e-9 and x.GetBox()[3]>.0599 and x.GetBox()[5]>.01])\n"
+      "a,b=ends()\na=[x for x in a if x.GetArea()<30e-6]\nb=[x for x in b if x.GetArea()<30e-6]\n"
+      "n=len(p.features())\n"
+      "try:\n    p.closed_corner(a,b,'overlap',.05*mm)\n    err=None\nexcept FeatureError as e:\n    err=str(e)\n"
+      "kept=len(p.features())-n\na,b=ends()\na=[x for x in a if x.GetArea()<30e-6]\nb=[x for x in b if x.GetArea()<30e-6]\n"
+      f"f=p.closed_corner(a,b,{kind!r},.5*mm)\n"
+      "a,b=ends()\n"
+      "got=[f.GetTypeName2(),f.GetDefinition().CornerType,err is not None,kept,"
+      " round(min(x.GetBox()[0] for x in a)/mm,4) if a else None, round(min(x.GetBox()[1] for x in b)/mm,4) if b else None]")
+    name, code, refused, kept, *_ = r("got")
+    assert name == "CornerFeat" and refused and kept == 0
+    # the end faces after closing: the top flange's (normal +x) and the right flange's (normal +y)
+    r("tops=[x for x in p.faces.planar() if abs(x.Normal[0]-1)<1e-9 and x.GetBox()[4]>.0399 and x.GetBox()[2]>.0005]\n"
+      "rights=[x for x in p.faces.planar() if abs(x.Normal[1]-1)<1e-9 and x.GetBox()[3]>.0599 and x.GetBox()[2]>.0005]\n"
+      "ends2=[sorted(round((x.GetBox()[0]+x.GetBox()[3])/2/mm,3) for x in tops), sorted(round((x.GetBox()[1]+x.GetBox()[4])/2/mm,3) for x in rights)]")
+    tops, rights = r("ends2")
+    assert top_end == pytest.approx(min(tops), abs=1e-3) and right_end == pytest.approx(min(rights), abs=1e-3)
+
+
+@pytest.mark.parametrize("back,offset", [("flat", 30), ("flat", 15), ("rounded", 30)])
+def test_sheet_metal_gusset(r, back, offset):
+    """A gusset across the bend of a 15 mm edge flange on the top edge (bend inside corner at y 38,
+    z 0, inner arc R1 about (37, 1)), 10 wide, depth 5, t 2: centred `offset` from the bend's x = 60
+    end (a flat back exactly 10 wide); its back is the 45 degree line z = y - c whose distance from the
+    inner arc's midpoint is the depth. The flat pattern keeps its size."""
+    r(SM_PLATE + "p.edge_flange(top_edge(),15*mm)\np.flatten()\nflat0=box()\np.flatten(False)\n"
+      "top=[x for x in p.faces.planar() if abs(x.Normal[2]-1)<1e-9 and abs(x.GetBox()[2])<1e-9][0]\n"
+      "inner=[x for x in p.faces.planar() if abs(x.Normal[1]+1)<1e-9 and x.GetBox()[5]>.005][0]\n"
+      f"g=p.sheet_metal_gusset(top,inner,5*mm,10*mm,2*mm,offset={offset}*mm,back={back!r})\n"
+      "bx=[x.GetBox() for x in g.GetFaces()]\n"
+      "ext=[min(b[i] for b in bx)/mm for i in range(3)]+[max(b[i] for b in bx)/mm for i in range(3,6)]\n"
+      "p.flatten()\nflat1=box()\np.flatten(False)\n"
+      "got=[g.GetTypeName2(),grew(),ext,flat0,flat1]")
+    kind, grown, ext, flat0, flat1 = r("got")
+    assert kind == "SMGusset" and grown > 0 and flat1 == flat0
+    centre = (ext[0] + ext[3]) / 2
+    assert centre == pytest.approx(60 - offset, abs=1e-3)
+    if back == "flat":
+        assert ext[3] - ext[0] == pytest.approx(10, abs=1e-3)
+    c = ext[1]                                   # the back meets the top face (z 0) at y = c
+    assert ext[5] == pytest.approx(38 - c, abs=1e-3)     # and the flange's inner face (y 38) at z = 38 - c
+    mid = (37 + math.sqrt(.5), 1 - math.sqrt(.5))
+    assert abs(mid[1] - mid[0] + c) / math.sqrt(2) == pytest.approx(5, abs=1e-3)

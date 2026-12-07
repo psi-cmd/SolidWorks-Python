@@ -90,6 +90,9 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `lofted_bend(profiles, thickness, *, formed=True, bends=4)` | Lofted bend between two open profiles on parallel planes: formed, or bent with `bends` bend lines per segment |
 | `convert_to_sheet_metal(fixed_face, thickness, bend_radius, *, bend_edges=(), gap=0.1e-3, keep_body=False)` | Turn a solid into sheet metal: `fixed_face` is the base, the faces at `bend_edges` become flanges |
 | `break_corner(edges, distance, kind="fillet")` | Fillet or `"chamfer"` sheet-metal corner edges through the thickness |
+| `jog(sketch, fixed, offset, angle=pi/2, *, dimension="inside", position="inside", flip=False, fix_projected_length=False, bend_radius=None)` | Jog along a one-line sketch on a sheet-metal face: the side away from the point `fixed` moves `offset` (`"inside"`: its faces shift by offset; `"outside"`: offset clear between the parts) through two bends of `angle`; the material is kept |
+| `closed_corner(extend, match, kind="butt", gap=0.1e-3)` | Close the corner between two flanges: end faces `extend` of one against end faces `match` of the other. `"overlap"`: the extended flange runs to the other's outer face, the other stops `gap` short; `"underlap"`: the other way round; `"butt"`: both end `gap` apart across the diagonal |
+| `sheet_metal_gusset(face1, face2, depth, width, thickness, *, offset, back="rounded")` | Formed gusset across a bend, between its two flat faces: `depth` from the bend's inner arc, `width` across, centred `offset` from the bend's end; back `"rounded"` or `"flat"` |
 | `flattened` / `flatten(flat=True)` | Whether the flat pattern shows; unsuppress the Flat-Pattern (`flat=False` folds back) |
 | `export_flat_pattern(path, *, bend_lines=True)` | Flat pattern to `.dxf` / `.dwg` (the part must be saved); returns the path |
 | `helix(sketch, pitch=None, revolutions=None, *, clockwise=True, reverse=False, start_angle=0.0, taper=0.0, outward=False, height=None, spiral=False)` | Helix or spiral: give two of `pitch` / `height` (m) and `revolutions`; angles in rad |
@@ -452,7 +455,7 @@ or `"assembly"`), `open_doc(path, *, configuration=None, read_only=False)`, `act
 
 ## swpy.sheetmetal
 The implementations behind the `Model` sheet-metal methods (`edge_flange`, `miter_flange`, `hem`,
-`sketched_bend`, `lofted_bend`, `convert_to_sheet_metal`, `break_corner`, `flattened`, `flatten`,
+`sketched_bend`, `lofted_bend`, `convert_to_sheet_metal`, `break_corner`, `jog`, `closed_corner`, `gusset` (`Model.sheet_metal_gusset`), `flattened`, `flatten`,
 `export_flat_pattern`) as functions taking the model first. `POSITIONS` maps `"inside"`,
 `"outside"`, `"bend_outside"` to `swFlangePositionTypes_e`, `LENGTH_FROM` the length references to
 `swFlangeDimTypes_e`, `HEMS` the hem kinds to `(swHemTypes_e, required arguments)`, `CORNERS` the

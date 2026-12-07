@@ -332,10 +332,19 @@ part.edge_flange([e1, e2], 15*mm, length_from="inner", position="outside")
 part.hem(edge, "open", length=6*mm, gap=1*mm)           # or "closed", "tear_drop", "rolled"
 part.sketched_bend(line_sketch, fixed=(50*mm, 20*mm, 0))   # the side holding the point stays
 part.break_corner(corner_edges, 5*mm, "chamfer")
+part.jog(line_sketch, (30*mm, 10*mm, 0), 5*mm)            # far side 5 mm down, two 90 deg bends
+part.closed_corner(top_flange_end, right_flange_end, "underlap", 0.5*mm)
+part.sheet_metal_gusset(base_face, flange_inner_face, 5*mm, 10*mm, 2*mm, offset=30*mm)
 part.flatten(); print(part.flattened); part.flatten(False)
 part.save(path); part.export_flat_pattern(path_dxf)     # outline + bend lines
 ```
 
+- **Jog, closed corner, gusset.** A jog keeps the material (same volume, the same flat pattern);
+  `dimension="inside"` shifts the moved part's faces by `offset`, `"outside"` leaves `offset` clear
+  between the parts (a shift of offset + t). A closed corner takes the end faces of the two flanges
+  across the corner gap (with a flange's side face nothing is made); an overlap whose gap is too small
+  to fold is refused by SOLIDWORKS and nothing is left. A gusset's `offset` runs from one end of the
+  bend (in the tests the end at the larger x), its depth from the bend's inner arc to the gusset's back.
 - **Length and position.** `length_from="outer"` measures to the outer virtual sharp (a 90° flange
   on a t 2 plate ends `length - t` above the face), `"inner"` to the inner one, `"tangent"` to the
   bend tangent. `position="inside"` keeps the flange's outer face on the edge, `"outside"` moves it out

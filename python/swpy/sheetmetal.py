@@ -29,6 +29,16 @@ HEMS = {"open": (_c.swHemTypes_e.swHemTypeOpen, {"length", "gap"}),
 CORNERS = {"fillet": _c.swBreakCornerTypes_e.swBreakCornerTypeFillet,
            "chamfer": _c.swBreakCornerTypes_e.swBreakCornerTypeChamfer}
 _RELIEF = _c.swSheetMetalReliefTypes_e.swSheetMetalReliefTear
+JOG_DIMENSIONS = {"inside": _c.swJogDimensionPositionType_e.swJogDimensionPositionInsideOffset,
+                  "outside": _c.swJogDimensionPositionType_e.swJogDimensionPositionOutsideOffset}
+JOG_POSITIONS = {"centerline": _c.swJogPositionType_e.swJogPositionBendCenterline,
+                 "inside": _c.swJogPositionType_e.swJogPositionMaterialInside,
+                 "outside": _c.swJogPositionType_e.swJogPositionMaterialOutside,
+                 "bend_outside": _c.swJogPositionType_e.swJogPositionBendOutside}
+CLOSED_CORNERS = {"butt": _c.swClosedCornerTypes_e.swClosedCornerTypeButt,
+                  "overlap": _c.swClosedCornerTypes_e.swClosedCornerTypeOverlap,
+                  "underlap": _c.swClosedCornerTypes_e.swClosedCornerTypeUnderlap}
+GUSSET_BACKS = {"rounded": 0, "flat": 1}            # swSheetMetalRibGussetType_e
 
 
 def _choice(value, table, what):
@@ -217,6 +227,12 @@ def sketched_bend(model, sketch, fixed, angle=math.pi / 2, *, position="inside",
     data.ReverseDirection = bool(reverse)
     _marked(doc, sketch, 0, False)
     # the fixed side is where the face is picked (SetFixedFace is ignored)
+    _pick_fixed(doc, fixed, "sketched bend")
+    return _check(fm.CreateFeature(data), "sketched bend")
+
+
+def _pick_fixed(doc, fixed, what):
+    """Add the face at point `fixed` to the selection: the side of a bend line that stays put."""
     x, y, z = map(float, fixed)
     sm = doc.SelectionManager
     picked = doc.Extension.SelectByID2("", "FACE", x, y, z, True, 0, None, 0)
@@ -224,8 +240,42 @@ def sketched_bend(model, sketch, fixed, angle=math.pi / 2, *, position="inside",
     on = face is not None and math.dist(face.GetClosestPointOn(x, y, z)[:3], (x, y, z)) < 1e-7
     if not on:      # SelectByID2 picks the face a ray through the point hits, also off the face
         doc.ClearSelection2(True)
-        raise FeatureError(f"sketched bend failed: the fixed point {tuple(fixed)} is not on a face")
-    return _check(fm.CreateFeature(data), "sketched bend")
+        raise FeatureError(f"{what} failed: the fixed point {tuple(fixed)} is not on a face")
+
+
+def _default_radius(model):
+    sheet = [f for f in model.features() if f.GetTypeName2() == "SheetMetal"]
+    if not sheet:
+        raise FeatureError("not a sheet-metal part (no Sheet-Metal feature)")
+    return sheet[0].GetDefinition().BendRadius
+
+
+def jog(model, sketch, fixed, offset, angle=math.pi / 2, *, dimension="inside", position="inside",
+        flip=False, fix_projected_length=False, bend_radius=None):
+    """Jog: two bends along the one line of a sketch on a sheet-metal face, the side away from the
+    point `fixed` (x, y, z, on the face) moved `offset` off the face. dimension: 'inside' (the moved
+    part's faces shift by offset) or 'outside' (offset is the clear distance between the two parts,
+    so they shift offset + thickness). angle: of the jog's web; position: where the first bend sits
+    about the line ('inside', 'outside', 'bend_outside', 'centerline'); flip jogs the other way;
+    fix_projected_length keeps the moved part's projected length (else the material is kept).
+    bend_radius: None = the sheet-metal default."""
+    _positive(offset=offset, bend_radius=bend_radius)
+    if not 0 < angle < math.pi:
+        raise ValueError("angle must be in (0, pi)")
+    dim = _choice(dimension, JOG_DIMENSIONS, "jog dimension")
+    pos = _choice(position, JOG_POSITIONS, "jog position")
+    if len(fixed) != 3:
+        raise ValueError("fixed is a point (x, y, z) on the face that stays")
+    radius = _default_radius(model) if bend_radius is None else bend_radius
+    doc = model.doc
+    _marked(doc, sketch, 0, False)
+    _pick_fixed(doc, fixed, "jog")
+    before = _names(model)
+    # this call takes the angle in degrees (1.57 made nothing, 90 a right-angle jog; verified)
+    doc.InsertSheetMetalJog(math.degrees(angle), float(radius), float(offset), bool(flip),
+                            bool(fix_projected_length), dim, pos)
+    doc.ClearSelection2(True)
+    return _added(model, before, "Jog", "jog")
 
 
 def lofted_bend(model, profiles, thickness, *, formed=True, bends=4):
@@ -274,6 +324,56 @@ def break_corner(model, edges, distance, kind="fillet"):
     before = _names(model)
     doc.InsertSheetMetalBreakCorner(code, distance)
     return _added(model, before, "BreakCorner", f"break corner ({kind})")
+
+
+def closed_corner(model, extend, match, kind="butt", gap=0.1e-3):
+    """Close the corner between two flanges: the end face(s) `extend` of one flange and the end
+    face(s) `match` of the other (the faces across the corner gap). kind: 'overlap' (the extended
+    flange runs over the other's end to its outer face, the other stops `gap` short), 'underlap'
+    (the other way round) or 'butt' (both end `gap` apart across the corner's diagonal)."""
+    code = _choice(kind, CLOSED_CORNERS, "closed corner kind")
+    _positive(gap=gap)
+    extend, match = _as_list(extend), _as_list(match)
+    if not extend or not match or any(f is None for f in extend + match):
+        raise ValueError("give the end faces to extend and the end faces to match")
+    from swpy.build import modify_feature
+    doc = model.doc
+    _marked(doc, extend, 1, False)
+    _marked(doc, match, 1073741824)     # the mark the API example gives the faces to match
+    before = _names(model)
+    doc.InsertSheetMetalClosedCorner()
+    doc.ClearSelection2(True)
+    feature = _added(model, before, "CornerFeat", "closed corner")
+
+    def settle(data):
+        data.CornerType = code
+        data.GapDistance = float(gap)
+    try:
+        modify_feature(model, feature, settle)
+    except FeatureError:
+        _delete_feature(doc, feature)
+        raise
+    return feature
+
+
+def gusset(model, face1, face2, depth, width, thickness, *, offset, back="rounded"):
+    """Sheet-metal gusset (a formed rib across a bend) between the two flat faces of the bend:
+    `depth` pressed into the bend's inside corner, `width` across, `thickness` of the formed sheet,
+    its centre `offset` from the end of the bend. back: 'rounded' or 'flat'."""
+    _positive(depth=depth, width=width, thickness=thickness)
+    if not offset >= 0:
+        raise ValueError("offset must be >= 0")
+    code = _choice(back, GUSSET_BACKS, "gusset back")
+    if face1 is None or face2 is None:
+        raise ValueError("give the two flat faces of the bend")
+    doc = model.doc
+    _marked(doc, [face1, face2], 0, False)
+    f = doc.FeatureManager.InsertSheetMetalGussetFeature3(
+        True, float(offset), False, _c.swSheetMetalGussetProfileDimType_e.swSheetMetalGussetProfileDimType_IndentDepth,
+        float(depth), 0.0, False, 0.0, 0.0, False, float(width), float(thickness), False, 0.0, False, 0.0,
+        False, 0.0, code, False, 0.0, False, False, False)
+    doc.ClearSelection2(True)
+    return _check(f, "sheet-metal gusset", hint="select the two flat faces either side of one bend")
 
 
 # ---------------------------------------------------------------- flat pattern

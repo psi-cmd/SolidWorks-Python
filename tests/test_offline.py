@@ -711,3 +711,25 @@ def test_weldment_arguments_rejected(call):
 def test_driven_pattern_arguments_rejected(call):
     with pytest.raises(ValueError):
         call()
+
+
+# ------------------------------------------------------------------ sheet metal: jog, closed corner, gusset
+@pytest.mark.parametrize("call", [
+    lambda: sheetmetal.jog(_U, E, (0, 0, 0), 0),
+    lambda: sheetmetal.jog(_U, E, (0, 0, 0), .005, math.pi),
+    lambda: sheetmetal.jog(_U, E, (0, 0, 0), .005, dimension="overall"),
+    lambda: sheetmetal.jog(_U, E, (0, 0, 0), .005, position="middle"),
+    lambda: sheetmetal.jog(_U, E, (0, 0), .005),
+    lambda: sheetmetal.jog(_U, E, (0, 0, 0), .005, bend_radius=0),
+    lambda: sheetmetal.closed_corner(_U, E, E, "mitre"),
+    lambda: sheetmetal.closed_corner(_U, E, E, gap=0),
+    lambda: sheetmetal.closed_corner(_U, [], E),
+    lambda: sheetmetal.closed_corner(_U, E, None),
+    lambda: sheetmetal.gusset(_U, E, E, 0, .01, .002, offset=.03),
+    lambda: sheetmetal.gusset(_U, E, E, .005, .01, .002, offset=-.001),
+    lambda: sheetmetal.gusset(_U, E, E, .005, .01, .002, offset=.03, back="square"),
+    lambda: sheetmetal.gusset(_U, None, E, .005, .01, .002, offset=.03),
+])
+def test_sheet_metal_jog_corner_gusset_arguments_rejected(call):
+    with pytest.raises(ValueError):
+        call()

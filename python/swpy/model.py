@@ -989,6 +989,29 @@ class Model:
         from swpy import sheetmetal
         return sheetmetal.break_corner(self, edges, distance, kind)
 
+    def jog(self, sketch, fixed, offset: float, angle: float = math.pi / 2, *, dimension: str = "inside",
+            position: str = "inside", flip: bool = False, fix_projected_length: bool = False,
+            bend_radius=None) -> "IFeature":
+        """Jog along a one-line sketch on a sheet-metal face: the side away from the point `fixed`
+        moves `offset` ('inside': its faces shift by offset; 'outside': offset clear between the
+        parts) through two bends of `angle`."""
+        from swpy import sheetmetal
+        return sheetmetal.jog(self, sketch, fixed, offset, angle, dimension=dimension, position=position,
+                              flip=flip, fix_projected_length=fix_projected_length, bend_radius=bend_radius)
+
+    def closed_corner(self, extend, match, kind: str = "butt", gap: float = 0.1e-3) -> "IFeature":
+        """Close a flange corner: end faces `extend` of one flange against end faces `match` of the
+        other; kind 'butt', 'overlap' or 'underlap', `gap` between them."""
+        from swpy import sheetmetal
+        return sheetmetal.closed_corner(self, extend, match, kind, gap)
+
+    def sheet_metal_gusset(self, face1, face2, depth: float, width: float, thickness: float, *,
+                           offset: float, back: str = "rounded") -> "IFeature":
+        """Formed gusset across a bend (between its two flat faces): `depth` into the bend's inside
+        corner, `width` across, centre `offset` from the bend's end; back 'rounded' or 'flat'."""
+        from swpy import sheetmetal
+        return sheetmetal.gusset(self, face1, face2, depth, width, thickness, offset=offset, back=back)
+
     @property
     def flattened(self) -> bool:
         """True when the sheet-metal part shows its flat pattern."""
