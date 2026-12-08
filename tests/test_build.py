@@ -6086,3 +6086,54 @@ def test_boundary_surface(r):
         assert sum(pts, []) == pytest.approx(sum(map(list, sorted(corners + [M, mid_cd])), []), abs=1e-9)
         assert free == pytest.approx(math.dist(A, M) + math.dist(M, B) + math.dist(C, D) + side, abs=1e-9)
     assert [row[2] for row in r("rows")] == pytest.approx([row[2] for row in r("reopened")], rel=1e-12)
+
+
+def test_boundary_surface_curves_trim_rebuild(r):
+    """Three straight curves in direction 1 (the middle one lifted 5 mm) between two splines through
+    their ends: every curve lies on the surface. Direction-1 lines running 10 mm past both
+    direction-2 lines: untrimmed, the surface reaches the line ends; with trim it is exactly the
+    bilinear patch over A B C D. A ruled surface between a line on Front Plane and one 20 mm over on
+    Plane1 (30 mm off): moving Plane1 to 40 mm rebuilds it to the new plane strip, 40 x hypot(20, 40)."""
+    r("bp = Model.new_part(units='mm')\nopened.append(bp)\n"
+      "def sk(a_, b_):\n"
+      "    with bp.sketch3d() as s:\n"
+      "        s.line(a_, b_)\n"
+      "    return s\n"
+      "def spline(pts):\n"
+      "    with bp.sketch3d() as s:\n"
+      "        s.spline(pts)\n"
+      "    return s\n"
+      "def on(f, q): return min(math.dist(fc.GetClosestPointOn(*q)[:3], q) for fc in f.GetFaces())\n"
+      "def free(f):\n"
+      "    edges = [e for fc in f.GetFaces() for e in fc.GetEdges()]\n"
+      "    fr = [e for e in edges if sum(x == e for x in edges) == 1]\n"
+      "    return sorted({tuple(round(x, 9) for x in v.GetPoint()[:3]) for e in fr for v in (e.GetStartVertex(), e.GetEndVertex())})\n"
+      "def area(f): return sum(fc.GetArea() for fc in f.GetFaces())\n"
+      "lines = [sk((0, y, z), (.04, y, z)) for y, z in ((0, 0), (.015, .005), (.03, 0))]\n"
+      "sides = [spline([(x, 0, 0), (x, .015, .005), (x, .03, 0)]) for x in (0., .04)]\n"
+      "f3 = bp.boundary_surface(lines, sides)\n"
+      "three = [f3.GetTypeName2(), max(on(f3, (x, y, z)) for x in (.005, .02, .035) for y, z in ((0, 0), (.015, .005), (.03, 0))), free(f3)]\n"
+      "long = [sk((-.01, 0, 0), (.05, 0, 0)), sk((-.01, .03, -.0025), (.05, .03, .0125))]\n"
+      "ends = [sk((0, 0, 0), (0, .03, 0)), sk((.04, 0, 0), (.04, .03, .01))]\n"
+      "fu = bp.boundary_surface(long, ends)\nft = bp.boundary_surface(long, ends, trim=True)\n"
+      "trims = [[f.GetTypeName2(), area(f), free(f)] for f in (fu, ft)]\n"
+      "pl = bp.offset_plane(bp.planes.front, .03)\n"
+      "with bp.sketch(bp.planes.front) as s1:\n    s1.line((0, 0), (.04, 0))\n"
+      "with bp.sketch(pl) as s2:\n    s2.line((0, .02), (.04, .02))\n"
+      "fr = bp.boundary_surface([s1, s2])\nname = fr.Name\nedit = [area(fr), free(fr)]\n"
+      "bp.doc.Parameter('D1@' + pl.Name).SystemValue = .04\nassert bp.doc.ForceRebuild3(False)\n"
+      "fr = bp.doc.FeatureByName(name)\nedit += [area(fr), free(fr), fr.GetErrorCode2(False)[0]]")
+    kind, gap, pts = r("three")
+    assert kind == "NetBlend" and gap < 1e-9
+    assert sum(pts, []) == pytest.approx([0, 0, 0, 0, .03, 0, .04, 0, 0, .04, .03, 0], abs=1e-9)
+    (ku, au, pu), (kt, at, pt) = r("trims")
+    assert ku == kt == "NetBlend"
+    assert sum(pu, []) == pytest.approx([-.01, 0, 0, -.01, .03, -.0025, .05, 0, 0, .05, .03, .0125], abs=1e-9)
+    assert sum(pt, []) == pytest.approx([0, 0, 0, 0, .03, 0, .04, 0, 0, .04, .03, .01], abs=1e-9)
+    assert at == pytest.approx(_bilinear_area((0, 0, 0), (.04, 0, 0), (0, .03, 0), (.04, .03, .01)), rel=1e-6)
+    assert au > at
+    a30, p30, a40, p40, err = r("edit")
+    assert a30 == pytest.approx(.04 * math.hypot(.02, .03), rel=1e-9)
+    assert a40 == pytest.approx(.04 * math.hypot(.02, .04), rel=1e-9) and err == 0
+    assert sum(p30, []) == pytest.approx([0, 0, 0, 0, .02, .03, .04, 0, 0, .04, .02, .03], abs=1e-9)
+    assert sum(p40, []) == pytest.approx([0, 0, 0, 0, .02, .04, .04, 0, 0, .04, .02, .04], abs=1e-9)

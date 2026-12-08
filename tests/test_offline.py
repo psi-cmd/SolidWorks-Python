@@ -808,3 +808,8 @@ def test_boundary_surface_arguments_rejected(d1, d2):
     with pytest.raises(ValueError):
         build.boundary_surface(Untouchable(), d1, d2)
 
+
+def test_boundary_surface_trim_needs_direction2():
+    with pytest.raises(ValueError):
+        build.boundary_surface(Untouchable(), [_Feat(), _Feat()], trim=True)
+

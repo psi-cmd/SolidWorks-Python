@@ -1100,11 +1100,12 @@ class Model:
         from swpy import build
         return build.surface_loft(self, profiles, guides=guides, closed=closed, start_normal=start_normal, end_normal=end_normal)
 
-    def boundary_surface(self, direction1, direction2=None) -> "IFeature":
+    def boundary_surface(self, direction1, direction2=None, *, trim=False) -> "IFeature":
         """Boundary surface through curves in one or two directions: whole sketches, model edges, and at
-        most one curve given as a list of sketch segments (see swpy.build.boundary_surface)."""
+        most one curve given as a list of sketch segments; trim cuts direction-1 curves at the outer
+        direction-2 curves (see swpy.build.boundary_surface)."""
         from swpy import build
-        return build.boundary_surface(self, direction1, direction2)
+        return build.boundary_surface(self, direction1, direction2, trim=trim)
 
     def surface_offset(self, surfaces, distance, *, reverse=False) -> "IFeature":
         """Offset faces/surface features by distance in metres; reverse flips the side."""

@@ -1298,15 +1298,22 @@ def _boundary_curves(curves, which):
     return out
 
 
-def boundary_surface(model, direction1, direction2=None):
+def boundary_surface(model, direction1, direction2=None, *, trim=False):
     """Boundary surface (InsertNetBlend2) through curves in one or two directions.
 
     A curve is a whole sketch (an open contour), a model edge, or a list of sketch segments forming
     one curve. At most one curve may be given as segments: they are grouped as one selection object
     (SELOBJGROUP), and SOLIDWORKS 2026 crashes when a second group is made in the same selection;
     bare segments given without a group make InsertNetBlend2 recurse in the selection manager until
-    SOLIDWORKS dies (R5). The surface is made with no tangency conditions. InsertNetBlend2 returns
-    None even when it succeeds, so the new feature is taken from the end of the tree.
+    SOLIDWORKS dies (R5). Model edges cannot be chained into one curve: SELOBJGROUP refuses edges.
+    Any number of curves per direction. trim cuts direction-1 curves that run past the direction-2
+    curves (TrimCurves), so the surface ends at the outer direction-2 curves.
+
+    No tangency or closed option: SetNetBlendCurveData's tangency type and length are not applied
+    (the definition reads back 0 and the surface is unchanged), SetNetBlendDirectionData's
+    BlendClosed leaves the surface open, and ModifyDefinition on a boundary surface fails and leaves
+    it without faces even when nothing is changed (debug/r5_boundary). InsertNetBlend2 returns None
+    even when it succeeds, so the new feature is taken from the end of the tree.
     """
     d1 = _boundary_curves(direction1, "direction1")
     d2 = _boundary_curves(direction2, "direction2")
@@ -1314,6 +1321,8 @@ def boundary_surface(model, direction1, direction2=None):
         raise ValueError("direction1 needs at least one curve")
     if not d2 and len(d1) < 2:
         raise ValueError("a boundary surface in one direction needs at least two curves")
+    if trim and not d2:
+        raise ValueError("trim needs direction-2 curves to trim the direction-1 curves at")
     if sum(kind == "chain" for kind, _ in d1 + d2) > 1:
         raise ValueError("at most one curve may be given as sketch segments: SOLIDWORKS crashes when a second "
                          "segment group is made (R5); give the other curves as whole sketches or edges")
@@ -1338,7 +1347,7 @@ def boundary_surface(model, direction1, direction2=None):
             for i in range(len(curves)):
                 fm.SetNetBlendCurveData(d, i, 0, 0., 1., True)
             if curves:
-                fm.SetNetBlendDirectionData(d, 32, 0, False, False)
+                fm.SetNetBlendDirectionData(d, 32, int(bool(trim) and d == 0), False, False)
         before = doc.FeatureByPositionReverse(0)
         fm.InsertNetBlend2(2, len(d1), len(d2), False, 1e-4, False, True, True, True, False, -1., -1., False, -1,
                            False, False, -1., False, -1., True, False)
