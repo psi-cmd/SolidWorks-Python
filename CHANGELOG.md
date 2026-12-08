@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Component reference geometry**: `component_plane(component, name)` / `component_axis` return a
+  component's plane (origin, normal) or axis (origin, direction) in assembly space. `component_feature`
+  returns its specific feature object. All three take the feature from the component's own part, because
+  taking it through the assembly lets SOLIDWORKS crash when the part is closed after the assembly
+  (R4: 5 of 10 runs, part side 0 of 5).
+- **Cam follower mate**: `mate(cam_face, follower, "cam")` uses native marked selections
+  with planar or vertex followers. Full periodic cylindrical cam faces are refused
+  before native creation; Split Line preserves physical geometry.
+- **Square fill pattern**: `fill_pattern` for existing features on a planar face, with a straight
+  direction edge, target spacing and margin. The native API determines the copy count.
 - **Sheet metal: jogs, closed corners, sheet-metal gussets**: `jog` (inside/outside offset, angle, bend
   position), `closed_corner` (butt, overlap, underlap with a gap) and `sheet_metal_gusset` (depth, width,
   offset along the bend, rounded or flat back).
@@ -78,6 +88,8 @@ All notable changes to this project are documented here. The format follows
   and knitting the walls to the remaining sheet.
 
 ### Fixed
+- COM proxy property assignment now checks interop metadata instead of reading the property first.
+  This avoids a native null dereference in the getter of fresh FillPatternFeatureData.
 - `Sketch.trim`, `extend`, `split` and `trim_picks(mode="entity_point")` passed model coordinates
   where SOLIDWORKS expects sketch coordinates: on the top and right planes (and faces) they trimmed
   or split the wrong portion (a whole circle instead of half). The trim/extend point must now pick

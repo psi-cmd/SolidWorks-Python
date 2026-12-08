@@ -181,7 +181,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
 | M06 P1 | new/open/activate/close, units, material, delete_features | done | B42 | Per-body material (IBody2.SetMaterialProperty returned 1 and changed nothing in a first probe), assembly component materials, custom material databases. |
 | M07 P1 | configurations: derived, info, rename, description/comment/BOM part number, parameters; design tables | done | B48 | Linked (external) design tables, InsertFamilyTableOpen (returned False for every file tried), deleting table rows, configuration-specific properties beyond $PRP, display states. |
-| F17 P1 | curve / sketch / table patterns | done | B51 | Fill pattern (the process ended twice), curve pattern second direction, skip lists, vary sketch. |
+| F17 P1 | curve / sketch / table / square fill patterns | partial | B51, R2 | Other fill layouts, instance-count mode, seed cuts, non-face boundaries; curve second direction, skip lists, vary sketch. |
 | W01 P1 | weldments: structural members, trim, end caps, gussets, cut list | done | B50 | Fillet / cosmetic weld beads (no native result), custom profiles, sub-weld folders, end-cap chamfer and inward caps, polygon gussets. |
 | A01 P1 | components / mates / bom / interference | partial | B9, B23 | Nested and lightweight/virtual components; interference bodies not returned. |
 | A02 P1 | add_component | partial | B9, B31 | Constrained transforms, first fixed occurrence. The assembly is active again after insertion (B31). |
@@ -202,7 +202,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | Split body | partial (B14) | Multiple/nonplanar cutters, multibody, missed cutter, save/consume variants. |
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface, parametric projected curve | blocked (C02, C03) | See C rows. |
-| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, fill patterns (curve/sketch/table B51), mold tools (sheet metal: B44, jogs / closed corners / gussets B52), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (B28, B49) | not started | Establish native availability and protocol individually. |
+| Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, other fill pattern modes (square fill recovered in R2), mold tools (sheet metal: B44, jogs / closed corners / gussets B52), advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (B28, B49) | not started | Establish native availability and protocol individually. |
 | api-reference.md | done | Every public name documented; test_docs passes (22, 2026-12-06). |
 
 ## 1. Batch log (evidence)
@@ -943,7 +943,7 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 
 | ID | Implemented / verified | Remaining |
 | --- | --- | --- |
-| A03 advanced mates | CreateMateData works for width, symmetric, hinge, slot, linear coupler, universal joint, profile center and lock (ErrorStatus 1 = no error). Width takes TabSelection / WidthSelection arrays; hinge EntitiesToMate is indexed by swHingeMateEntityType_e (concentric, coincident pairs); the linear coupler takes MateEntity1/2 singly. Found: profile center's FlipDimension=False offsets the second part into the first (now distance is a gap, flip overlaps); the linear coupler's Reverse is stored and read back, also after ModifyDefinition, but never changes the motion (flip refused). Cam follower: CreateMate with a plane or cylinder follower and AddMate5 with a selected cam face all crashed SOLIDWORKS (RPC failure, three restarts) - not exposed. Path: CreateMateData returns None - not exposed. width_mate (5): centred -10..10 in a 30 mm groove, free keeps the 3 mm offset, 2 mm from either end, 25 % of the 10 mm travel; slot_mate (5): centre 0, free 10, 5 mm from the +x end (15, flip -15), 25 % from the +x end (10); symmetric_hinge_lock: mirrored faces at x +-20, hinge axes and faces aligned, a locked block refuses a moving distance mate (OverDefinedAssembly); profile_center (3): touching, 3 mm gap, 3 mm overlap with flip; linear_coupler (2): 10 mm drive moves the other 20 / 5 mm; universal_joint: 30 degrees in, 30 out, no mate errors. | Cam, path, hinge angle limits. |
+| A03 advanced mates | CreateMateData works for width, symmetric, hinge, slot, linear coupler, universal joint, profile center and lock (ErrorStatus 1 = no error). Width takes TabSelection / WidthSelection arrays; hinge EntitiesToMate is indexed by swHingeMateEntityType_e (concentric, coincident pairs); the linear coupler takes MateEntity1/2 singly. Found: profile center's FlipDimension=False offsets the second part into the first (now distance is a gap, flip overlaps); the linear coupler's Reverse is stored and read back, also after ModifyDefinition, but never changes the motion (flip refused). Cam follower: original B43 probes crashed (RPC failure, three restarts); R3 follow-up recovers the marked-selection path on multi-face cam contours (see below). Path: CreateMateData returns None - not exposed. width_mate (5): centred -10..10 in a 30 mm groove, free keeps the 3 mm offset, 2 mm from either end, 25 % of the 10 mm travel; slot_mate (5): centre 0, free 10, 5 mm from the +x end (15, flip -15), 25 % from the +x end (10); symmetric_hinge_lock: mirrored faces at x +-20, hinge axes and faces aligned, a locked block refuses a moving distance mate (OverDefinedAssembly); profile_center (3): touching, 3 mm gap, 3 mm overlap with flip; linear_coupler (2): 10 mm drive moves the other 20 / 5 mm; universal_joint: 30 degrees in, 30 out, no mate errors. | Unsplit periodic cam faces (native crash), roller followers, other unverified cam contours, path, hinge angle limits. |
 | A07 | Found: the local pattern data ignore D1Axis / SeedComponentArray / Axis assignments (CreateFeature returned None); they take references from the selection, marks as in the API help examples (components 1, direction / axis / pattern feature 2, direction 2 4, sketch 16). swpy's _select could not select components (IComponent2.Select4 takes three arguments) - fixed. The circular pattern's EqualSpacing always spreads over 360 degrees whatever Spacing says - a partial total is passed as its step. component_linear_pattern (2): 3 x 25 mm; 2 x 2 with a 30 mm second direction; component_circular_pattern (3): full circle 90 degrees apart, 180 degrees total 60 apart, 30 degree steps; component_feature_sketch_mirror: pins copied onto three patterned holes, blocks centred on two sketch points, a block mirrored to x -40..-20. Existing assembly tests (31 chained, 26 others) pass with the selection fix. | Curve / chain patterns, opposite-hand mirror. |
 
 ### Batch 44 — rt56 (tier 2: sheet metal)
@@ -1193,3 +1193,47 @@ mistaken for fully audited complete features.
 | A04 P2 | create_drawing/add_view / Create1stAngleViews2/Create3rdAngleViews2/CreateDrawViewFromModelView3 | Existing drawing view/PDF tests. T: first-angle, named views, multiple sheets, unsaved model. G: sheet size/template config, view scale/config/orientation and derived views (section/detail/projection as separate operations). |
 | A05 P2 | sheets/views | T: multiple sheets, active sheet, empty/hidden views and traversal order. G: explicit sheet creation/activation separate. |
 | A06 P1 | save/export / Save3, Extension.SaveAs, PDF SetSheets | Existing saved model/export/PDF tests. T: selected/current sheet, non-PDF formats advertised in docstring, warnings, errors and paths. G: selected PDF sheets, export data/options, referenced-document and format-specific options; do not advertise unverified export formats as regression-tested. |
+
+### R2 follow-up (2026-12-07)
+
+The reconstructed fill pattern case crashed before CreateFeature: the proxy's hasattr
+called FeaturesToPatternType's native getter, which dereferenced a NULL object
+(sldapiu.dll RVA 0x497267). Typed setters succeeded with the same selection marks
+4/16384/1. The generic COM setter now uses cached writable interop metadata.
+Square fill of an existing hole on a planar plate is exposed as fill_pattern.
+The independent native probe verified 12 holes at the exact grid positions, volume,
+forced rebuild and save/reopen. Historical B51 crashes have no dumps; their precise
+origin is not proven. See debug/sw_crashes/work/R2_ROOT_CAUSE.md for the evidence.
+Other fill layouts and selection combinations are not verified.
+
+### R3 follow-up (2026-12-07)
+
+`mate(cam_face, follower, "cam")` uses CreateMateData / marked selections 1/8 /
+CreateMate. R3 traced the crash to invalid native geometry references for a
+single full periodic cylindrical cam. Split Line preserves geometry and removes
+the failure in the eccentric-cylinder fixture. The public wrapper rejects a
+full cylindrical face before entering native mate creation, and does not alter
+the part. Independent native probes verified the official vertex-follower
+sample, stadium cam, and a split eccentric cylinder with a planar follower.
+The latter two followed the analytical displacement over 90 degrees.
+Roller followers and arbitrary contour validity are not established.
+See debug/sw_crashes/work/R3_ROOT_CAUSE.md.
+
+### R4 follow-up (2026-12-07)
+
+R4 involves taking a component's reference plane through the assembly
+(GetSpecificFeature2 on the component feature), then closing the assembly and then the part,
+with the part open in its own window. SOLIDWORKS died on the part close in 5 of 10 runs.
+Taking the same plane from the component's own part document crashed 0 of 5 times;
+taking nothing crashed 0 of 3. A garbage collection before each close did not help (3 of 5).
+Both sides return the same wrapper object and part-space values, so the
+assembly side offers nothing the part side lacks.
+
+`component_feature`, `component_plane` and `component_axis` (swpy.assembly, Model)
+always take the feature from the component's part and map it with the component transform
+(p' = s p R + T, row vectors).
+The live test uses three instances, one rotated Rz30 Rx45. The back face lies in Front Plane,
+the top face is 5 mm short of Plane1, and the four z edges are at the expected distances from Axis1.
+The faces' vertices are reported in part space and mapped independently by IMathUtility.
+See debug/r4_geometry/README.md.
+Raw `GetSpecificFeature2` through the assembly is still reachable and still unsafe.

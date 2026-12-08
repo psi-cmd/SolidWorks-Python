@@ -340,6 +340,9 @@ def test_gear_outline_rejects(args, kw):
     lambda m: assembly.mate(m, 1, 2, "universal_joint", flip=True),
     lambda m: assembly.mate(m, 1, 2, "hinge", limits=(0, 1)),
     lambda m: assembly.mate(m, 1, 2, "cam"),
+    lambda m: assembly.mate(m, None, 2, "cam"),
+    lambda m: assembly.mate(m, 1, 2, "cam", flip=True),
+    lambda m: assembly.mate(m, 1, 2, "cam", ratio=(1,2)),
     lambda m: assembly.component_linear_pattern(m, [1], 2, 1, .01),                  # count >= 2
     lambda m: assembly.component_linear_pattern(m, [1], 2, 3, 0),
     lambda m: assembly.component_linear_pattern(m, [1], 2, 3, .01, count2=2),        # needs direction2
@@ -699,6 +702,13 @@ def test_weldment_arguments_rejected(call):
     lambda: build.curve_pattern(_U, E, E, 3, alignment="normal"),
     lambda: build.curve_pattern(_U, E, E, 3, method="project"),
     lambda: build.curve_pattern(_U, [], E, 3),
+    lambda: build.fill_pattern(_U, [], E, E, .02),
+    lambda: build.fill_pattern(_U, E, None, E, .02),
+    lambda: build.fill_pattern(_U, E, E, None, .02),
+    lambda: build.fill_pattern(_U, E, E, E, 0),
+    lambda: build.fill_pattern(_U, E, E, E, float("inf")),
+    lambda: build.fill_pattern(_U, E, E, E, .02, margin=-.001),
+    lambda: build.fill_pattern(_U, E, E, E, .02, loop_spacing=0),
     lambda: build.sketch_pattern(_U, [], E),
     lambda: build.sketch_pattern(_U, E, None),
     lambda: build.table_pattern(_U, E, [], E),
@@ -733,3 +743,40 @@ def test_driven_pattern_arguments_rejected(call):
 def test_sheet_metal_jog_corner_gusset_arguments_rejected(call):
     with pytest.raises(ValueError):
         call()
+
+
+# ------------------------------------------------------------------ component features (R4)
+from swpy import assembly as _assembly  # noqa: E402
+
+
+@pytest.mark.parametrize("call", [
+    lambda: _assembly.component_feature(None, "Front Plane"),
+    lambda: _assembly.component_feature(E, "Front Plane"),          # an edge, not a component
+    lambda: _assembly.component_plane(None, "Front Plane"),
+    lambda: _assembly.component_axis(None, "Axis1"),
+])
+def test_component_feature_arguments_rejected(call):
+    with pytest.raises(ValueError):
+        call()
+
+
+class _Xf:
+    def __init__(self, a):
+        self.ArrayData = a
+
+
+class _Comp:
+    interfaces = ("IComponent2",)
+
+    def __init__(self, a):
+        self.Transform2 = _Xf(a)
+
+
+def test_component_point_row_vector_convention():
+    """p' = s p R + T with R's rows as stored (the convention IMathUtility applies; the rotated
+    instance in debug/r4_geometry maps +z to the third row)."""
+    c = _Comp([0, 1, 0, -1, 0, 0, 0, 0, 1, .1, .2, .3, 2.0, 0, 0, 0])     # +x -> +y, +y -> -x, scale 2
+    assert _assembly.component_point(c, (1, 0, 0)) == pytest.approx((.1, 2.2, .3))
+    assert _assembly.component_point(c, (0, 1, 0)) == pytest.approx((-1.9, .2, .3))
+    assert _assembly.component_direction(c, (0, 0, 1)) == pytest.approx((0, 0, 1))
+    assert _assembly.component_direction(c, (1, 0, 0)) == pytest.approx((0, 1, 0))

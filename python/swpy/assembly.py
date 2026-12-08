@@ -34,6 +34,7 @@ ADVANCED_MATES = {                  # CreateMateData / CreateMate, see _advanced
     "universal_joint": _c.swMateType_e.swMateUNIVERSALJOINT,
     "profile_center": _c.swMateType_e.swMatePROFILECENTER,
     "lock": _c.swMateType_e.swMateLOCK,
+    "cam": _c.swMateType_e.swMateCAMFOLLOWER,
 }
 ALIGN = {
     "closest": _c.swMateAlign_e.swMateAlignCLOSEST,
@@ -425,6 +426,83 @@ def component_planes(component):
     return Planes(planes)
 
 
+def _component_part(component):
+    if component is None or "IComponent2" not in getattr(component, "interfaces", ()):
+        raise ValueError("give a component")
+    part = component.GetModelDoc2()
+    if part is None:
+        raise FeatureError(f"component {component.Name2} has no loaded model (suppressed or lightweight: "
+                           "resolve it first)")
+    return part
+
+
+def component_feature(component, name):
+    """The specific object (IRefPlane, IRefAxis, ISketch, ...) of the feature `name` of a component,
+    taken from the component's own part document. Its readings are in part space: map them into
+    the assembly with component_point / component_direction (or use component_plane /
+    component_axis).
+
+    Use this instead of GetSpecificFeature2() on a feature reached through the component
+    (component.FirstFeature() / FeatureByName): that object reads the same part-space values (one
+    object is shared by every instance and by both sides; verified with translated and rotated
+    instances), but one taken from the assembly side leaves SOLIDWORKS to crash when the part is
+    closed after the assembly (R4: 5 of 10 runs; taken from the part side 0 of 5, nothing taken 0 of
+    3; a garbage collection before closing did not help)."""
+    if not isinstance(name, str) or not name:
+        raise ValueError("give the feature's name")
+    part = _component_part(component)
+    feature = part.FeatureByName(name)
+    if feature is None:
+        raise FeatureError(f"{component.Name2} has no feature {name!r}")
+    return feature.GetSpecificFeature2()
+
+
+def _transform(component):
+    t = list(component.Transform2.ArrayData)
+    return [t[0:3], t[3:6], t[6:9]], t[9:12], t[12]
+
+
+def component_point(component, point):
+    """A part-space point of the component in assembly space (m): p R s + T, SOLIDWORKS' row-vector
+    convention for component.Transform2."""
+    r, t, s = _transform(component)
+    p = [float(v) for v in point]
+    return tuple(s * sum(p[k] * r[k][j] for k in range(3)) + t[j] for j in range(3))
+
+
+def component_direction(component, direction):
+    """A part-space direction of the component in assembly space (rotated, not moved or scaled)."""
+    r, _, _ = _transform(component)
+    d = [float(v) for v in direction]
+    return tuple(sum(d[k] * r[k][j] for k in range(3)) for j in range(3))
+
+
+def component_plane(component, name):
+    """Reference plane `name` of a component in assembly space: {"origin", "normal"} (Vec)."""
+    plane = component_feature(component, name)
+    if "IRefPlane" not in getattr(plane, "interfaces", ()):
+        raise ValueError(f"{name!r} is not a reference plane")
+    t = list(plane.Transform.ArrayData)
+    normal = [t[6], t[7], t[8]]                      # image of +z under the plane's own transform
+    from swpy.model import Vec
+    return {"origin": Vec(component_point(component, t[9:12])),
+            "normal": Vec(component_direction(component, normal))}
+
+
+def component_axis(component, name):
+    """Reference axis `name` of a component in assembly space: {"origin", "direction"} (Vec; origin
+    is the axis' start point, direction a unit vector)."""
+    axis = component_feature(component, name)
+    if "IRefAxis" not in getattr(axis, "interfaces", ()):
+        raise ValueError(f"{name!r} is not a reference axis")
+    q = list(axis.GetRefAxisParams())
+    d = [q[3] - q[0], q[4] - q[1], q[5] - q[2]]
+    n = math.sqrt(sum(x * x for x in d))
+    from swpy.model import Vec
+    return {"origin": Vec(component_point(component, q[:3])),
+            "direction": Vec(component_direction(component, [x / n for x in d]))}
+
+
 def mates(model):
     """Mate features of the assembly (inside its Mates folder), in tree order."""
     _assembly(model)
@@ -462,8 +540,9 @@ def mate(model, a, b, kind="coincident", align="closest", flip=False, distance=0
     b moves ratio=(a_travel, b_travel) as far as a (no flip: the native Reverse changes nothing). universal_joint: a and b
     the two shafts' cylindrical faces or axes. profile_center: a and b planar faces (or circular /
     rectangular edges) centred on each other, distance= apart (flip=True: overlapping), lock_rotation. lock: a and b
-    components, fixed to each other. Cam and path mates are not exposed: CreateMate and AddMate5 with
-    a cam crashed SOLIDWORKS 2026, CreateMateData gives no path mate data."""
+    components, fixed to each other. cam: a is a face of a multi-face tangent cam contour,
+    b is a planar follower face or vertex; full periodic cylinder cams must
+    be split first (native crash). Path mate data is unavailable."""
     if kind in ADVANCED_MATES:
         return _advanced_mate(model, a, b, kind, flip=flip, distance=distance, ratio=ratio, plane=plane,
                               position=position, lock_rotation=lock_rotation, align=align,
@@ -629,6 +708,8 @@ def _advanced_mate(model, a, b, kind, *, flip, distance, ratio, plane, position,
         constraint, value = _position(position, options)
         if flip and value is None:
             raise ValueError("flip applies to a distance or percent position")
+    if kind == "cam":
+        return _cam_mate(model, a, b, align)
     from swpy.com import dispatch_array
     asm = _assembly(model)
     data = asm.CreateMateData(T[kind])
@@ -678,6 +759,48 @@ def _advanced_mate(model, a, b, kind, *, flip, distance, ratio, plane, position,
     if code and not warning:
         _delete(model, feature)
         raise FeatureError(f"{kind} mate failed: {_c.swFeatureError_e.name(code) or code}")
+    return feature
+
+
+def _cam_mate(model, cam, follower, align):
+    """R3: use native marked selections, not indexed EntitiesToMate setters."""
+    if "IFace2" not in getattr(cam, "interfaces", ()):
+        raise ValueError("cam mate needs a cam face")
+    alignment = ALIGN[align]
+    # A full 360-degree cylindrical face triggers invalid native geometry references
+    # in SW 2026 SP4.1. Partial cylindrical faces of a tangent chain are supported.
+    if cam.GetSurface().IsCylinder():
+        u0, u1, v0, v1 = cam.GetUVBounds()
+        if abs(u1 - u0) >= 2 * math.pi - 1e-8:
+            raise ValueError("cam mate: full periodic cylindrical face crashes SOLIDWORKS; "
+                             "split the cam face with Split Line before creating the mate")
+    if "IFace2" in getattr(follower, "interfaces", ()):
+        surface = follower.GetSurface()
+        if not surface.IsPlane():
+            raise ValueError("cam follower face must be planar (roller followers not yet verified)")
+    elif "IVertex" not in getattr(follower, "interfaces", ()):
+        raise ValueError("cam follower must be a planar face or vertex")
+    asm = _assembly(model)
+    doc = model.doc
+    try:
+        doc.ClearSelection2(True)
+        data = asm.CreateMateData(ADVANCED_MATES["cam"])
+        if data is None:
+            raise FeatureError("cam mate: no native mate data")
+        if _select(doc, [cam], False, 1) != 1 or _select(doc, [follower], True, 8) != 1:
+            raise FeatureError("cam mate: could not select cam and follower")
+        data.MateAlignment = alignment
+        feature = asm.CreateMate(data)
+        if feature is None:
+            status = data.ErrorStatus
+            raise FeatureError(f"cam mate failed: {_MATE_ERRORS.get(status, status)}")
+    finally:
+        doc.ClearSelection2(True)
+    doc.EditRebuild3()
+    code, warning = feature.GetErrorCode2()
+    if code and not warning:
+        _delete(model, feature)
+        raise FeatureError(f"cam mate failed: {_c.swFeatureError_e.name(code) or code}")
     return feature
 
 

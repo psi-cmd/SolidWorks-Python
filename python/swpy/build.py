@@ -2372,6 +2372,49 @@ def curve_pattern(model, features, curve, count, spacing=None, *, reverse=False,
     return _pattern_made(model, feature, "curve pattern", features, count - 1)
 
 
+def fill_pattern(model, features, boundary, direction, spacing, *, margin=0., loop_spacing=None,
+                 geometry=False):
+    """Square fill pattern of existing features inside a planar face, along a linear edge.
+
+    All distances are metres. The seed is retained; SOLIDWORKS determines the instance count
+    from the boundary, seed position, spacing and margin. loop_spacing defaults to spacing.
+    """
+    features = _as_list(features)
+    if not features or any(f is None for f in features):
+        raise ValueError("give the features to pattern")
+    if boundary is None or direction is None:
+        raise ValueError("give a planar boundary face and a direction edge")
+    if not math.isfinite(spacing) or spacing <= 0:
+        raise ValueError("spacing must be positive")
+    if not math.isfinite(margin) or margin < 0:
+        raise ValueError("margin must be nonnegative")
+    loop_spacing = spacing if loop_spacing is None else loop_spacing
+    if not math.isfinite(loop_spacing) or loop_spacing <= 0:
+        raise ValueError("loop_spacing must be positive")
+    if "IFace2" not in boundary.interfaces or not boundary.GetSurface().IsPlane():
+        raise ValueError("fill pattern boundary must be a planar face")
+    if "IEdge" not in direction.interfaces or not direction.GetCurve().IsLine():
+        raise ValueError("fill pattern direction must be a straight edge")
+    doc = model.doc
+    try:
+        _marked(doc, features, 4, False)
+        _marked(doc, boundary, 16384)
+        _marked(doc, direction, 1)
+        fm = doc.FeatureManager
+        data = _check(fm.CreateDefinition(_c.swFeatureNameID_e.swFmFillPattern), "fill pattern definition")
+        data.PatternLayoutType = _c.swPatternLayoutType_e.swPatternLayoutSquare
+        data.LayoutSpacingType = _c.swPatternLayoutSpacingType_e.swPatternLayoutTargetSpacing
+        data.InstanceSpacing = float(spacing)
+        data.LoopSpacing = float(loop_spacing)
+        data.Margins = float(margin)
+        data.FeaturesToPatternType = _c.swFeaturesToPatternType_e.swFeaturesToPatternSelectedFeatures
+        data.GeometryPattern = bool(geometry)
+        feature = fm.CreateFeature(data)
+    finally:
+        doc.ClearSelection2(True)
+    return _pattern_made(model, feature, "fill pattern")
+
+
 def sketch_pattern(model, features, sketch, *, centroid=True, geometry=False):
     """Pattern features to the sketch points of a sketch: each copy's reference point lands on one. Reference point: the seed's centroid (centroid=True) or the
     seed sketch's selected point (False). A sketch point on the seed's own reference makes no extra

@@ -1238,6 +1238,14 @@ class Model:
         return build.curve_pattern(self, features, curve, count, spacing, reverse=reverse, geometry=geometry,
                                    alignment=alignment, method=method)
 
+    def fill_pattern(self, features, boundary, direction, spacing, *, margin=0.,
+                     loop_spacing=None, geometry=False) -> "IFeature":
+        """Square fill pattern of existing features on a planar face, along a straight edge.
+        Distances (spacing, margin and loop_spacing) are metres; the native API determines the count."""
+        from swpy import build
+        return build.fill_pattern(self, features, boundary, direction, spacing, margin=margin,
+                                  loop_spacing=loop_spacing, geometry=geometry)
+
     def sketch_pattern(self, features, sketch, *, centroid=True, geometry=False) -> "IFeature":
         """Pattern to the points of a sketch (the seed's centroid lands on each)."""
         from swpy import build
@@ -1312,13 +1320,30 @@ class Model:
         from swpy import assembly
         return assembly.component_planes(component)
 
+    def component_feature(self, component, name):
+        """The specific object (IRefPlane, IRefAxis, ...) of a component's feature, taken from the
+        component's part document (part-space readings). Use it instead of GetSpecificFeature2() on
+        a feature reached through the component, after which closing the part can crash SOLIDWORKS."""
+        from swpy import assembly
+        return assembly.component_feature(component, name)
+
+    def component_plane(self, component, name) -> dict:
+        """A component's reference plane in assembly space: {"origin", "normal"}."""
+        from swpy import assembly
+        return assembly.component_plane(component, name)
+
+    def component_axis(self, component, name) -> dict:
+        """A component's reference axis in assembly space: {"origin", "direction"}."""
+        from swpy import assembly
+        return assembly.component_axis(component, name)
+
     def mate(self, a, b, kind="coincident", align="closest", flip=False, distance=0.0, angle=0.0, *,
              limits=None, positioning_only=False, lock_rotation=False, ratio=None, pitch=None, plane=None,
              position="center") -> "IMate2 | None":
         """Mate two entities: coincident, concentric, parallel, perpendicular, tangent, distance, angle,
         gear (ratio=(teeth_a, teeth_b)), screw and rack_pinion (pitch=travel per revolution); width
         and slot (position=), symmetric (plane=), hinge, linear_coupler (ratio=), universal_joint,
-        profile_center and lock. See swpy.assembly.mate."""
+        profile_center, lock and cam (multi-face tangent contour). See swpy.assembly.mate."""
         from swpy import assembly
         return assembly.mate(self, a, b, kind, align, flip, distance, angle, limits=limits,
                              positioning_only=positioning_only, lock_rotation=lock_rotation, ratio=ratio,

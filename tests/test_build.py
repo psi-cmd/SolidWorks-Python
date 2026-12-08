@@ -2947,6 +2947,63 @@ def test_linear_coupler_mate(r, ratio, moves):
     assert abs(m1) == pytest.approx(.01, abs=1e-9) and m2 == pytest.approx(moves * m1, abs=1e-9)
 
 
+def test_cam_mate_motion(r):
+    """R3: a split eccentric cylinder retains geometry and drives a guided follower."""
+    r(MECH + """
+p = Model.new_part(units='mm')
+with p.sketch(p.planes.front) as s: s.circle((.005,0),.02)
+p.extrude(s,.01)
+before=p.mass['volume']
+whole=p.faces.cylindrical()[0]
+uv=list(whole.GetUVBounds())
+# Reject the dangerous input without entering native mate creation, even before an assembly exists.
+from swpy.assembly import mate as make_mate
+try:
+    make_mate(p,whole,whole,'cam')
+except ValueError as e:
+    rejected=str(e)
+else:
+    raise AssertionError('full cylinder accepted')
+with p.sketch(p.planes.top) as k: k.line((.005,-.05),(.005,.05))
+p.split_line(k,p.faces.cylindrical(),both=True)
+split_count=len(p.faces.cylindrical())
+after=p.mass['volume']
+with p.sketch(p.planes.front) as b: b.circle((0,0),.005)
+p.cut(b)
+cp=p.save(os.path.join(out,'cam_split.SLDPRT'))
+del whole,s,k,b
+p.close()
+shaft_path=mech_part('cam_shaft',[.005],depth=.01)
+follower_path=mech_part('cam_follower',[],depth=.01,rect=(.02,.01))
+a=mech_asm()
+shaft=a.add_component(shaft_path)
+c=a.add_component(cp)
+f=a.add_component(follower_path,at=(.035,0,0))
+C=a.component_planes
+a.mate(cyl(a,c,.005),cyl(a,shaft,.005),'concentric')
+a.mate(C(c).front,a.planes.front,'coincident')
+a.mate(C(f).front,a.planes.front,'coincident')
+a.mate(C(f).top,a.planes.top,'coincident')
+cam=cyl(a,c,.02)
+follower=min([face for face in a.faces if face.GetComponent()==f and face.GetSurface().IsPlane() and abs(face.Normal[0])>.99],key=lambda face:face.GetBox()[0])
+m=a.mate(cam,follower,'cam')
+rebuilt=a.doc.ForceRebuild3(False)
+driver=a.mate(C(c).right,a.planes.top,'angle',angle=math.pi/2)
+res=a.drive(driver,by=-math.pi/2,step=math.pi/12,track=[c,f])
+got=dict(type=m.GetTypeName2(),before=before,after=after,split_count=split_count,rejected=rejected,uv=uv,rebuilt=rebuilt,complete=res['complete'],path=[row['transforms'][f.Name2][9:12] for row in res['path']],errors=[v.GetErrorCode2()[0] for v in a.mates()])
+""")
+    got=r("got")
+    assert "Split Line" in got["rejected"]
+    assert got["split_count"] == 2
+    assert got["after"] == pytest.approx(got["before"], abs=1e-14)
+    assert got["type"] == "MateCamTangent"
+    assert got["rebuilt"] and got["complete"] and not any(got["errors"])
+    assert len(got["path"]) == 7
+    for i, xyz in enumerate(got["path"]):
+        assert xyz == pytest.approx([.030+.005*math.cos(i*math.pi/12),0,0], abs=1e-9)
+
+
+
 def test_universal_joint_mate(r):
     """Two pins turning in two locked rings, joined by a universal joint: turning the first 30
     degrees turns the second 30 degrees, no mate errors."""
@@ -5797,6 +5854,23 @@ def test_curve_pattern(r):
     assert extra == 0
 
 
+def test_fill_pattern(r):
+    """R2 regression: ordinary Com setters on fresh FeatureData must not invoke getters."""
+    r(DRIVEN_PLATE +
+      "p, h = plate()\n"
+      "face = max(p.faces.planar(), key=lambda f: f.GetBox()[2] if abs(f.Normal[2]) > .99 else -1)\n"
+      "direction = bottom(p)\n"
+      "before = p.mass['volume']\n"
+      "f = p.fill_pattern(h, face, direction, .02, margin=.004)\n"
+      "got = [f.GetTypeName2(), centres(p), p.mass['volume'], p.rebuild(force=True), centres(p), p.mass['volume']]")
+    kind, points, volume, rebuilt, after, rebuilt_volume = r("got")
+    expected = [[x, y] for x in (-.035, -.015, .005, .025) for y in (-.025, -.005, .015)]
+    assert kind == "APattern"
+    assert points == after == expected
+    assert volume == pytest.approx(.1 * .08 * .005 - 12 * math.pi * .003**2 * .005, abs=1e-14)
+    assert rebuilt is True and rebuilt_volume == pytest.approx(volume, abs=1e-14)
+
+
 def test_sketch_and_table_patterns(r):
     """Sketch-driven: the hole's centre lands on each of three sketch points. Table-driven: points
     (0, 0, 0) and (20, 10, 0) mm in a coordinate system at (10, 5) mm put holes at (10, 5) and
@@ -5895,3 +5969,53 @@ def test_sheet_metal_gusset(r, back, offset):
     assert ext[5] == pytest.approx(38 - c, abs=1e-3)     # and the flange's inner face (y 38) at z = 38 - c
     mid = (37 + math.sqrt(.5), 1 - math.sqrt(.5))
     assert abs(mid[1] - mid[0] + c) / math.sqrt(2) == pytest.approx(5, abs=1e-3)
+
+
+# ------------------------------------------------------------------ component features from the part side (R4)
+def test_component_plane_and_axis(r):
+    """One part (40 x 30 x 10 block from the front plane, Axis1 = Top x Right = the part's z axis,
+    Plane1 15 mm off Front Plane) in three instances: moved, moved again, and turned 30 deg about z and
+    45 deg about x. component_plane / component_axis read the feature from the part side and map it:
+    checked against the instance's own faces and edges (their vertices, which SOLIDWORKS reports in
+    part space, mapped by IMathUtility with the component transform) - each instance's back face (part z = 0) lies in its Front Plane, its top face (z = 10) 5 mm
+    short of Plane1, and its four edges along z are parallel to Axis1 at their part-space distances."""
+    r("cp = Model.new_part(units='mm')\nopened.append(cp)\n"
+      "with cp.sketch(cp.planes.front) as s:\n    s.rect((.01, .02), .04, .03)\n"
+      "cp.extrude(s, .01)\ncp.reference_axis([cp.planes.top, cp.planes.right])\n"
+      "cp.offset_plane(cp.planes.front, .015)\n"
+      "cpath = cp.save(os.path.join(out, 'cfeat.SLDPRT'))\n"
+      "ca = Model.new_assembly(units='mm')\nopened.append(ca)\n"
+      "cc = [ca.add_component(cpath), ca.add_component(cpath, (.1, .05, .02)), ca.add_component(cpath, (-.05, .08, .03))]\n"
+      "th, ph = math.radians(30), math.radians(45)\n"
+      "Rz = [[math.cos(th), -math.sin(th), 0], [math.sin(th), math.cos(th), 0], [0, 0, 1]]\n"
+      "Rx = [[1, 0, 0], [0, math.cos(ph), -math.sin(ph)], [0, math.sin(ph), math.cos(ph)]]\n"
+      "R = [[sum(Rz[i][k] * Rx[k][j] for k in range(3)) for j in range(3)] for i in range(3)]\n"
+      "cc[2].Transform2 = sw.GetMathUtility().CreateTransform([float(v) for v in sum(R, [])] + [-.05, .08, .03, 1., 0., 0., 0.])\n"
+      "ca.doc.EditRebuild3()\n"
+      "def dot(a, b): return sum(x * y for x, y in zip(a, b))\n"
+      "def cfaces(c): return [f for f in ca.faces.planar() if f.GetComponent() == c]\n"
+      "mu = sw.GetMathUtility()\n"
+      "def asm(c, q): return list(mu.CreatePoint([float(v) for v in q[:3]]).MultiplyTransform(c.Transform2).ArrayData)\n"
+      "def verts(f): return [asm(f.GetComponent(), v.GetPoint()) for e in f.GetEdges() for v in (e.GetStartVertex(), e.GetEndVertex())]\n"
+      "rows = []\n"
+      "for c in cc:\n"
+      "    fp, p1, ax = ca.component_plane(c, 'Front Plane'), ca.component_plane(c, 'Plane1'), ca.component_axis(c, 'Axis1')\n"
+      "    back = [f for f in cfaces(c) if all(abs(dot([q[i] - fp['origin'][i] for i in range(3)], fp['normal'])) < 1e-9 for q in verts(f))]\n"
+      "    top = [f for f in cfaces(c) if all(abs(dot([q[i] - p1['origin'][i] for i in range(3)], p1['normal']) + .005) < 1e-9 for q in verts(f))]\n"
+      "    zedges = []\n"
+      "    for e in {x for f in cfaces(c) for x in f.GetEdges()}:\n"
+      "        a_, b_ = asm(c, e.GetStartVertex().GetPoint()), asm(c, e.GetEndVertex().GetPoint())\n"
+      "        d = [b_[i] - a_[i] for i in range(3)]\n"
+      "        n = math.sqrt(dot(d, d))\n"
+      "        if abs(abs(dot(d, ax['direction'])) / n - 1) < 1e-9:\n"
+      "            w = [a_[i] - ax['origin'][i] for i in range(3)]\n"
+      "            t = dot(w, ax['direction'])\n"
+      "            zedges.append(round(math.dist(w, [t * x for x in ax['direction']]), 9))\n"
+      "    rows.append([len(back), len(top), abs(dot(fp['normal'], p1['normal'])), sorted(set(zedges)), len(zedges)])\n"
+      "got = rows")
+    rows = r("got")
+    # part-space distances of the z edges from the z axis: corners (-10|30, 5|35) mm
+    want = sorted({round(math.hypot(x, y), 9) for x in (-.01, .03) for y in (.005, .035)})
+    for back, top, par, dists, n in rows:
+        assert back == 1 and top == 1 and par == pytest.approx(1, abs=1e-12), rows
+        assert n == 4 and dists == pytest.approx(want, abs=1e-9)

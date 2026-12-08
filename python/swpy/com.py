@@ -9,6 +9,7 @@ auto-wrapping every result:
     doc.GetBodies2(0, True)[0].GetFaces()   # arrays become lists of Com
     doc                                # <IModelDoc2+IPartDoc 'Part1'>
 """
+from functools import lru_cache
 import clr  # noqa: F401
 import System
 from System.Runtime.InteropServices import Marshal, DispatchWrapper
@@ -137,6 +138,18 @@ def net_type(name):
         method = clr.GetClrType(library_casts(library)).GetMethod(iface)
         return method.ReturnType if method is not None else None
     return _ASM.GetType("SolidWorks.Interop.sldworks." + name)
+
+
+@lru_cache(maxsize=None)
+def _writable_properties(interface):
+    """Inspect interop metadata, never invoke a native property getter."""
+    t = net_type(interface)
+    if t is None:
+        return frozenset()
+    return frozenset(
+        p.Name for owner in (t, *t.GetInterfaces()) for p in owner.GetProperties()
+        if p.GetSetMethod() is not None and len(p.GetIndexParameters()) == 0
+    )
 
 
 def qualified_name(net_type_):
@@ -324,11 +337,11 @@ class Com:
         raise AttributeError(f"{'/'.join(self._names) or 'COM object'} has no attribute {name!r}")
 
     def __setattr__(self, name, value):
-        for view in self._all_views():
-            if hasattr(view, name):
-                setattr(view, name, unwrap(value))
+        for i, interface in enumerate(self._names):
+            if name in _writable_properties(interface):
+                setattr(self._view(i), name, unwrap(value))
                 return
-        raise AttributeError(f"{'/'.join(self._names) or 'COM object'} has no attribute {name!r}")
+        raise AttributeError(f"{'/'.join(self._names) or 'COM object'} has no writable attribute {name!r}")
 
     def __dir__(self):
         seen = set()

@@ -73,6 +73,7 @@ methods.
 | `linear_pattern(features, direction, count, spacing, reverse=False, geometry=False, *, direction2=None, count2=1, spacing2=0, reverse2=False, seed_only2=False, skip=None)` | One/two-direction feature pattern |
 | `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, symmetric=False, skip=None)` | Circular pattern by total span or increment; second direction or symmetric mirror |
 | `curve_pattern(features, curve, count, spacing=None, *, reverse=False, geometry=False, alignment="tangent", method="transform")` | Pattern along a curve; equal spacing with `spacing=None` |
+| `fill_pattern(features, boundary, direction, spacing, *, margin=0., loop_spacing=None, geometry=False)` | Square fill of existing features on a planar face, along a straight edge. All lengths in metres; count determined by SOLIDWORKS. |
 | `sketch_pattern(features, sketch, *, centroid=True, geometry=False)` | Pattern to a sketch's points |
 | `table_pattern(features, points, coordinate_system, *, centroid=True, geometry=False)` | Pattern to a table of points in a coordinate system |
 | `fillet(edges, radius, *, propagate=True, distance2=None, distance2_face=None, conic_rho=None, conic_radius=None, curvature_continuous=False)` | Uniform radius or one constant radius per edge; asymmetric, conic or curvature-continuous profile |
@@ -156,8 +157,10 @@ plate.table_pattern(hole, [(0, 0, 0), (20*mm, 10*mm, 0)], cs)
 With `spacing=None` a curve pattern spreads its copies from the seed to the curve's end, not over the
 whole curve. SOLIDWORKS keeps a curve or table pattern whose copies fall off the body or past the
 curve's end with some or none of them; swpy removes it and raises `FeatureError` ("made about 1 of 3
-copies"). Fill patterns are not exposed: creating one through the feature data (with every property
-of the API example set) ended the SOLIDWORKS process twice.
+copies"). For square fill patterns, select an existing seed feature, a planar face and a straight
+direction edge, e.g. `plate.fill_pattern(hole, top_face, bottom_edge, 20*mm, margin=4*mm)`.
+The number of copies is determined by the native fill calculation. Other layouts, target
+instance counts, seed-cut creation and non-face boundaries have not been validated.
 
 For subtraction, pass the tool bodies as `bodies` and the retained target as `main`.
 
@@ -395,7 +398,7 @@ print([m.GetTypeName2() for m in asm.mates()])
 |---|---|
 | `add_component(path, at=(x, y, z), config="")` | Insert a part/assembly file (opened silently if needed); returns the component |
 | `components(top_level=True)` / `component(name)` | Components (`IComponent2`) / one by name (`"pin-1"`) |
-| `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0, ratio=None, pitch=None, plane=None, position="center")` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle`, `gear` (`ratio=(teeth_a, teeth_b)`), `screw` and `rack_pinion` (`pitch=` travel per revolution), and the advanced `width`, `slot`, `symmetric`, `hinge`, `linear_coupler`, `universal_joint`, `profile_center`, `lock`, see below. A mate SOLIDWORKS refuses is removed again |
+| `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0, ratio=None, pitch=None, plane=None, position="center")` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle`, `gear` (`ratio=(teeth_a, teeth_b)`), `screw` and `rack_pinion` (`pitch=` travel per revolution), and the advanced `width`, `slot`, `symmetric`, `hinge`, `linear_coupler`, `universal_joint`, `profile_center`, `lock`, `cam`, see below. A mate SOLIDWORKS refuses is removed again |
 | `component_linear_pattern(components, direction, count, spacing, *, reverse=False, direction2=None, count2=1, spacing2=0, reverse2=False)` | Copies of components along an edge or axis (counts include the seed), optionally in a second direction |
 | `component_circular_pattern(components, axis, count, angle=None, *, equal_spacing=True, reverse=False)` | Copies about an axis, cylindrical face or circular edge: `count` equally over `angle` (default the full circle), or `angle` apart with `equal_spacing=False` |
 | `component_feature_pattern(components, pattern)` | Pattern-driven: copies wherever a part's pattern feature repeats its seed (`pattern = component.FeatureByName("LPattern1")`) |
@@ -405,9 +408,22 @@ print([m.GetTypeName2() for m in asm.mates()])
 | `drive(driver, to=None, *, by=None, step=None, track=())` | Move the mechanism by stepping a distance or angle mate, see below |
 | `motion_study(name=None, *, kind="basic")` | Motion study with motors, calculated over time, see below |
 | `component_planes(component)` | The component's Front/Top/Right planes, for plane mates |
+| `component_plane(component, name)`, `component_axis(component, name)`, `component_feature(component, name)` | A component's reference plane / axis in assembly space, or the feature's specific object read from the part side (see below) |
 | `bom(top_level=True)` | `[{"path", "name", "config", "quantity"}]`, suppressed components excluded |
 | `interference(coincident=False)` | Native interference detection over the assembly (hidden bodies ignored): `[{"components": (name, name), "volume": m3}]`, largest first, one row per interfering region. `coincident=True` also reports touching faces (volume 0); tangent contact such as meshing gear flanks can appear as volume 0 either way. A volume-0 row does not prove a clean fit: at an exactly symmetric pose a real overlap can read 0, so recheck at a slightly moved position |
 | `neighbours(within=2e-3, *, contact=1e-6, patches=False, fit_depth=1e-3, facing=1e-3)` | Every pair of visible top-level components whose bodies come within `within` (m), from the native closest distance (`IModelDoc2.ClosestDistance`): `[{"components": (a, b), "kind": "overlap" \| "contact" \| "gap", "distance": m, "volume": m3, "points": (pa, pb), "faces": (fa, fb)}]`, nearest first. Overlaps take their volume from interference detection; "contact" is a distance up to `contact`. Each face is described at its closest point in assembly space: `{"type": "plane", "normal"}`, `{"type": "cylinder", "radius", "axis", "origin"}`, `{"type": "cone", "axis"}` or `{"type": "other"}`. `faces` describes one closest point per pair; `patches=True` adds the facts per face pair: `"patches"` (contact and overlap rows) `[{"faces", "point"}]`, faces lying on each other - within `contact`, opposite outward normals, a common interior point, and on curved faces normals still opposite 10 um away (faces meeting along an edge, flush faces and curved faces touching along a line are left out) - with `"outline"` points around the shared region for plane pairs; `"lines"` `[{"faces", "point"}]`, a curved face touching another along a line or at a point (meshing gear flanks, parallel pins; normals opposite within 10 degrees); `"fits"` (overlap rows) `[{"faces", "depth", "point"}]`, faces pushed into each other without cutting - a shaft cylinder in a smaller coaxial bore (press fit, or a thread modelled at nominal diameter) or two facing planes (a squeezed seal), up to `fit_depth`; and `"gaps"` (every row) `[{"faces", "distance", "point"}]`, planes facing each other on a common normal and coaxial shaft/bore clearances up to `facing`, also beside a contact (a circlip's play in its groove). A shaft in a bushing lists the bore and the flange face separately. About 0.5 s per pair. `swpy.analysis` builds design checks on it (below) |
+
+Reading a component's reference geometry: `GetSpecificFeature2()` on a feature reached through the
+component (`component.FirstFeature()`, `FeatureByName`) returns the part-space definition, not the
+assembly one, and the same object for every instance of the part. After taking it from the assembly
+side, closing the part after the assembly crashed SOLIDWORKS in 5 of 10 runs (taken from the part side:
+0 of 5; R4; collecting garbage before closing does not help). `component_plane` / `component_axis` read the feature
+from the part document and apply the instance's transform (`p R s + T`):
+
+```python
+fp = asm.component_plane(bolt, "Front Plane")   # {"origin": Vec, "normal": Vec}, assembly space
+ax = asm.component_axis(bolt, "Axis1")          # {"origin": Vec, "direction": Vec}
+```
 
 **Gear mates.** `mate(face_a, face_b, "gear", ratio=(teeth_a, teeth_b))` takes cylindrical faces (or
 circular edges) of two gears: b turns teeth_a/teeth_b times as far as a, in the opposite sense about the
@@ -439,8 +455,13 @@ revolution; for a pinion of pitch diameter d, `p` is pi x d.
 * `profile_center`: planar faces (or profile edges) centred on each other, `distance` apart
   (`flip=True` overlaps instead; the native flag is the other way round), `lock_rotation`.
 * `lock`: two components fixed to each other.
-* Cam and path mates are not exposed: CreateMate and AddMate5 with a cam crashed SOLIDWORKS 2026,
-  and CreateMateData gives no path mate data.
+* `cam`: `a` is a face of a closed tangent cam contour, `b` a planar follower face or vertex;
+  e.g. `assembly.mate(cam_face, follower_face, "cam")`. Uses native selection marks 1/8.
+  A full 360-degree cylindrical cam face is refused because it crashes SOLIDWORKS 2026 SP4.1;
+  use Split Line to partition it without changing physical geometry before mating.
+  Split eccentric cylinders and stadium cams with planar followers, and a vertex follower in
+  the installed tutorial, were verified. Roller followers and other profiles remain unverified;
+  this is not a general geometric validity check. Path mate data remains unavailable.
 
 **Component patterns** take their references from the selection, as in the API help examples
 (seed components mark 1, direction or axis 2, second direction 4, sketch 16): setting them on the
