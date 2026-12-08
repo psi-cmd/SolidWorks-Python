@@ -1312,7 +1312,9 @@ def boundary_surface(model, direction1, direction2=None, *, trim=False):
     No tangency or closed option: SetNetBlendCurveData's tangency type and length are not applied
     (the definition reads back 0 and the surface is unchanged), SetNetBlendDirectionData's
     BlendClosed leaves the surface open, and ModifyDefinition on a boundary surface fails and leaves
-    it without faces even when nothing is changed (debug/r5_boundary). InsertNetBlend2 returns None
+    it without faces even when nothing is changed. A macro recorded in the UI while making a surface with
+    "Tangency To Face" (adjacent faces selected at curve mark + 256) builds the untangent surface
+    when run, so tangency is out of the API's reach (debug/r5_boundary). InsertNetBlend2 returns None
     even when it succeeds, so the new feature is taken from the end of the tree.
     """
     d1 = _boundary_curves(direction1, "direction1")
