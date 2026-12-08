@@ -780,3 +780,31 @@ def test_component_point_row_vector_convention():
     assert _assembly.component_point(c, (0, 1, 0)) == pytest.approx((-1.9, .2, .3))
     assert _assembly.component_direction(c, (0, 0, 1)) == pytest.approx((0, 0, 1))
     assert _assembly.component_direction(c, (1, 0, 0)) == pytest.approx((0, 1, 0))
+
+class _Seg:
+    interfaces = ("ISketchSegment",)
+
+
+class _Edge:
+    interfaces = ("IEdge",)
+
+
+class _Feat:
+    interfaces = ("IFeature",)
+
+
+@pytest.mark.parametrize("d1,d2", [
+    ([], None),                                     # no curves
+    ([_Feat()], None),                              # one direction needs two curves
+    ([[_Seg()], [_Seg(), _Seg()]], [_Feat()]),      # two segment groups: the R5 crash
+    ([_Seg(), _Seg()], None),                       # two bare segments = two groups
+    ([_Feat(), [_Seg()]], [[_Seg()]]),              # groups in both directions
+    ([[_Seg(), _Edge()]], [_Feat()]),               # a segment list may hold only segments
+    ([[]], [_Feat()]),                              # empty segment list
+    (["Sketch1", _Feat()], None),                   # names are not curves
+    ([_Body(), _Feat()], None),                     # bodies are not curves
+])
+def test_boundary_surface_arguments_rejected(d1, d2):
+    with pytest.raises(ValueError):
+        build.boundary_surface(Untouchable(), d1, d2)
+

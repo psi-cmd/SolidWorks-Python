@@ -1272,6 +1272,84 @@ def surface_loft(model, profiles, *, guides=None, closed=False, start_normal=Fal
     return _last_feature(doc, before, "surface loft")
 
 
+def _boundary_curves(curves, which):
+    """Classify boundary-surface curves: ("whole", sketch feature), ("edge", edge), ("chain", [segments])."""
+    if curves is None:
+        return []
+    if isinstance(curves, (Sketch, str)) or hasattr(curves, "interfaces"):
+        curves = [curves]
+    out = []
+    for c in curves:
+        kinds = getattr(c, "interfaces", ())
+        if isinstance(c, Sketch):
+            out.append(("whole", c))
+        elif isinstance(c, (list, tuple)):
+            if not c or not all("ISketchSegment" in getattr(x, "interfaces", ()) for x in c):
+                raise ValueError(f"{which}: a list inside the curves must hold the sketch segments of one curve")
+            out.append(("chain", list(c)))
+        elif "ISketchSegment" in kinds:
+            out.append(("chain", [c]))
+        elif "IEdge" in kinds:
+            out.append(("edge", c))
+        elif "IFeature" in kinds:
+            out.append(("whole", c))
+        else:
+            raise ValueError(f"{which}: give sketches, model edges or a list of sketch segments, not {c!r}")
+    return out
+
+
+def boundary_surface(model, direction1, direction2=None):
+    """Boundary surface (InsertNetBlend2) through curves in one or two directions.
+
+    A curve is a whole sketch (an open contour), a model edge, or a list of sketch segments forming
+    one curve. At most one curve may be given as segments: they are grouped as one selection object
+    (SELOBJGROUP), and SOLIDWORKS 2026 crashes when a second group is made in the same selection;
+    bare segments given without a group make InsertNetBlend2 recurse in the selection manager until
+    SOLIDWORKS dies (R5). The surface is made with no tangency conditions. InsertNetBlend2 returns
+    None even when it succeeds, so the new feature is taken from the end of the tree.
+    """
+    d1 = _boundary_curves(direction1, "direction1")
+    d2 = _boundary_curves(direction2, "direction2")
+    if not d1:
+        raise ValueError("direction1 needs at least one curve")
+    if not d2 and len(d1) < 2:
+        raise ValueError("a boundary surface in one direction needs at least two curves")
+    if sum(kind == "chain" for kind, _ in d1 + d2) > 1:
+        raise ValueError("at most one curve may be given as sketch segments: SOLIDWORKS crashes when a second "
+                         "segment group is made (R5); give the other curves as whole sketches or edges")
+    doc = model.doc
+    sm = doc.SelectionManager
+    entries = [(d, i, kind, x) for d, curves in ((1, d1), (2, d2)) for i, (kind, x) in enumerate(curves)]
+    doc.ClearSelection2(True)
+    try:
+        # the segment group first; mark = curve number * 8192 + direction (InsertNetBlend2 remarks)
+        for d, i, kind, x in sorted(entries, key=lambda e: e[2] != "chain"):
+            mark = (i + 1) * 8192 + d
+            _marked(doc, x, mark)
+            if kind == "chain":
+                doc.Extension.SelectByID2("Unknown", "SELOBJGROUP", 0, 0, 0, True, mark, None, 0)
+                left = [sm.GetSelectedObjectType3(j, -1) for j in range(1, sm.GetSelectedObjectCount2(-1) + 1)
+                        if sm.GetSelectedObjectMark(j) == mark]
+                if left != [155]:   # the group as GetSelectedObjectType3 reports it (not swSelOBJGROUP 207)
+                    # never hand ungrouped segments to InsertNetBlend2: that is the R5 crash
+                    raise FeatureError("boundary surface: the sketch segments could not be grouped into one curve")
+        fm = doc.FeatureManager
+        for d, curves in ((0, d1), (1, d2)):
+            for i in range(len(curves)):
+                fm.SetNetBlendCurveData(d, i, 0, 0., 1., True)
+            if curves:
+                fm.SetNetBlendDirectionData(d, 32, 0, False, False)
+        before = doc.FeatureByPositionReverse(0)
+        fm.InsertNetBlend2(2, len(d1), len(d2), False, 1e-4, False, True, True, True, False, -1., -1., False, -1,
+                           False, False, -1., False, -1., True, False)
+        feature = _last_feature(doc, before, "boundary surface")
+        if feature.GetTypeName2() != "NetBlend":
+            raise FeatureError("boundary surface failed")
+        return feature
+    finally:
+        doc.ClearSelection2(True)
+
+
 def surface_offset(model, surfaces, distance, *, reverse=False):
     """Create a normal-offset sheet from selected faces or surface features."""
     doc = model.doc

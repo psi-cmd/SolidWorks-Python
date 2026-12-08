@@ -205,6 +205,7 @@ face's trimmed boundary, on a surface it does not; non-finite or 2D points raise
 | `surface_revolve(sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None)` | Revolved sheet |
 | `surface_sweep(profile, path, *, guides=None, twist=0, keep_normal=False)` | Swept sheet |
 | `surface_loft(profiles, *, guides=None, closed=False, start_normal=False, end_normal=False)` | Lofted sheet |
+| `boundary_surface(direction1, direction2=None)` | Boundary surface through curves in one or two directions. A curve is a whole sketch, a model edge, or a list of sketch segments; only one curve may be given as segments, because SOLIDWORKS crashes on a second segment group |
 | `planar_surface(boundaries)` | Planar sheet |
 | `fill_surface(boundaries, *, resolution=2, continuity=None, faces=None, constraints=None, optimize=False, merge=False, solid=False)` | Filled sheet; explicit options use boundary edges: `continuity` "contact"/"tangent" (one or per edge), constraint sketches, `merge` / `solid` |
 | `surface_offset(surfaces, distance, *, reverse=False)` | Normal-offset sheet |

@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Boundary surface**: `boundary_surface(direction1, direction2=None)` makes a boundary surface from whole
+  sketches, model edges and at most one curve given as a list of sketch segments (grouped as one selection
+  object). The function refuses a second segment curve, because SOLIDWORKS crashes while making a second
+  selection group. No tangency conditions yet.
 - **Component reference geometry**: `component_plane(component, name)` / `component_axis` return a
   component's plane (origin, normal) or axis (origin, direction) in assembly space. `component_feature`
   returns its specific feature object. All three take the feature from the component's own part, because

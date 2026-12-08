@@ -6019,3 +6019,70 @@ def test_component_plane_and_axis(r):
     for back, top, par, dists, n in rows:
         assert back == 1 and top == 1 and par == pytest.approx(1, abs=1e-12), rows
         assert n == 4 and dists == pytest.approx(want, abs=1e-9)
+
+
+def _bilinear_area(a, b, c, d):
+    """Area of the bilinear patch with corners a b (v = 0) and c d (v = 1), by 60-point Gauss-Legendre."""
+    import numpy as np
+    a, b, c, d = (np.array(x, float) for x in (a, b, c, d))
+    x, w = np.polynomial.legendre.leggauss(60)
+    u, w = (x + 1) / 2, w / 2
+    U, V = np.meshgrid(u, u)
+    pu = (b - a)[:, None, None] * (1 - V) + (d - c)[:, None, None] * V
+    pv = (c - a)[:, None, None] * (1 - U) + (d - b)[:, None, None] * U
+    return float((np.linalg.norm(np.cross(pu, pv, axis=0), axis=0) * np.outer(w, w)).sum())
+
+
+def test_boundary_surface(r):
+    """Four straight curves A-B, C-D (direction 1) and A-C, B-D (direction 2), D lifted 10 mm, so the
+    surface is the bilinear patch over the four corners: its area is integrated independently here.
+    Made from whole 3D sketches, from the first surface's own edges, in one direction from A-B and C-D
+    only (a ruled surface: the same patch), and with A-B given as two sketch segments A-M-B (one segment
+    group): there the free edges must be the five straight pieces, and the patch splits at M and at
+    the middle of C-D. All four keep their areas after a forced rebuild and a save and reopen."""
+    A, B, C, D, M = (0, 0, 0), (.04, 0, 0), (0, .03, 0), (.04, .03, .01), (.02, -.005, .004)
+    r(f"A, B, C, D, M = {A}, {B}, {C}, {D}, {M}\n"
+      "bp = Model.new_part(units='mm')\nopened.append(bp)\n"
+      "def sk(*pairs):\n"
+      "    with bp.sketch3d() as s:\n"
+      "        segs = [s.line(a_, b_) for a_, b_ in pairs]\n"
+      "    return s, segs\n"
+      "ab, cd, ac, bd = (sk(pq)[0] for pq in ((A, B), (C, D), (A, C), (B, D)))\n"
+      "chain = sk((A, M), (M, B))[1]\n"
+      "f1 = bp.boundary_surface([ab, cd], [ac, bd])\n"
+      "def rp(p): return tuple(round(x, 6) for x in p[:3])\n"
+      "ed = {frozenset((rp(e.GetStartVertex().GetPoint()), rp(e.GetEndVertex().GetPoint()))): e for e in f1.GetFaces()[0].GetEdges()}\n"
+      "E = lambda p, q: ed[frozenset((rp(p), rp(q)))]\n"
+      "f2 = bp.boundary_surface([E(A, B), E(C, D)], [E(A, C), E(B, D)])\n"
+      "f3 = bp.boundary_surface([ab, cd])\n"
+      "f4 = bp.boundary_surface([chain, cd], [ac, bd])\n"
+      "names = [f.Name for f in (f1, f2, f3, f4)]\n"
+      "def info(f):\n"
+      "    faces = f.GetFaces()\n"
+      "    edges = [e for fc in faces for e in fc.GetEdges()]\n"
+      "    free = [e for e in edges if sum(x == e for x in edges) == 1]\n"
+      "    pts = sorted({tuple(round(x, 9) for x in v.GetPoint()[:3]) for e in edges for v in (e.GetStartVertex(), e.GetEndVertex())})\n"
+      "    return [f.GetTypeName2(), len(faces), sum(fc.GetArea() for fc in faces), pts,\n"
+      "            sum(math.dist(e.GetStartVertex().GetPoint()[:3], e.GetEndVertex().GetPoint()[:3]) for e in free), len(free)]\n"
+      "rows = [info(f) for f in (f1, f2, f3, f4)]\n"
+      "bp.doc.ForceRebuild3(False)\n"
+      "rebuilt = [info(bp.doc.FeatureByName(n)) for n in names]\n"
+      "path = bp.save(os.path.join(out, 'boundary.SLDPRT'))\n"
+      "opened.remove(bp)\nbp.close()\n"
+      "bq = Model.open(path)\nopened.append(bq)\n"
+      "reopened = [info(bq.doc.FeatureByName(n)) for n in names]")
+    area = _bilinear_area(A, B, C, D)
+    corners = sorted(tuple(map(float, p)) for p in (A, B, C, D))
+    side = math.dist(A, C) + math.dist(B, D)
+    mid_cd = tuple((p + q) / 2 for p, q in zip(C, D))
+    for rows in (r("rows"), r("rebuilt"), r("reopened")):
+        for kind, nfaces, got, pts, free, nfree in rows[:3]:
+            assert (kind, nfaces, nfree) == ("NetBlend", 1, 4), rows
+            assert got == pytest.approx(area, rel=1e-6)
+            assert sum(pts, []) == pytest.approx(sum(map(list, corners), []), abs=1e-9)
+            assert free == pytest.approx(math.dist(A, B) + math.dist(C, D) + side, abs=1e-9)
+        kind, nfaces, got, pts, free, nfree = rows[3]
+        assert (kind, nfaces, nfree) == ("NetBlend", 2, 6), rows
+        assert sum(pts, []) == pytest.approx(sum(map(list, sorted(corners + [M, mid_cd])), []), abs=1e-9)
+        assert free == pytest.approx(math.dist(A, M) + math.dist(M, B) + math.dist(C, D) + side, abs=1e-9)
+    assert [row[2] for row in r("rows")] == pytest.approx([row[2] for row in r("reopened")], rel=1e-12)
