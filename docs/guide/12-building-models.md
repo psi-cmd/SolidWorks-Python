@@ -64,7 +64,7 @@ methods.
 | `offset_plane(reference, distance)` | Signed offset along the reference's normal (outward for a face) |
 | `reference_plane(references)` | One to three (entity, constraint, SI value) tuples; constraint native or `"parallel"`, `"perpendicular"`, `"coincident"`, `"distance"`, `"angle"`, `"tangent"`, `"project"`, `"mid"`, with `" flip"` for the other rotation or side |
 | `draft_faces(faces, neutral_plane, angle, *, reverse=False, propagate=None)` | Neutral-plane draft: faces widen away from the neutral plane, `reverse` narrows; `propagate` `"tangent"`/`"outer"`/`"inner"`/`"all"` adds faces |
-| `sweep(profile, path, *, cut=False, merge=True, guides=None, twist=0, thickness=None, thickness2=None, wall="center", keep_normal=False)` | Solid sweep or sweep cut |
+| `sweep(profile, path, *, cut=False, merge=True, guides=None, twist=0, thickness=None, thickness2=None, wall="center", keep_normal=False, orientation="path", direction=None, align_end_faces=False)` | Solid sweep or sweep cut. `orientation="guide"`/`"guides"` turns the profile with the first (two) guide curves, `"min_twist"` for 3D paths, `"direction"` keeps it aligned with `direction=`; `align_end_faces` ends a cut on slanted start/end faces instead of square to the path |
 | `loft(profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None)` | Ordered profile loft or loft cut |
 | `rib(sketch, thickness, *, both=True, reverse=False, reverse_material=None, normal=False)` | Rib from an open profile; `reverse_material=None` picks the side that reaches the body (the native side depends on the line direction), `True`/`False` force it |
 | `polyhedron(faces, *, name=None)` | Native planar B-Rep solid |
@@ -136,7 +136,7 @@ A draft tapers the whole thin outline, wall thickness included. `cap_ends=t` clo
 of a closed profile with that thickness (inside the depth); `corner_radius=r` rounds an open
 profile's corners with r on the sketch line. Like cut, a thin cut goes against the sketch normal
 by default: from a plane under the part, pass `reverse=True`.
-Cut additionally accepts `end="through_next"` without depth or until. Thin-wall revolve and sweep use thickness in metres; wall="two_side" accepts thickness2. Normal-to-profile loft ends use start_normal/end_normal, and optional positive native tangent weights for boss lofts. Pattern `skip` takes `(i, j)` pairs (i along direction 1, j along direction 2, `(0, 0)` the seed)
+Cut additionally accepts `end="through_next"` without depth or until. Thin-wall revolve and sweep use thickness in metres; wall="two_side" accepts thickness2. Normal-to-profile loft ends use start_normal/end_normal, and optional positive native tangent weights for boss lofts (at either end alone). A loft from a model face can leave it tangent (`start_tangency="faces"`) or curvature continuous (`"curvature"`); `guide_influence="next_sharp"` keeps a guide's pull local. Pattern `skip` takes `(i, j)` pairs (i along direction 1, j along direction 2, `(0, 0)` the seed)
 or native indices `i * count2 + j`; the seed, out-of-range indices and, for circular patterns,
 second-direction instances are refused (SOLIDWORKS drops them silently). Every pattern count
 includes the seed, also an incremental circular second direction (natively it does not).
@@ -203,7 +203,7 @@ face's trimmed boundary, on a surface it does not; non-finite or 2D points raise
 |---|---|
 | `surface_extrude(sketch, depth=None, *, reverse=False, both=False, depth2=None, direction=None, start=None, start_offset=0, draft=0, draft2=None, until=None, offset=0, translate=False, end="surface", until2=None, cap_ends=False, delete_face=False, knit=None)` | Sheet from open or closed curves or a face's outline, with extrude's end conditions |
 | `surface_revolve(sketch, angle=None, *, reverse=False, both=False, angle2=None, axis=None)` | Revolved sheet |
-| `surface_sweep(profile, path, *, guides=None, twist=0, keep_normal=False)` | Swept sheet |
+| `surface_sweep(profile, path, *, guides=None, twist=0, keep_normal=False, orientation="path", direction=None)` | Swept sheet; orientation as for `sweep` |
 | `surface_loft(profiles, *, guides=None, closed=False, start_normal=False, end_normal=False)` | Lofted sheet |
 | `boundary_surface(direction1, direction2=None, *, trim=False)` | Boundary surface through curves in one or two directions. A curve is a whole sketch, a model edge, or a list of sketch segments; only one curve may be given as segments, because SOLIDWORKS crashes on a second segment group. `trim` cuts direction-1 curves that run past the direction-2 curves. SOLIDWORKS ignores tangency and closed settings given through the API, so neither is offered |
 | `planar_surface(boundaries)` | Planar sheet |

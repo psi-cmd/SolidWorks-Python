@@ -813,3 +813,117 @@ def test_boundary_surface_trim_needs_direction2():
     with pytest.raises(ValueError):
         build.boundary_surface(Untouchable(), [_Feat(), _Feat()], trim=True)
 
+
+
+# ------------------------------------------------------------------ B54 argument checks
+@pytest.mark.parametrize("kw", [
+    dict(orientation="spiral"),
+    dict(orientation="direction"),                               # direction= missing
+    dict(direction=_Feat()),                                     # direction= without orientation="direction"
+    dict(orientation="guide"),                                   # no guide curve
+    dict(orientation="guides", guides=[_Feat()]),                # needs two
+    dict(orientation="min_twist", twist=.5),                     # twist only with "path"
+    dict(orientation="guide", guides=[_Feat()], keep_normal=True),
+    dict(twist=.5, guides=[_Feat()]),                            # SOLIDWORKS drops the guides
+    dict(circular_diameter=.01, profile=None, orientation="min_twist"),
+    dict(circular_diameter=.01, profile=None, align_end_faces=True),
+])
+def test_sweep_orientation_rejected(kw):
+    profile = kw.pop("profile", _Feat())
+    with pytest.raises(ValueError):
+        build.sweep(Untouchable(), profile, _Feat(), **kw)
+    if "align_end_faces" not in kw:
+        with pytest.raises(ValueError):
+            build.surface_sweep(Untouchable(), profile, _Feat(), **kw)
+
+
+def test_sweep_orientation_codes():
+    o = build._sweep_orientation
+    assert o("path", None, 0., False, None) == (0, 0)
+    assert o("guide", None, 0., False, [_Feat()]) == (2, 0)
+    assert o("guides", None, 0., False, [_Feat(), _Feat()]) == (3, 0)
+    assert o("min_twist", None, 0., False, None) == (0, 10)
+    assert o("direction", _Feat(), 0., False, None) == (0, 0)       # set afterwards on the feature data
+    assert o("path", None, .5, False, None) == (8, 0)
+    assert o("path", None, .5, True, None) == (9, 0)
+
+
+@pytest.mark.parametrize("kw", [
+    dict(start_normal=True, start_tangency="faces"),
+    dict(end_tangency="tangent"),
+    dict(start_weight=1.),                                       # weight needs a tangency at that end
+    dict(end_tangency="faces", end_weight=-1.),
+    dict(start_tangency="normal", start_weight=math.nan),
+    dict(guide_influence="everywhere"),
+    dict(cut=True, guide_influence="global"),
+    dict(cut=True, start_normal=True, start_weight=2.),
+])
+def test_loft_ends_rejected(kw):
+    with pytest.raises(ValueError):
+        build.loft(Untouchable(), [_Feat(), _Feat()], **kw)
+
+
+def test_surface_loft_has_no_curvature_end():
+    with pytest.raises(ValueError, match="curvature"):
+        build.surface_loft(Untouchable(), [_Feat(), _Feat()], end_tangency="curvature")
+    with pytest.raises(TypeError):
+        build.surface_loft(Untouchable(), [_Feat(), _Feat()], start_weight=2.)
+
+
+@pytest.mark.parametrize("kw", [dict(draft=0.), dict(draft=math.pi / 2), dict(draft=math.nan),
+                                dict(draft_outward=True), dict(draft_from_wall=True)])
+def test_rib_draft_rejected(kw):
+    with pytest.raises(ValueError):
+        build.rib(Untouchable(), _Feat(), .002, **kw)
+
+
+class _ShellFeature:
+    def __init__(self, count):
+        self.count = count
+
+    def GetTypeName2(self):
+        return "Shell"
+
+    def GetDefinition(self):
+        feature = self
+
+        class Data:
+            def GetMultipleThicknessFacesCount(self):
+                return feature.count
+        return Data()
+
+
+@pytest.mark.parametrize("kw", [dict(), dict(thickness=0.), dict(alternate=[.003, -1.]), dict(alternate=[.003])])
+def test_edit_shell_rejected(kw):
+    with pytest.raises(ValueError):
+        build.edit_shell(Untouchable(), _ShellFeature(2), **kw)
+
+
+def test_component_state_checked_first():
+    with pytest.raises(ValueError):
+        assembly.set_component_state(Untouchable(), object(), "hidden")
+
+
+@pytest.mark.parametrize("path,options", [
+    ("a.step", {"ap": 242}), ("a.step", {"binary": True}), ("a.stl", {"units": "furlong"}),
+    ("a.stl", {"quality": "draft"}), ("a.x_t", {"ap": 214}),
+])
+def test_export_options_rejected(path, options):
+    with pytest.raises(ValueError):
+        drawing.export(Untouchable(), path, options=options)
+
+
+def test_export_on_warning_checked():
+    with pytest.raises(ValueError):
+        drawing.export(Untouchable(), "a.step", on_warning="shout")
+    with pytest.raises(ValueError):
+        drawing.save(Untouchable(), "a.sldprt", on_warning="shout")
+
+
+def test_save_warning_names():
+    with pytest.warns(drawing.SaveWarning, match="RebuildError"):
+        assert drawing._warned("x", 1, "warn") == ["RebuildError"]
+    assert drawing._warned("x", 0, "raise") == []
+    with pytest.raises(build.FeatureError, match="ViewsNeedUpdate"):
+        drawing._warned("x", 4, "raise")
+    assert drawing._warned("x", 1 | 4, "ignore") == ["RebuildError", "ViewsNeedUpdate"]

@@ -11,6 +11,73 @@ from swpy import swconst as _c
 from swpy.build import FeatureError
 
 _SAVE_ERRORS = _c.swFileSaveError_e.items()
+_SAVE_WARNINGS = {k.replace("swFileSaveWarning_", ""): v for k, v in _c.swFileSaveWarning_e.items().items()}
+
+
+class SaveWarning(UserWarning):
+    """A save or export that worked but SOLIDWORKS warned about (e.g. RebuildError: the model has
+    rebuild errors, the file holds the last good geometry)."""
+
+
+def _warned(what, warnings, on_warning):
+    """Report native save warnings: on_warning "warn" (SaveWarning), "raise" (FeatureError) or "ignore".
+    Returns the warning names."""
+    names = [k for k, v in _SAVE_WARNINGS.items() if warnings & v] or ([str(warnings)] if warnings else [])
+    if names and on_warning != "ignore":
+        text = f"{what}: SOLIDWORKS warned {', '.join(names)}"
+        if on_warning == "raise":
+            raise FeatureError(text)
+        import warnings as _w
+        _w.warn(text, SaveWarning, stacklevel=3)
+    return names
+
+
+_ON_WARNING = ("warn", "raise", "ignore")
+_STL_UNITS = {"mm": 0, "cm": 1, "m": 2, "inch": 3}
+_STL_QUALITY = {"coarse": 1, "fine": 2}
+
+
+def _export_preferences(path, options):
+    """[(get, set, value)] for the format options of an export; they are SOLIDWORKS application
+    settings, set only for the export and restored after it."""
+    I, T = _c.swUserPreferenceIntegerValue_e, _c.swUserPreferenceToggle_e
+    ext = os.path.splitext(path)[1].lower()
+
+    def sw():
+        from swpy import _host
+        return _host._sw
+    options = dict(options or {})
+    prefs = []
+
+    def integer(pref, value):
+        prefs.append((lambda: sw().GetUserPreferenceIntegerValue(pref), lambda v: sw().SetUserPreferenceIntegerValue(pref, v), value))
+
+    def toggle(pref, value):
+        prefs.append((lambda: sw().GetUserPreferenceToggle(pref), lambda v: sw().SetUserPreferenceToggle(pref, v), bool(value)))
+
+    if ext in (".step", ".stp"):
+        if "ap" in options:
+            # 242 is accepted by the setting but the file is still written as AP203 (B54)
+            if options["ap"] not in (203, 214):
+                raise ValueError("STEP ap must be 203 or 214")
+            integer(I.swStepAP, options.pop("ap"))
+    elif ext == ".stl":
+        if "binary" in options:
+            toggle(T.swSTLBinaryFormat, options.pop("binary"))
+        if "units" in options:
+            if options["units"] not in _STL_UNITS:
+                raise ValueError(f"STL units must be one of {sorted(_STL_UNITS)}")
+            integer(I.swExportStlUnits, _STL_UNITS[options.pop("units")])
+        if "quality" in options:
+            if options["quality"] not in _STL_QUALITY:
+                raise ValueError(f"STL quality must be one of {sorted(_STL_QUALITY)}")
+            integer(I.swSTLQuality, _STL_QUALITY[options.pop("quality")])
+    if options:
+        raise ValueError(f"export options {sorted(options)} are not supported for {ext or 'this format'} "
+                         "(STEP: ap; STL: binary, units, quality)")
+    return prefs
+
+
 
 
 def _drawing(model):
@@ -148,16 +215,24 @@ def views(model):
     return out
 
 
-def export(model, path, all_sheets=True, *, sheets=None):
+def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warning="warn"):
     """Save a copy in the format given by the extension (.step .x_t .igs .stl .pdf .dxf .dwg .png .jpg
-    .3mf .sldprt ...). Drawings export all sheets to PDF by default. Returns the path."""
-    from swpy import _host
+    .3mf .sldprt ...). Drawings export all sheets to PDF by default. Returns the path.
+
+    options (format settings, set for this export only): STEP {"ap": 203 or 214}; STL {"binary":
+    bool, "units": "mm"/"cm"/"m"/"inch", "quality": "coarse"/"fine"}. Native warnings (e.g. a model
+    with rebuild errors exports its last good geometry) go out as SaveWarning; on_warning="raise"
+    makes them a FeatureError, "ignore" drops them."""
+    if on_warning not in _ON_WARNING:
+        raise ValueError(f"on_warning must be one of {_ON_WARNING}")
     path = os.path.abspath(path)
+    prefs = _export_preferences(path, options)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = None
     if sheets is not None and (not path.lower().endswith(".pdf") or not model.is_drawing):
         raise ValueError("specified sheets require a drawing PDF export")
     if path.lower().endswith(".pdf") and "IDrawingDoc" in model.doc.interfaces:
+        from swpy import _host
         data = _host._sw.GetExportFileData(_c.swExportDataFileType_e.swExportPdfData)
         which = _c.swExportDataSheetsToExport_e
         if sheets is not None:
@@ -170,28 +245,41 @@ def export(model, path, all_sheets=True, *, sheets=None):
         # Explicit names have an unambiguous success result for every mode.
         if not data.SetSheets(which.swExportData_ExportSpecifiedSheets,names):
             raise FeatureError("PDF sheet selection failed")
-    options = _c.swSaveAsOptions_e.swSaveAsOptions_Silent | _c.swSaveAsOptions_e.swSaveAsOptions_Copy
-    ok, errors, _ = model.doc.Extension.SaveAs(path, _c.swSaveAsVersion_e.swSaveAsCurrentVersion, options, data, 0, 0)
+    flags = _c.swSaveAsOptions_e.swSaveAsOptions_Silent | _c.swSaveAsOptions_e.swSaveAsOptions_Copy
+    previous = [get() for get, _, _ in prefs]
+    try:
+        for _, set_, value in prefs:
+            set_(value)
+        ok, errors, warnings = model.doc.Extension.SaveAs(path, _c.swSaveAsVersion_e.swSaveAsCurrentVersion,
+                                                          flags, data, 0, 0)
+    finally:
+        for (_, set_, _), value in zip(prefs, previous):
+            set_(value)
     if not ok:
         reasons = [k for k, v in _SAVE_ERRORS.items() if errors & v] or [str(errors)]
         raise FeatureError(f"export to {os.path.basename(path)} failed: {', '.join(reasons)}")
+    _warned(f"export to {os.path.basename(path)}", warnings, on_warning)
     return path
 
 
-def save(model, path=None):
-    """Save the document (to path: save as, the document then refers to that file). Returns the path."""
+def save(model, path=None, *, on_warning="warn"):
+    """Save the document (to path: save as, the document then refers to that file). Returns the path.
+    Native warnings (e.g. RebuildError) are reported as for export()."""
+    if on_warning not in _ON_WARNING:
+        raise ValueError(f"on_warning must be one of {_ON_WARNING}")
     options = _c.swSaveAsOptions_e.swSaveAsOptions_Silent
     if path:
         path = os.path.abspath(path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        ok, errors, _ = model.doc.Extension.SaveAs(path, _c.swSaveAsVersion_e.swSaveAsCurrentVersion, options, None, 0, 0)
+        ok, errors, warnings = model.doc.Extension.SaveAs(path, _c.swSaveAsVersion_e.swSaveAsCurrentVersion, options, None, 0, 0)
     else:
         if not model.doc.GetPathName():
             raise FeatureError("the document was never saved: pass a path")
-        ok, errors, _ = model.doc.Save3(options, 0, 0)
+        ok, errors, warnings = model.doc.Save3(options, 0, 0)
     if not ok:
         reasons = [k for k, v in _SAVE_ERRORS.items() if errors & v] or [str(errors)]
         raise FeatureError(f"save failed: {', '.join(reasons)}")
+    _warned(f"save of {model.doc.GetTitle()}", warnings, on_warning)
     return model.doc.GetPathName()
 
 
@@ -959,6 +1047,73 @@ def auxiliary_view(model, view, edge, at, label="C", *, flip=False):
     if v is None:
         raise FeatureError(f"auxiliary view of {view.Name!r} failed (give a straight edge)")
     return v
+
+
+_BREAK_STYLES = {"straight": 1, "zigzag": 2, "curve": 3, "small_zigzag": 4, "jagged": 5}
+
+
+def break_view(model, view, start, end, *, axis="x", style="straight"):
+    """Broken view: leave out the stretch of `view` between `start` and `end` (model points or sheet
+    positions) along the sheet's x (axis="x": vertical break lines) or y (axis="y"). The view
+    shortens by the stretch less the break gap (view.BreakLineGap, sheet m). Sheet positions read
+    later with to_sheet() do not know the break: past it they are off by the shortening. Returns
+    the IView."""
+    if axis not in ("x", "y"):
+        raise ValueError('axis must be "x" or "y"')
+    if style not in _BREAK_STYLES:
+        raise ValueError(f"style must be one of {sorted(_BREAK_STYLES)}")
+    i = 0 if axis == "x" else 1
+    origin = to_sheet(view, (0., 0., 0.))[i]
+    # break-line positions are sheet distances from where the view shows the model origin (B54)
+    a, b = sorted(to_sheet(view, p)[i] - origin for p in (start, end))
+    if b - a <= view.BreakLineGap:
+        raise ValueError("the stretch to leave out must be longer than the break gap")
+    _activate(model)
+    model.doc.ClearSelection2(True)
+    before = _outline(view)
+    if view.InsertBreak3(2 if axis == "x" else 1, a, b, _BREAK_STYLES[style], 3, False) is None:
+        raise FeatureError(f"break lines in view {view.Name!r} refused")
+    model.doc.Extension.SelectByID2(view.Name, "DRAWINGVIEW", 0, 0, 0, False, 0, None, 0)
+    _drawing(model).BreakView()
+    model.doc.ClearSelection2(True)
+    model.doc.ForceRebuild3(False)        # the shortened outline shows only after a forced rebuild
+    after = _outline(view)
+    if not view.IsBroken() or (after[i + 2] - after[i]) >= (before[i + 2] - before[i]) - 1e-6:
+        raise FeatureError(f"view {view.Name!r} did not break (is the stretch inside the view?)")
+    return view
+
+
+def crop_view(model, view, center, radius):
+    """Crop `view` to a circle around `center` (model point or sheet position), `radius` in model m.
+    Returns the IView."""
+    if radius <= 0:
+        raise ValueError("crop radius must be positive")
+    cx, cy = _view_sketch(view, *to_sheet(view, center))
+    _sketch_in_view(model, view, lambda sm: sm.CreateCircleByRadius(cx, cy, 0, radius))
+    status = view.Crop2(False, False, 3)
+    model.doc.ClearSelection2(True)
+    if status != _c.swCropViewErrors_e.swCropViewErrors_NoError or not view.IsCropped():
+        raise FeatureError(f"crop of view {view.Name!r} refused (native status {status}; "
+                           "detail and broken views cannot be cropped)")
+    return view
+
+
+def broken_out_section(model, view, center, radius, depth):
+    """Broken-out section in `view`: cut away a circle around `center` (model point or sheet
+    position; radius in model m) to `depth` (model m) from the front of the view. Raises
+    FeatureError if nothing is cut (no hatch). Returns the IView."""
+    if radius <= 0 or depth <= 0:
+        raise ValueError("broken-out section radius and depth must be positive")
+    count = view.GetBreakOutSectionCount()
+    cx, cy = _view_sketch(view, *to_sheet(view, center))
+    _sketch_in_view(model, view, lambda sm: sm.CreateCircleByRadius(cx, cy, 0, radius))
+    ok = _drawing(model).CreateBreakOutSection(depth)
+    model.doc.ClearSelection2(True)
+    if not ok or view.GetBreakOutSectionCount() != count + 1:
+        raise FeatureError(f"broken-out section in view {view.Name!r} failed")
+    if not view.GetFaceHatchCount():
+        raise FeatureError(f"broken-out section in view {view.Name!r} cuts nothing (deeper, or over the model?)")
+    return view
 
 
 from swpy.build import _diagnose_module  # noqa: E402

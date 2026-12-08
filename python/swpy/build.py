@@ -1242,8 +1242,13 @@ def _last_feature(doc, before, what):
     return _check(feature, what)
 
 
-def surface_sweep(model, profile, path, *, guides=None, twist=0.0, keep_normal=False, circular_diameter=None):
-    """Sweep curves along a path to create a sheet."""
+def surface_sweep(model, profile, path, *, guides=None, twist=0.0, keep_normal=False, circular_diameter=None,
+                  orientation="path", direction=None):
+    """Sweep curves along a path to create a sheet; orientation as for sweep()."""
+    if circular_diameter is not None and (orientation != "path" or direction is not None):
+        raise ValueError("circular profile sweep takes no orientation options")
+    if circular_diameter is None:
+        mode, align = _sweep_orientation(orientation, direction, twist, keep_normal, guides)
     doc = model.doc
     if circular_diameter is not None:
         _circular_sweep_selection(doc,profile,path,circular_diameter,guides,twist,keep_normal)
@@ -1253,13 +1258,23 @@ def surface_sweep(model, profile, path, *, guides=None, twist=0.0, keep_normal=F
     _marked(doc, path, 4)
     if guides is not None:
         _marked(doc, guides, 2)
-    return _check(doc.FeatureManager.InsertSweepSurface2(
-        False, (9 if twist else 1) if keep_normal else (8 if twist else 0), False, False, 0, 0, 0, True, True, twist, True),
-        "surface sweep")
+    feature = _check(doc.FeatureManager.InsertSweepSurface2(
+        False, mode, False, False, 0, 0, align, True, True, twist, True), "surface sweep")
+    if direction is not None:
+        _sweep_direction(model, feature, direction)
+    return feature
 
 
-def surface_loft(model, profiles, *, guides=None, closed=False, start_normal=False, end_normal=False):
-    """Loft ordered curves to create a sheet."""
+def surface_loft(model, profiles, *, guides=None, closed=False, start_normal=False, end_normal=False,
+                 start_tangency=None, end_tangency=None):
+    """Loft ordered curves (sketches or model edges) to create a sheet.
+
+    start_tangency/end_tangency: None, "normal" or "faces" (tangent to the faces next to an
+    edge profile). A surface loft has no feature data (GetDefinition is None, B54), so the
+    curvature end, tangent weights and guide influence of loft() cannot be set on it."""
+    ends = _loft_ends(start_normal, end_normal, start_tangency, end_tangency, None, None)
+    if "curvature" in ends:
+        raise ValueError("a surface loft cannot be made curvature continuous (no feature data to set it)")
     doc = model.doc
     profiles = _as_list(profiles)
     if len(profiles) < 2:
@@ -1268,7 +1283,7 @@ def surface_loft(model, profiles, *, guides=None, closed=False, start_normal=Fal
     if guides is not None:
         _marked(doc, guides, 2)
     before = doc.FeatureByPositionReverse(0)
-    doc.InsertLoftRefSurface2(closed, False, False, 1., int(start_normal), int(end_normal))
+    doc.InsertLoftRefSurface2(closed, False, False, 1., *(_LOFT_TANGENCY[k] for k in ends))
     return _last_feature(doc, before, "surface loft")
 
 
@@ -2174,10 +2189,69 @@ def _circular_sweep_selection(doc,profile,path,diameter,guides,twist,keep_normal
     _marked(doc,path,4,False)
 
 
-def sweep(model, profile, path, *, cut=False, merge=True, guides=None, twist=0.0, thickness=None, thickness2=None, wall="center", keep_normal=False,circular_diameter=None):
-    """Sweep a closed profile along a sketch/edge; optional guide curves."""
+_SWEEP_ORIENTATIONS = {"path": 0, "guide": 2, "guides": 3, "min_twist": 0, "direction": 0}
+
+
+def _sweep_orientation(orientation, direction, twist, keep_normal, guides):
+    """Native (TwistCtrlOption, PathAlign) for a sweep orientation; checks the combination first.
+
+    Probed (B54): with a twist the guide curves are ignored outright (the profile is neither
+    rotated nor scaled), so twist and guides are refused together. A direction vector given
+    at creation is not taken (the call builds something else), so it is set afterwards."""
+    if orientation not in _SWEEP_ORIENTATIONS:
+        raise ValueError(f"orientation must be one of {sorted(_SWEEP_ORIENTATIONS)}")
+    if (direction is None) != (orientation != "direction"):
+        raise ValueError('direction= is required with orientation="direction" and only with it')
+    if orientation != "path" and (twist or keep_normal):
+        raise ValueError("twist and keep_normal only combine with the default orientation")
+    if twist and guides is not None:
+        raise ValueError("a twisted sweep ignores guide curves (SOLIDWORKS drops them); give one or the other")
+    need = {"guide": 1, "guides": 2}.get(orientation, 0)
+    if need and len(_as_list(guides)) < need:
+        raise ValueError(f'orientation="{orientation}" needs at least {need} guide curve(s)')
+    if keep_normal:
+        return (9 if twist else 1), 0
+    if twist:
+        return 8, 0
+    return _SWEEP_ORIENTATIONS[orientation], 10 if orientation == "min_twist" else 0
+
+
+def _sweep_direction(model, feature, direction):
+    """Set a sweep's path-alignment direction vector (plane, planar face, edge or axis)."""
+    def edit(d):
+        d.TwistControlType = 0
+        d.PathAlignmentType = 2
+        d.SetPathAlignmentDirectionVector(direction)
+    try:
+        modify_feature(model, feature, edit)
+    except FeatureError:
+        doc = model.doc
+        doc.ClearSelection2(True)
+        feature.Select2(False, 0)
+        doc.Extension.DeleteSelection2(0)
+        doc.ClearSelection2(True)
+        raise FeatureError("sweep direction vector refused (use a plane, planar face, edge or axis); "
+                           "the sweep was removed") from None
+    return feature
+
+
+def sweep(model, profile, path, *, cut=False, merge=True, guides=None, twist=0.0, thickness=None, thickness2=None, wall="center", keep_normal=False,circular_diameter=None,
+          orientation="path", direction=None, align_end_faces=False):
+    """Sweep a closed profile along a sketch/edge; optional guide curves.
+
+    orientation: "path" (follow the path; the default), "guide" (follow the path and the first
+    guide curve), "guides" (the first two guide curves), "min_twist" (3D paths) or "direction"
+    (keep the profile aligned with direction=, a plane, planar face, edge or axis). twist and
+    keep_normal combine with "path" only; twist and guides are refused together.
+    align_end_faces=True carries the sweep through the faces the path starts and ends on
+    (a cut ends on a slanted face instead of square to the path)."""
     if cut and not merge:
         raise ValueError("merge=False is only meaningful for a boss")
+    if circular_diameter is not None and (orientation != "path" or direction is not None or align_end_faces):
+        raise ValueError("circular profile sweep takes no orientation options")
+    if circular_diameter is None:
+        mode, align = _sweep_orientation(orientation, direction, twist, keep_normal, guides)
+        thin, thin_type, t1, t2 = _thin_wall(thickness, thickness2, wall)
     doc = model.doc
     if circular_diameter is not None:
         if thickness is not None or thickness2 is not None or wall!="center":
@@ -2195,27 +2269,76 @@ def sweep(model, profile, path, *, cut=False, merge=True, guides=None, twist=0.0
     if guides is not None:
         _marked(doc, guides, 2)
     fm = doc.FeatureManager
-    # Follow path; explicit twist uses the native twist-along-path mode.
-    mode = (9 if twist else 1) if keep_normal else (8 if twist else 0)
-    thin, thin_type, t1, t2 = _thin_wall(thickness, thickness2, wall)
-    common = (False, False, mode, False, False, 0, 0, thin, t1, t2, thin_type, 0)
+    common = (False, bool(align_end_faces), mode, False, False, 0, 0, thin, t1, t2, thin_type, align)
     before = _body_count(model) if merge and not cut else None
     if cut:
         feature = fm.InsertCutSwept5(*common, True, True, twist, True,
                                     False, True, False, False, 0.0, 0)
     else:
         feature = fm.InsertProtrusionSwept4(*common, merge, True, True, twist, True, False, 0.0, 0)
-    return _merged(model, _check(feature, "sweep"), "sweep", before)
+    feature = _check(feature, "sweep")
+    if direction is not None:
+        _sweep_direction(model, feature, direction)
+    return _merged(model, feature, "sweep", before)
 
 
-def loft(model, profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None):
-    """Loft through ordered closed profile sketches, optionally with guide curves."""
+_LOFT_TANGENCY = {None: 0, "normal": 1, "faces": 3, "curvature": 3}
+_GUIDE_INFLUENCE = {"next_guide": 0, "next_sharp": 1, "next_edge": 2, "global": 3}
+
+
+def _loft_ends(start_normal, end_normal, start_tangency, end_tangency, start_weight, end_weight):
+    """Resolve the end conditions of a loft: (start, end) names, checked with their weights.
+
+    "faces" (tangent to the faces next to a profile that is a model face or edge loop) and
+    "curvature" (curvature continuous to them) need that profile at the end. Curvature is not
+    taken at creation (documented "not available"); it is set afterwards through the feature data,
+    where it holds (B54: axial curvature at the joint 0.12 /m against 29 /m when only tangent)."""
+    import math
+    ends = []
+    for which, flag, kind, weight in (("start", start_normal, start_tangency, start_weight),
+                                      ("end", end_normal, end_tangency, end_weight)):
+        if flag and kind not in (None, "normal"):
+            raise ValueError(f"{which}_normal=True conflicts with {which}_tangency={kind!r}")
+        kind = "normal" if flag else kind
+        if kind not in _LOFT_TANGENCY:
+            raise ValueError(f"{which}_tangency must be None, 'normal', 'faces' or 'curvature'")
+        if weight is not None and (kind is None or not math.isfinite(weight) or weight <= 0):
+            raise ValueError(f"{which}_weight must be positive and needs a {which} tangency")
+        ends.append(kind)
+    return ends
+
+
+def _loft_curvature(model, feature, ends):
+    """Curvature-continuous loft ends, which the creation call does not take, set on the feature data."""
+    start, end = ends
+    if "curvature" in ends:
+        def edit(d):
+            if start == "curvature":
+                d.StartTangencyType = 4
+            if end == "curvature":
+                d.EndTangencyType = 4
+        modify_feature(model, feature, edit)
+    return feature
+
+
+def loft(model, profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None,
+         start_tangency=None, end_tangency=None, guide_influence="next_guide"):
+    """Loft through ordered closed profiles (sketches, or model faces), optionally with guide curves.
+
+    start_tangency/end_tangency: None, "normal" (= start_normal/end_normal), "faces" (tangent to
+    the faces next to an end profile that is a model face) or "curvature" (curvature continuous
+    to them). start_weight/end_weight (tangent length, boss only) need that end's tangency; either
+    end may be constrained alone. guide_influence: "next_guide" (default), "next_sharp",
+    "next_edge" or "global" - how far a guide curve pulls the faces around it."""
     if cut and not merge:
         raise ValueError("merge=False is only meaningful for a boss")
-    if (start_weight is not None and (not start_normal or start_weight <= 0)) or (end_weight is not None and (not end_normal or end_weight <= 0)):
-        raise ValueError("positive tangent weight requires corresponding normal constraint")
+    ends = _loft_ends(start_normal, end_normal, start_tangency, end_tangency, start_weight, end_weight)
     if cut and (start_weight is not None or end_weight is not None):
         raise ValueError("tangent weights are only supported for boss lofts")
+    if guide_influence not in _GUIDE_INFLUENCE:
+        raise ValueError(f"guide_influence must be one of {sorted(_GUIDE_INFLUENCE)}")
+    if cut and guide_influence != "next_guide":
+        raise ValueError("guide_influence is only supported for boss lofts")
     doc = model.doc
     profiles = _as_list(profiles)
     if len(profiles) < 2:
@@ -2225,32 +2348,42 @@ def loft(model, profiles, *, cut=False, merge=True, guides=None, closed=False, s
         _marked(doc, guides, 2)
     fm = doc.FeatureManager
     before = _body_count(model) if merge and not cut else None
+    s, e = (_LOFT_TANGENCY[k] for k in ends)
     if cut:
-        feature = fm.InsertCutBlend(closed, False, False, 1.0, int(start_normal), int(end_normal),
+        feature = fm.InsertCutBlend(closed, False, False, 1.0, s, e,
                                    False, 0.0, 0.0, 0, True, True)
     else:
-        feature = fm.InsertProtrusionBlend2(closed, False, False, 1.0, int(start_normal), int(end_normal),
-                                           start_weight or (1. if start_normal else 0.),
-                                           end_weight or (1. if end_normal else 0.),
-                                           start_normal, end_normal, False, 0.0, 0.0,
-                                           0, merge, True, True, 0)
-    return _merged(model, _check(feature, "loft"), "loft", before)
+        feature = fm.InsertProtrusionBlend2(closed, False, False, 1.0, s, e,
+                                           start_weight or (1. if s else 0.),
+                                           end_weight or (1. if e else 0.),
+                                           True, True, False, 0.0, 0.0,
+                                           0, merge, True, True, _GUIDE_INFLUENCE[guide_influence])
+    feature = _loft_curvature(model, _check(feature, "loft"), ends)
+    return _merged(model, feature, "loft", before)
 
 
 def rib(model, sketch, thickness, *, both=True, reverse=False, reverse_material=None,
-        normal=False):
+        normal=False, draft=None, draft_outward=False, draft_from_wall=False):
     """Create a native rib from an open sketch; thickness in metres.
 
     The native material side follows the sketch line direction, so a rib drawn the "wrong" way
-    fails. reverse_material=None tries the native side, then the flipped one; True/False force it."""
+    fails. reverse_material=None tries the native side, then the flipped one; True/False force it.
+    draft (radians) tapers each face of the rib: thickness holds at the sketch plane and narrows
+    away from it (draft_outward=True: widens). draft_from_wall=True holds it where the rib meets
+    the body instead, widening away from the body (B54: measured to tan(draft) per side)."""
+    import math
     if thickness <= 0:
         raise ValueError("rib thickness must be positive")
+    if draft is not None and not (math.isfinite(draft) and 0 < draft < math.pi / 2):
+        raise ValueError("rib draft must be an angle between 0 and pi/2 radians")
+    if draft is None and (draft_outward or draft_from_wall):
+        raise ValueError("draft_outward/draft_from_wall need draft=")
     doc = model.doc
     before = doc.FeatureByPositionReverse(0)
     for flip in ([False, True] if reverse_material is None else [bool(reverse_material)]):
         _marked(doc, sketch, 0, False)
-        doc.FeatureManager.InsertRib(both, reverse, thickness, 0, flip,
-                                     False, False, 0.0, normal, False)
+        doc.FeatureManager.InsertRib(both, reverse, thickness, 0, flip, draft is not None,
+                                     bool(draft_outward), draft or 0.0, normal, bool(draft_from_wall))
         feature = doc.FeatureByPositionReverse(0)
         if feature is not None and feature != before and feature.GetTypeName2() == "Rib":
             return _check(feature, "rib")
@@ -2792,6 +2925,34 @@ def shell(model, faces, thickness, outward=False, *, alternate=None):
         return _check(feature, "shell")
     finally:
         doc.ClearSelection2(True)
+
+
+def edit_shell(model, feature, *, thickness=None, alternate=None):
+    """Change an existing shell's wall thickness and/or its other-thickness faces' thicknesses.
+
+    alternate: the new thicknesses, one per other-thickness face, in the order the faces were
+    given to shell(alternate=...). Faces cannot be added or removed here (B54: an added face
+    gets thickness 0 and no index sets it; clearing the faces crashes SOLIDWORKS): recreate the
+    shell instead."""
+    import math
+    if isinstance(feature, str):
+        feature = _check(model.doc.FeatureByName(feature), "feature by name")
+    if feature.GetTypeName2() != "Shell":
+        raise ValueError("edit_shell needs a Shell feature")
+    values = ([] if thickness is None else [thickness]) + list(alternate or [])
+    if not values:
+        raise ValueError("nothing to change: give thickness and/or alternate")
+    if any(not math.isfinite(t) or t <= 0 for t in values):
+        raise ValueError("shell thicknesses must be positive and finite")
+    count = feature.GetDefinition().GetMultipleThicknessFacesCount()
+    if alternate is not None and len(alternate) != count:
+        raise ValueError(f"the shell has {count} other-thickness face(s); give that many thicknesses")
+    def edit(d):
+        if thickness is not None:
+            d.Thickness = thickness
+        for i, t in enumerate(alternate or []):
+            d.SetMultipleThicknessAtIndex(i, t)
+    return modify_feature(model, feature, edit)
 
 
 def split_body(model, tools):

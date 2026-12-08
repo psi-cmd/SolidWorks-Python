@@ -6,7 +6,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `dims.get_values` reads other configurations without activating them (`activate="auto"` activates only
+  to check a native false 0).
+- `component(name)` returns the component with exactly that name: the native lookup answered `bolt-1`
+  with a nested `sub-1/bolt-1`.
+
 ### Added
+- **Sweep orientation**: `sweep(orientation=...)` follows the first guide, the first two guides, minimum
+  twist or a direction vector (`direction=`), also for `surface_sweep`; `align_end_faces=True` carries a
+  sweep through the faces its path starts and ends on. Twist together with guides is refused, because
+  SOLIDWORKS drops the guides.
+- **Loft ends**: `loft(start_tangency=/end_tangency=)` adds tangency or curvature continuity to the faces
+  next to a face profile (curvature is set through the feature data). Tangent weights work at one end
+  alone, and `guide_influence` sets how far a guide pulls the faces. `surface_loft` takes `"faces"` from
+  model edges.
+- **Rib draft**: `rib(draft=, draft_outward=, draft_from_wall=)`.
+- **Shell thickness edits**: `edit_shell(feature, thickness=, alternate=)` changes the wall and
+  other-thickness values of an existing shell.
+- **Components**: `component_tree()` (nested, with state and virtual flags), `bom(parts_only=True)`,
+  `set_component_state` (suppressed / lightweight / resolved), `make_virtual`, `add_virtual_part` and
+  `edit_virtual_part`.
+- **Drawing views**: `break_view`, `crop_view` and `broken_out_section`. The first-angle layout of
+  `create_drawing(views="first_angle")` is now checked by tests.
+- **Export options and warnings**: `export(options=)` for the STEP AP (203/214) and the STL format,
+  units and quality (the settings are restored afterwards). `save` and `export` report SOLIDWORKS
+  warnings as `SaveWarning` (`on_warning="raise"` / `"ignore"`).
 - **Boundary surface**: `boundary_surface(direction1, direction2=None)` makes a boundary surface from whole
   sketches, model edges and at most one curve given as a list of sketch segments (grouped as one selection
   object), with any number of curves and `trim=True` to cut direction-1 curves at the outer direction-2

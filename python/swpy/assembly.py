@@ -56,8 +56,13 @@ def components(model, top_level=True):
 
 
 def component(model, name):
-    """Component by name ('bolt-1'), or None."""
-    return _assembly(model).GetComponentByName(name)
+    """Component by its exact name ('bolt-1', or 'sub-1/bolt-1' inside a subassembly), or None.
+
+    The native lookup can answer 'bolt-1' with a nested 'sub-1/bolt-1' (B54); the name is checked."""
+    found = _assembly(model).GetComponentByName(name)
+    if found is not None and found.Name2 == name:
+        return found
+    return next((c for c in components(model, False) if c.Name2 == name), None)
 
 
 def add_component(model, path, at=(0.0, 0.0, 0.0), config=""):
@@ -97,15 +102,132 @@ def add_component(model, path, at=(0.0, 0.0, 0.0), config=""):
     return comp
 
 
-def bom(model, top_level=True, *, include_excluded=False):
-    """Computed BOM, excluding suppressed and normally BOM-excluded occurrences."""
+def bom(model, top_level=True, *, include_excluded=False, parts_only=False):
+    """Computed BOM, excluding suppressed and normally BOM-excluded occurrences.
+
+    top_level=False counts every nested occurrence (a part in two copies of a subassembly counts
+    twice); parts_only=True then leaves out the subassemblies themselves: a flat parts list.
+    A virtual component's path is its temporary file (name 'Part1^asm')."""
     counts = Counter()
     for comp in components(model, top_level):
         if comp.IsSuppressed() or (not include_excluded and comp.ExcludeFromBOM):
             continue
+        if parts_only and comp.GetPathName().lower().endswith(".sldasm"):
+            continue
         counts[(comp.GetPathName(), comp.ReferencedConfiguration)] += 1
     return [{"path": p, "name": os.path.splitext(os.path.basename(p))[0], "config": cfg, "quantity": n}
             for (p, cfg), n in sorted(counts.items())]
+
+
+_STATES = {"suppressed": 0, "lightweight": 1, "resolved": 2}
+_STATE_NAMES = {0: "suppressed", 1: "lightweight", 2: "resolved", 3: "resolved", 4: "lightweight"}
+
+
+def component_tree(model):
+    """Every component, nested ones included, in tree order: a list of dicts with name
+    ('sub-1/bolt-2'), parent name (None at the top), depth (0 at the top), path, config,
+    state ('resolved', 'lightweight' or 'suppressed'), virtual and fixed."""
+    rows = []
+
+    def walk(comp, parent, depth):
+        rows.append({"name": comp.Name2, "parent": parent, "depth": depth, "path": comp.GetPathName(),
+                     "config": comp.ReferencedConfiguration,
+                     "state": _STATE_NAMES.get(comp.GetSuppression2(), "unknown"),
+                     "virtual": bool(comp.IsVirtual), "fixed": bool(comp.IsFixed())})
+        for child in comp.GetChildren() or []:
+            walk(child, comp.Name2, depth + 1)
+
+    for comp in components(model, True):
+        walk(comp, None, 0)
+    return rows
+
+
+def set_component_state(model, component, state):
+    """Suppress, lightweight or resolve a component ('suppressed', 'lightweight', 'resolved').
+
+    Lightweight applies to the referenced document, so every occurrence of the same file goes
+    lightweight with it, and it does not take while that document is open in a window of its own
+    (the state stays resolved: FeatureError). Mass properties work on lightweight components."""
+    if state not in _STATES:
+        raise ValueError(f"state must be one of {sorted(_STATES)}")
+    _assembly(model)
+    if isinstance(component, str):
+        name = component
+        component = _assembly(model).GetComponentByName(name)
+        if component is None:
+            raise ValueError(f"no component {name!r}")
+    status = component.SetSuppression2(_STATES[state])
+    if status != _c.swSuppressionError_e.swSuppressionChangeOk:
+        raise FeatureError(f"{component.Name2}: state change to {state} refused (native status {status})")
+    got = _STATE_NAMES.get(component.GetSuppression2())
+    if got != state:
+        raise FeatureError(f"{component.Name2} stayed {got}" + (
+            " (lightweight does not take while its document is open in its own window)" if state == "lightweight" else ""))
+    return component
+
+
+def make_virtual(model, component):
+    """Make a component virtual (saved inside the assembly as 'Copy of name^assembly'); returns the
+    new virtual component, which replaces the old one."""
+    asm = _assembly(model)
+    if component.IsVirtual:
+        raise ValueError(f"{component.Name2} is already virtual")
+    before = {c.Name2 for c in components(model, True)}
+    if not component.MakeVirtual2(True):
+        raise FeatureError(f"{component.Name2}: make virtual refused")
+    new = [c for c in components(model, True) if c.Name2 not in before and c.IsVirtual]
+    if len(new) != 1:
+        raise FeatureError("make virtual: the virtual component was not found")
+    return new[0]
+
+
+def add_virtual_part(model):
+    """Insert a new, empty virtual part at the assembly origin; returns its component.
+    Build it inside `with edit_virtual_part(model, component) as part:` (part space = assembly space)."""
+    asm = _assembly(model)
+    result = asm.InsertNewVirtualPart(None)
+    status, comp = result if isinstance(result, tuple) else (result, None)
+    if status != _c.swInsertNewPartErrorCode_e.swInsertNewPartError_NoError or comp is None:
+        raise FeatureError(f"new virtual part refused (native status {status})")
+    return comp
+
+
+class edit_virtual_part:
+    """Context manager: open a virtual component's part in its own window and yield it as a Model;
+    on exit the window closes, the assembly is active again and rebuilt (the part lives inside
+    the assembly: saving the assembly saves it). A virtual part cannot be built in place: its
+    document is not active, so a sketch cannot start (B54)."""
+
+    def __init__(self, model, component):
+        _assembly(model)
+        if not component.IsVirtual:
+            raise ValueError(f"{component.Name2} is not virtual")
+        self.model, self.component = model, component
+
+    def __enter__(self):
+        from swpy import _host
+        from swpy.model import Model
+        sw, doc = _host._sw, self.model.doc
+        title = self.component.GetModelDoc2().GetTitle()
+        doc.ClearSelection2(True)
+        if not self.component.Select4(False, None, False):
+            raise FeatureError(f"cannot select {self.component.Name2}")
+        doc.OpenCompFile()
+        doc.ClearSelection2(True)
+        active = sw.ActiveDoc
+        if active is None or active.GetTitle() != title:
+            sw.ActivateDoc3(doc.GetTitle(), False, 0, 0)
+            raise FeatureError(f"{self.component.Name2}: its part did not open")
+        self._title = title
+        return Model(active)
+
+    def __exit__(self, *exc):
+        from swpy import _host
+        sw, doc = _host._sw, self.model.doc
+        sw.CloseDoc(self._title)
+        sw.ActivateDoc3(doc.GetTitle(), False, 0, 0)
+        doc.EditRebuild3()
+        return False
 
 
 def transform_component(model, component, transform):

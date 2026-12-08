@@ -239,22 +239,36 @@ class Dims:
         self._dim(name).SystemValue = float(value)
         self._m._changed()
 
-    def get_values(self, name, configurations=None):
+    def get_values(self, name, configurations=None, *, activate="auto"):
         """Read SI values by configuration, in requested order (dict).
 
-        For nonactive configurations, activates each and restores the original.
-        Native inactive reads may return false zeros after a dimension edit.
-        Configuration switches invalidate previously obtained geometry proxies.
+        Values come from the native per-configuration read, without activating anything. That read
+        gives a false 0 for a configuration that has not been built since its value was set (a new
+        configuration, or after a change to "all" configurations; B54), so with activate="auto"
+        a 0 from an inactive configuration is checked by activating it (the original configuration
+        is restored; a switch invalidates geometry proxies obtained before it). activate=False never
+        activates: such a 0 comes back as None (unknown). activate=True reads every one by activation.
         """
+        if activate not in ("auto", True, False):
+            raise ValueError('activate must be "auto", True or False')
         option, names = _configuration_scope(self._m, configurations)
         original = self._m.active_configuration
         if option == 1:
             names = [original]
         elif option == 2:
             names = self._m.configurations()
+        dim = self._dim(name)
         values = {}
+        if activate is not True:
+            native = list(dim.GetSystemValue3(3, names) or [])
+            if len(native) != len(names):
+                raise FeatureError(f"dimension {name}: native per-configuration read failed")
+            values = {c: (v if v != 0 or c == original else None) for c, v in zip(names, native)}
+        unknown = [c for c in names if values.get(c) is None]
+        if activate is False or not unknown:
+            return values
         try:
-            for cfg in names:
+            for cfg in unknown:
                 self._m.activate_configuration(cfg)
                 values[cfg] = self._dim(name).SystemValue
         finally:
@@ -1089,16 +1103,22 @@ class Model:
         return build.thicken(self, surfaces, thickness, direction=direction, merge=merge, cut=cut, bodies=bodies,
                              fill_volume=fill_volume)
 
-    def surface_sweep(self, profile, path, *, guides=None, twist=0.0, keep_normal=False,circular_diameter=None) -> "IFeature":
+    def surface_sweep(self, profile, path, *, guides=None, twist=0.0, keep_normal=False,circular_diameter=None,
+                      orientation="path", direction=None) -> "IFeature":
         """Sweep open/closed profile curves along a sketch or edge path.
-        guides are optional curves; twist is in radians. keep_normal retains profile orientation."""
+        guides are optional curves; twist is in radians. keep_normal retains profile orientation.
+        orientation/direction as for sweep()."""
         from swpy import build
-        return build.surface_sweep(self, profile, path, guides=guides, twist=twist, keep_normal=keep_normal,circular_diameter=circular_diameter)
+        return build.surface_sweep(self, profile, path, guides=guides, twist=twist, keep_normal=keep_normal,circular_diameter=circular_diameter,
+                                   orientation=orientation, direction=direction)
 
-    def surface_loft(self, profiles, *, guides=None, closed=False, start_normal=False, end_normal=False) -> "IFeature":
-        """Loft ordered curves into a sheet."""
+    def surface_loft(self, profiles, *, guides=None, closed=False, start_normal=False, end_normal=False,
+                     start_tangency=None, end_tangency=None) -> "IFeature":
+        """Loft ordered curves (sketches or model edges) into a sheet. start/end_tangency: None,
+        "normal" or "faces" (no curvature, weights or guide influence: a surface loft has no feature data)."""
         from swpy import build
-        return build.surface_loft(self, profiles, guides=guides, closed=closed, start_normal=start_normal, end_normal=end_normal)
+        return build.surface_loft(self, profiles, guides=guides, closed=closed, start_normal=start_normal, end_normal=end_normal,
+                                  start_tangency=start_tangency, end_tangency=end_tangency)
 
     def boundary_surface(self, direction1, direction2=None, *, trim=False) -> "IFeature":
         """Boundary surface through curves in one or two directions: whole sketches, model edges, and at
@@ -1181,26 +1201,36 @@ class Model:
         from swpy import build
         return build.knit(self, surfaces, solid=solid, merge=merge, tolerance=tolerance)
 
-    def sweep(self, profile, path, *, cut=False, merge=True, guides=None, twist=0.0, thickness=None, thickness2=None, wall="center", keep_normal=False,circular_diameter=None) -> "IFeature":
+    def sweep(self, profile, path, *, cut=False, merge=True, guides=None, twist=0.0, thickness=None, thickness2=None, wall="center", keep_normal=False,circular_diameter=None,
+              orientation="path", direction=None, align_end_faces=False) -> "IFeature":
         """Sweep a closed profile along a sketch/edge path; twist in radians.
         guides are optional guide curves; cut=True removes material. thickness enables thin-wall sweep (m).
-        keep_normal retains profile orientation rather than following the path tangent."""
+        keep_normal retains profile orientation rather than following the path tangent.
+        orientation: "path", "guide", "guides", "min_twist" or "direction" (with direction=);
+        align_end_faces carries the sweep through the faces the path starts and ends on."""
         from swpy import build
-        return build.sweep(self, profile, path, cut=cut, merge=merge, guides=guides, twist=twist, thickness=thickness, thickness2=thickness2, wall=wall, keep_normal=keep_normal,circular_diameter=circular_diameter)
+        return build.sweep(self, profile, path, cut=cut, merge=merge, guides=guides, twist=twist, thickness=thickness, thickness2=thickness2, wall=wall, keep_normal=keep_normal,circular_diameter=circular_diameter,
+                           orientation=orientation, direction=direction, align_end_faces=align_end_faces)
 
-    def loft(self, profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None) -> "IFeature":
-        """Loft ordered profiles. Normal constraints set end tangency to profile normals;
-        weights are positive native tangent lengths for boss lofts."""
+    def loft(self, profiles, *, cut=False, merge=True, guides=None, closed=False, start_normal=False, end_normal=False, start_weight=None, end_weight=None,
+             start_tangency=None, end_tangency=None, guide_influence="next_guide") -> "IFeature":
+        """Loft ordered profiles (sketches or model faces). start/end_tangency: None, "normal",
+        "faces" or "curvature" (to the faces around a face profile); weights are positive native
+        tangent lengths for boss lofts; guide_influence: "next_guide", "next_sharp", "next_edge", "global"."""
         from swpy import build
         return build.loft(self, profiles, cut=cut, merge=merge, guides=guides, closed=closed, start_normal=start_normal, end_normal=end_normal,
-                          start_weight=start_weight, end_weight=end_weight)
+                          start_weight=start_weight, end_weight=end_weight, start_tangency=start_tangency,
+                          end_tangency=end_tangency, guide_influence=guide_influence)
 
-    def rib(self, sketch, thickness, *, both=True, reverse=False, reverse_material=None, normal=False) -> "IFeature":
+    def rib(self, sketch, thickness, *, both=True, reverse=False, reverse_material=None, normal=False,
+            draft=None, draft_outward=False, draft_from_wall=False) -> "IFeature":
         """Create a native rib from an open sketch. reverse_material=None picks the material side that
-        meets the body (native side first); True/False force one side."""
+        meets the body (native side first); True/False force one side. draft (radians) tapers the rib
+        from the sketch plane (draft_from_wall: from where it meets the body)."""
         from swpy import build
         return build.rib(self, sketch, thickness, both=both, reverse=reverse,
-                         reverse_material=reverse_material, normal=normal)
+                         reverse_material=reverse_material, normal=normal, draft=draft,
+                         draft_outward=draft_outward, draft_from_wall=draft_from_wall)
 
     def combine(self, bodies, operation="add", main=None) -> "IFeature":
         """Native Boolean feature (add/intersect/subtract).
@@ -1283,6 +1313,12 @@ class Model:
         """Hollow the part with wall thickness, removing faces (a face, a list or a Faces query)."""
         from swpy import build
         return build.shell(self, faces, thickness, outward, alternate=alternate)
+
+    def edit_shell(self, feature, *, thickness=None, alternate=None) -> "IFeature":
+        """Change a shell's wall thickness and/or its other-thickness faces' thicknesses (in the order
+        given at creation); faces cannot be added or removed."""
+        from swpy import build
+        return build.edit_shell(self, feature, thickness=thickness, alternate=alternate)
 
     def split_body(self, tools) -> "IFeature":
         """Split bodies by cutting references, retaining results in this part."""
@@ -1440,10 +1476,38 @@ class Model:
         from swpy import assembly
         return assembly.mates(self)
 
-    def bom(self, top_level=True, *, include_excluded=False) -> list:
-        """Bill of materials: [{'path', 'name', 'config', 'quantity'}]."""
+    def bom(self, top_level=True, *, include_excluded=False, parts_only=False) -> list:
+        """Bill of materials: [{'path', 'name', 'config', 'quantity'}]. top_level=False counts nested
+        occurrences; parts_only=True leaves the subassemblies out."""
         from swpy import assembly
-        return assembly.bom(self, top_level, include_excluded=include_excluded)
+        return assembly.bom(self, top_level, include_excluded=include_excluded, parts_only=parts_only)
+
+    def component_tree(self) -> list:
+        """Every component, nested ones included: [{'name', 'parent', 'depth', 'path', 'config',
+        'state', 'virtual', 'fixed'}] in tree order."""
+        from swpy import assembly
+        return assembly.component_tree(self)
+
+    def set_component_state(self, component, state) -> "IComponent2":
+        """'suppressed', 'lightweight' or 'resolved' (lightweight goes with the referenced file)."""
+        from swpy import assembly
+        return assembly.set_component_state(self, component, state)
+
+    def make_virtual(self, component) -> "IComponent2":
+        """Make a component virtual; returns the virtual component that replaces it."""
+        from swpy import assembly
+        return assembly.make_virtual(self, component)
+
+    def add_virtual_part(self) -> "IComponent2":
+        """Insert a new empty virtual part; build it inside `with asm.edit_virtual_part(component) as part:`."""
+        from swpy import assembly
+        return assembly.add_virtual_part(self)
+
+    def edit_virtual_part(self, component):
+        """Context manager yielding a virtual component's part as a Model; closes it and rebuilds the
+        assembly on exit."""
+        from swpy import assembly
+        return assembly.edit_virtual_part(self, component)
 
     def interference(self, *, coincident=False) -> list:
         """Assembly interference detection: [{'components': (name, name), 'volume': m3}], largest first."""
@@ -1597,17 +1661,35 @@ class Model:
         from swpy import drawing
         return drawing.auxiliary_view(self, view, edge, at, label, flip=flip)
 
+    def break_view(self, view, start, end, *, axis="x", style="straight") -> "IView":
+        """Drawing: leave out the stretch of `view` between two model points / sheet positions."""
+        from swpy import drawing
+        return drawing.break_view(self, view, start, end, axis=axis, style=style)
+
+    def crop_view(self, view, center, radius) -> "IView":
+        """Drawing: crop `view` to a circle (centre: model point or sheet position, radius: model m)."""
+        from swpy import drawing
+        return drawing.crop_view(self, view, center, radius)
+
+    def broken_out_section(self, view, center, radius, depth) -> "IView":
+        """Drawing: broken-out section in a circle of `view`, `depth` (model m) deep."""
+        from swpy import drawing
+        return drawing.broken_out_section(self, view, center, radius, depth)
+
     def title_block(self, **fields) -> dict:
         """Drawing: set title-block properties; returns {property: shown text} of the sheet format."""
         from swpy import drawing
         return drawing.title_block(self, **fields)
 
-    def export(self, path, all_sheets=True, *, sheets=None) -> str:
-        """Save a copy as .step/.x_t/.igs/.stl/.pdf/.dxf/.dwg/.png ... (format from the extension)."""
+    def export(self, path, all_sheets=True, *, sheets=None, options=None, on_warning="warn") -> str:
+        """Save a copy as .step/.x_t/.igs/.stl/.pdf/.dxf/.dwg/.png ... (format from the extension).
+        options: STEP {"ap": 203/214}, STL {"binary", "units", "quality"}; native warnings go out as
+        swpy.drawing.SaveWarning (on_warning="raise": FeatureError, "ignore")."""
         from swpy import drawing
-        return drawing.export(self, path, all_sheets, sheets=sheets)
+        return drawing.export(self, path, all_sheets, sheets=sheets, options=options, on_warning=on_warning)
 
-    def save(self, path=None) -> str:
-        """Save (or save as path). Raises FeatureError with the reasons on failure."""
+    def save(self, path=None, *, on_warning="warn") -> str:
+        """Save (or save as path). Raises FeatureError with the reasons on failure; native warnings
+        go out as swpy.drawing.SaveWarning (on_warning="raise": FeatureError, "ignore")."""
         from swpy import drawing
-        return drawing.save(self, path)
+        return drawing.save(self, path, on_warning=on_warning)

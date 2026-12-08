@@ -6137,3 +6137,473 @@ def test_boundary_surface_curves_trim_rebuild(r):
     assert a40 == pytest.approx(.04 * math.hypot(.02, .04), rel=1e-9) and err == 0
     assert sum(p30, []) == pytest.approx([0, 0, 0, 0, .02, .03, .04, 0, 0, .04, .02, .03], abs=1e-9)
     assert sum(p40, []) == pytest.approx([0, 0, 0, 0, .02, .04, .04, 0, 0, .04, .02, .04], abs=1e-9)
+
+
+SWEEP_FIXTURE = (
+    "import math\n"
+    "with {n}.sketch({n}.planes.front) as s:\n    s.rect((0,0),10*mm,4*mm)\n"
+    "with {n}.sketch3d() as path:\n{path}"
+    "r0=math.hypot(5,2)*mm; a0=math.atan2(2,5); guides=[]\n"
+    "for off in (0,math.pi)[:{nguides}]:\n"
+    "    with {n}.sketch3d() as g:\n"
+    "        g.spline([(r0*math.cos(a0+off+k*math.pi/8),r0*math.sin(a0+off+k*math.pi/8),k*7.5*mm) for k in range(5)])\n"
+    "    guides.append(g)\n"
+    "def top_vertices(body,zmin):\n"
+    "    vs=set()\n"
+    "    for fc in body.GetFaces():\n"
+    "        for e in fc.GetEdges():\n"
+    "            for v in (e.GetStartVertex(),e.GetEndVertex()):\n"
+    "                p=v.GetPoint()\n"
+    "                if p[2]>zmin: vs.add(tuple(round(x/mm,3) for x in p[:3]))\n"
+    "    return sorted(vs)\n")
+STRAIGHT = "    path.line((0,0,0),(0,0,30*mm))\n"
+HELIX = ("    path.spline([(20*mm*math.cos(k*math.pi/6)-20*mm,20*mm*math.sin(k*math.pi/6),k*8*mm) for k in range(7)])\n")
+
+
+@pytest.mark.parametrize("orientation,nguides", [("guide", 1), ("guides", 2)])
+def test_sweep_follows_guide_curves(r, orientation, nguides):
+    # Guide helices start at the rectangle's corners and turn a quarter turn about the path:
+    # following them turns the 10 x 4 profile by 90 degrees at the far end.
+    r(NEW_PART.format(name="guidesweep") + "opened.append(guidesweep)\n"
+      + SWEEP_FIXTURE.format(n="guidesweep", path=STRAIGHT, nguides=nguides)
+      + f"f=guidesweep.sweep(s,path,guides=guides,orientation={orientation!r})")
+    assert r("f.GetDefinition().TwistControlType") == (2 if nguides == 1 else 3)
+    assert sum(r("top_vertices(guidesweep.bodies()[0],29.9*mm)"), []) == pytest.approx(
+        [-2, -5, 30, -2, 5, 30, 2, -5, 30, 2, 5, 30], abs=1e-3)
+    # the cross-section stays 10 x 4 (the guides are spline approximations of the helix)
+    assert r("guidesweep.mass['volume']/mm**3") == pytest.approx(1200, rel=5e-3)
+    assert r("guidesweep.doc.ForceRebuild3(False)") is True
+
+
+def test_sweep_min_twist_and_direction(r):
+    r(NEW_PART.format(name="orientsweep") + "opened.append(orientsweep)\n"
+      + SWEEP_FIXTURE.format(n="orientsweep", path=HELIX, nguides=0)
+      + "ends={}\n"
+      "for o in ('path','min_twist','direction'):\n"
+      "    f=orientsweep.sweep(s,path,orientation=o,merge=False,direction=orientsweep.planes.right if o=='direction' else None)\n"
+      "    d=f.GetDefinition()\n"
+      "    body=f.GetFaces()[0].GetBody()\n"
+      "    ends[o]=(d.PathAlignmentType,top_vertices(body,40*mm),body.GetMassProperties(1)[3]/mm**3)\n"
+      "    orientsweep.doc.ClearSelection2(True); f.Select2(False,0); orientsweep.doc.Extension.DeleteSelection2(0)\n")
+    ends = r("ends")
+    assert [ends[o][0] for o in ("path", "min_twist", "direction")] == [0, 10, 2]
+    # the 3D helix twists a path-following profile; minimum twist ends elsewhere
+    assert max(abs(a - b) for a, b in zip(sum(ends["path"][1], []), sum(ends["min_twist"][1], []))) > 1
+    # aligned with the right plane's normal (X), the 10 mm edges stay parallel to X
+    xs = sorted(v[0] for v in ends["direction"][1])
+    assert xs[-1] - xs[0] == pytest.approx(10, abs=1e-3)
+    assert sorted({v[0] for v in ends["direction"][1]}) == pytest.approx([xs[0], xs[0] + 10], abs=1e-3)
+
+
+@pytest.mark.parametrize("align,removed", [(False, math.pi * 9 * 20 - 4.5), (True, math.pi * 9 * 20)])
+def test_sweep_cut_align_end_faces(r, align, removed):
+    # Wedge whose top face y = 20 + x/4 crosses the end of a 20 mm path: square to the path the
+    # cut misses r^3/6 = 4.5 mm3 above y = 20 (x > 0) and overshoots as much below it (x < 0, outside
+    # the body); aligned with the end face it ends on the slanted face, a whole 20 mm cylinder.
+    r(NEW_PART.format(name="alignsweep") + "opened.append(alignsweep)\n"
+      "with alignsweep.sketch(alignsweep.planes.front) as w:\n"
+      "    w.line((-20*mm,0),(20*mm,0)); w.line((20*mm,0),(20*mm,25*mm))\n"
+      "    w.line((20*mm,25*mm),(-20*mm,15*mm)); w.line((-20*mm,15*mm),(-20*mm,0))\n"
+      "alignsweep.extrude(w,20*mm)\n"
+      "with alignsweep.sketch(alignsweep.planes.top) as s:\n    s.circle((0,-10*mm),3*mm)\n"
+      "with alignsweep.sketch3d() as path:\n    path.line((0,0,10*mm),(0,20*mm,10*mm))\n"
+      f"f=alignsweep.sweep(s,path,cut=True,align_end_faces={align!r})")
+    assert r("f.GetDefinition().AlignWithEndFaces") is align
+    assert r("16000-alignsweep.mass['volume']/mm**3") == pytest.approx(removed, rel=2e-4)
+    assert r("alignsweep.doc.ForceRebuild3(False)") is True
+
+
+LOFT_ON_CYLINDER = (
+    "with {n}.sketch({n}.planes.front) as c:\n    c.circle((0,0),10*mm)\n"
+    "{n}.extrude(c,20*mm)\n"
+    "top={n}.faces.normal(Z).largest()\n"
+    "pl={n}.offset_plane({n}.planes.front,40*mm)\n"
+    "with {n}.sketch(pl) as t:\n    t.circle((0,0),6*mm)\n"
+    "def joint(model,z):\n"
+    "    for fc in model.bodies()[0].GetFaces():\n"
+    "        s=fc.GetSurface()\n"
+    "        if s.IsPlane() or s.IsCylinder(): continue\n"
+    "        p=fc.GetClosestPointOn(.05,0.,z)\n"
+    "        ev=s.EvaluateAtPoint(p[0],p[1],p[2])\n"
+    "        return list(p[:3]),list(ev[:3]),sorted([ev[9],ev[10]])\n")
+
+
+@pytest.mark.parametrize("tangency", [None, "faces", "curvature"])
+def test_loft_from_face_tangency(r, tangency):
+    # Loft from the top face of a dia 20 cylinder to a dia 12 circle 20 mm higher. Free, the side
+    # is a cone (normal tilted by atan(4/20)); tangent to the faces it leaves the cylinder vertically
+    # but bends at once (axial curvature ~29 /m); curvature continuous it starts straight (~0 /m)
+    # like the cylinder's own generators.
+    r(NEW_PART.format(name="faceloft") + "opened.append(faceloft)\n"
+      + LOFT_ON_CYLINDER.format(n="faceloft")
+      + f"f=faceloft.loft([top,t],start_tangency={tangency!r})\n"
+      "j=joint(faceloft,20.01*mm)")
+    assert r("f.GetDefinition().StartTangencyType") == {None: 0, "faces": 3, "curvature": 4}[tangency]
+    point, normal, k = r("j")
+    assert point[2] == pytest.approx(.02, abs=2e-5) and point[0] == pytest.approx(.01, abs=1e-6)
+    if tangency is None:
+        assert normal[2] > .1        # leaves the cylinder at an angle
+    else:
+        assert normal == pytest.approx([1, 0, 0], abs=2e-4)
+        assert k[1] == pytest.approx(1 / .0102, rel=.01)   # circumferential, ~1/r at the joint
+        assert (k[0] > 20) if tangency == "faces" else (abs(k[0]) < 1)
+    assert r("len(faceloft.bodies())") == 1
+    assert r("faceloft.doc.ForceRebuild3(False)") is True
+    assert r("joint(faceloft,20.01*mm)[2]") == pytest.approx(k, abs=.05)
+
+
+@pytest.mark.parametrize("weight,volume", [(2., 9481.0397), (.5, 7620.0363)])
+def test_loft_one_end_weight(r, weight, volume):
+    # 20 x 20 square to 10 x 10 square 30 mm up, only the start normal to its profile: the side
+    # leaves the base vertically, the longer tangent the fuller; the end is free.
+    r(NEW_PART.format(name="oneend") + "opened.append(oneend)\n"
+      "with oneend.sketch(oneend.planes.front) as a:\n    a.rect((0,0),20*mm,20*mm)\n"
+      "pl=oneend.offset_plane(oneend.planes.front,30*mm)\n"
+      "with oneend.sketch(pl) as b:\n    b.rect((0,0),10*mm,10*mm)\n"
+      f"f=oneend.loft([a,b],start_normal=True,start_weight={weight!r})\n"
+      "d=f.GetDefinition()\n"
+      "side=min(oneend.bodies()[0].GetFaces(),key=lambda fc:math.dist(fc.GetClosestPointOn(.05,0.,.0001)[:3],(.05,0.,.0001)))\n"
+      "ev=side.GetSurface().EvaluateAtPoint(*side.GetClosestPointOn(.05,0.,.0001)[:3])")
+    assert r("[d.StartTangencyType,d.EndTangencyType,d.StartTangentLength]") == [1, 0, weight]
+    assert r("oneend.mass['volume']/mm**3") == pytest.approx(volume, rel=1e-5)
+    assert r("abs(ev[2])") < 2e-3          # vertical at the base
+    assert r("oneend.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("influence", ["next_guide", "global", "next_sharp", "next_edge"])
+def test_loft_guide_influence(r, influence):
+    # One guide bulging out from the middle of the +X side. Next guide/global: the whole +X side
+    # follows it (the side 5 mm off the guide bulges as far); next sharp/next edge: the bulge stays
+    # around the guide.
+    r(NEW_PART.format(name="influence") + "opened.append(influence)\n"
+      "with influence.sketch(influence.planes.front) as a:\n    a.rect((0,0),20*mm,20*mm)\n"
+      "pl=influence.offset_plane(influence.planes.front,30*mm)\n"
+      "with influence.sketch(pl) as b:\n    b.rect((0,0),10*mm,10*mm)\n"
+      "with influence.sketch3d() as g:\n    g.spline([(10*mm,0,0),(16*mm,0,15*mm),(5*mm,0,30*mm)])\n"
+      f"f=influence.loft([a,b],guides=g,guide_influence={influence!r})\n"
+      "def reach(y):\n"
+      "    best=None\n"
+      "    for fc in influence.bodies()[0].GetFaces():\n"
+      "        p=fc.GetClosestPointOn(.05,y,.011)\n"
+      "        d=math.dist(p[:3],(.05,y,.011))\n"
+      "        if best is None or d<best[0]: best=(d,list(p[:3]))\n"
+      "    return best[1]\n"
+      "far=reach(5*mm)")
+    assert r("f.GetDefinition().GuideCurveInfluence") == {"next_guide": 0, "next_sharp": 1, "next_edge": 2, "global": 3}[influence]
+    peak = r("reach(0.)")
+    assert peak[0] == pytest.approx(.016, abs=1e-3)   # the guide's bulge either way
+    if influence in ("next_guide", "global"):
+        far = r("far")
+        assert far[0] == pytest.approx(peak[0], abs=1e-5) and far[1] == pytest.approx(.005, abs=1e-6)
+    else:
+        assert r("far[1]") < .001       # nearest bulge is back at the guide
+    assert r("influence.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("tangency", [None, "faces"])
+def test_surface_loft_from_edge_tangent(r, tangency):
+    # Surface loft from the cylinder's top edge: tangent to its side it leaves vertically.
+    r(NEW_PART.format(name="sloft") + "opened.append(sloft)\n"
+      + LOFT_ON_CYLINDER.format(n="sloft")
+      + f"f=sloft.surface_loft([list(top.GetEdges())[0],t],start_tangency={tangency!r})\n"
+      "face=f.GetFaces()[0]\n"
+      "p=face.GetClosestPointOn(.05,0.,.02001)\n"
+      "ev=face.GetSurface().EvaluateAtPoint(p[0],p[1],p[2])\n"
+      "n=list(ev[:3])")
+    assert r("f.GetTypeName2()") == "BlendRefSurface"
+    assert r("[p[0],p[2]]") == pytest.approx([.01, .02], abs=1e-5)
+    if tangency:
+        assert r("n") == pytest.approx([1, 0, 0], abs=2e-4)
+    else:
+        assert r("n[2]") > .1
+    msg = r("try:\n    sloft.surface_loft([list(top.GetEdges())[0],t],start_tangency='curvature')\n    m='none'\n"
+            "except ValueError as e:\n    m=str(e)\nm")
+    assert "curvature" in msg
+
+
+@pytest.mark.parametrize("outward,from_wall,added,half", [
+    (False, False, 36 * (36 - 324 * math.tan(math.radians(1))), {3: 1 - 17 * math.tan(math.radians(1)), 19: 1 - math.tan(math.radians(1))}),
+    (True, False, 36 * (36 + 324 * math.tan(math.radians(1))), {3: 1 + 17 * math.tan(math.radians(1)), 19: 1 + math.tan(math.radians(1))}),
+    (False, True, 36 * (36 + 324 * math.tan(math.radians(1))), {3: 1 + math.tan(math.radians(1)), 19: 1 + 17 * math.tan(math.radians(1))}),
+])
+def test_rib_draft(r, outward, from_wall, added, half):
+    # Open 40 x 40 x 20 box, 2 mm walls; a 2 mm rib across it from its rim (z 20) down to the floor
+    # (z 2): 36 mm long, 18 mm high. Drafted 1 deg per face, the half-thickness changes by tan(1 deg)
+    # per mm away from where the thickness holds (the sketch plane, or the floor from the wall).
+    r(NEW_PART.format(name="ribdraft") + "opened.append(ribdraft)\n"
+      "from swpy import geometry as geo\n"
+      "with ribdraft.sketch(ribdraft.planes.front) as s:\n    s.rect((0,0),40*mm,40*mm)\n"
+      "ribdraft.extrude(s,20*mm)\nribdraft.shell(ribdraft.faces.normal(Z).largest(),2*mm)\n"
+      "v0=ribdraft.mass['volume']\npl=ribdraft.offset_plane(ribdraft.planes.front,20*mm)\n"
+      "with ribdraft.sketch(pl) as s:\n    s.line((-20*mm,0),(20*mm,0))\n"
+      f"f=ribdraft.rib(s,2*mm,normal=True,draft=math.radians(1),draft_outward={outward!r},draft_from_wall={from_wall!r})\n"
+      "d=f.GetDefinition()\n"
+      "half={}\n"
+      "for z in (3,19):\n"
+      "    hits=geo.ray_intersections(ribdraft,ribdraft.bodies(),[(5*mm,-10*mm,z*mm)],[(0,1,0)])\n"
+      "    half[z]=max(-h['point'][1] for h in hits)/mm\n")
+    assert r("[d.EnableDraft,d.DraftOutward,d.DraftFromWall]") == [True, outward, from_wall]
+    assert r("d.DraftAngle") == pytest.approx(math.radians(1))
+    assert r("(ribdraft.mass['volume']-v0)/mm**3") == pytest.approx(added, rel=1e-6)
+    got = r("half")
+    assert [got["3"] if "3" in got else got[3], got["19"] if "19" in got else got[19]] == pytest.approx([half[3], half[19]], abs=1e-4)
+    assert r("ribdraft.doc.ForceRebuild3(False)") is True
+
+
+def test_edit_shell_thicknesses(r):
+    # 20 x 30 x 20 block, top open, 2 mm walls, +X 3 mm and +Y 4 mm: cavity 15 x 24 x 18.
+    r(NEW_PART.format(name="editshell") + "opened.append(editshell)\n"
+      "with editshell.sketch(editshell.planes.front) as s:\n    s.rect((0,0),20*mm,30*mm)\n"
+      "editshell.extrude(s,20*mm)\n"
+      "f=editshell.shell(editshell.faces.normal(Z).largest(),2*mm,alternate=[(editshell.faces.normal(X).largest(),3*mm),"
+      "(editshell.faces.normal(Y).largest(),4*mm)])\n"
+      "vols=[editshell.mass['volume']/mm**3]\n"
+      "editshell.edit_shell(f,alternate=[5*mm,4*mm]); vols.append(editshell.mass['volume']/mm**3)\n"
+      "editshell.edit_shell(f,alternate=[3*mm,6*mm]); vols.append(editshell.mass['volume']/mm**3)\n"
+      "editshell.edit_shell(f,thickness=1*mm); vols.append(editshell.mass['volume']/mm**3)\n"
+      "d=f.GetDefinition()\n"
+      "try:\n    editshell.edit_shell(f,alternate=[3*mm]); err=None\nexcept ValueError as e:\n    err=str(e)\n")
+    cavity = lambda wall, tx, ty: (20 - wall - tx) * (30 - wall - ty) * (20 - wall)
+    assert r("vols") == pytest.approx([12000 - cavity(2, 3, 4), 12000 - cavity(2, 5, 4),
+                                       12000 - cavity(2, 3, 6), 12000 - cavity(1, 3, 6)])
+    assert r("[d.Thickness,d.GetMultipleThicknessAtIndex(0),d.GetMultipleThicknessAtIndex(1)]") == pytest.approx([.001, .003, .006])
+    assert "2 other-thickness" in r("err")
+    assert r("editshell.doc.ForceRebuild3(False)") is True
+    assert r("editshell.mass['volume']/mm**3") == pytest.approx(12000 - cavity(1, 3, 6))
+
+
+def test_dims_inactive_configurations_without_activation(r):
+    # Values set per configuration are read natively, no activation. A configuration not built since
+    # a change to "all" reads a false 0 natively: "auto" checks it by activation, False reports None.
+    r(NEW_PART.format(name="cfgread") + "opened.append(cfgread)\n"
+      "with cfgread.sketch(cfgread.planes.front) as s:\n    s.rect((0,0),20*mm,20*mm)\n"
+      "f=cfgread.extrude(s,10*mm)\nname='D1@'+f.Name\nbase=cfgread.active_configuration\n"
+      "cfgread.add_configuration('B',activate=False)\ncfgread.add_configuration('C',activate=False)\n"
+      "cfgread.dims.set(name,25*mm,configurations=['B'])\ncfgread.dims.set(name,35*mm,configurations=['C'])\n"
+      "switches=[]\norig_activate=cfgread.activate_configuration\n"
+      "cfgread.activate_configuration=lambda c:(switches.append(c),orig_activate(c))[1]\n"
+      "face=cfgread.faces.normal(Z).largest()\n"
+      "first=cfgread.dims.get_values(name,configurations='all')\nn_first=len(switches)\n"
+      "area=face.GetArea()\n"
+      "cfgread.dims.set(name,12*mm,configurations='all')\n"
+      "raw=cfgread.dims.get_values(name,configurations='all',activate=False)\n"
+      "checked=cfgread.dims.get_values(name,configurations='all')\n"
+      "del cfgread.activate_configuration\n")
+    assert r("first") == {r("base"): pytest.approx(.01), "B": pytest.approx(.025), "C": pytest.approx(.035)}
+    assert r("n_first") == 0                       # nothing activated, the face proxy still answers
+    assert r("area") == pytest.approx(.0004)
+    assert r("raw") == {r("base"): pytest.approx(.012), "B": None, "C": None}
+    assert r("checked") == {r("base"): pytest.approx(.012), "B": pytest.approx(.012), "C": pytest.approx(.012)}
+    assert r("switches") == ["B", "C", r("base")]
+    assert r("cfgread.active_configuration") == r("base")
+
+
+NESTED_ASM = (
+    "nb = Model.new_part(units='mm')\n"
+    "with nb.sketch(nb.planes.front) as s:\n    s.rect((0, 0), 20 * mm, 10 * mm)\n"
+    "nb.extrude(s, 5 * mm)\nnbpath = nb.save(os.path.join(out, 'nblk.SLDPRT'))\n"
+    "ns = Model.new_assembly(units='mm')\nns.add_component(nbpath)\nns.add_component(nbpath, (.05, 0, 0))\n"
+    "nspath = ns.save(os.path.join(out, 'nsub.SLDASM'))\n"
+    "nt = Model.new_assembly(units='mm')\n"
+    "nt.add_component(nspath)\nnt.add_component(nspath, (0, .1, 0))\nnt.add_component(nbpath, (0, .2, 0))\n"
+    "ntpath = nt.save(os.path.join(out, 'ntop.SLDASM'))\n"
+    "for d in (nt, ns, nb):\n    d.close()\n"
+    "nt = Model.open(ntpath)\nopened.append(nt)\n")
+
+
+def test_nested_component_tree_and_bom(r):
+    r(NEW_PART.format(name="unused") + "opened.append(unused)\n" + NESTED_ASM
+      + "tree = nt.component_tree()\n"
+      "rows = [(t['name'], t['parent'], t['depth'], os.path.basename(t['path']), t['state'], t['virtual']) for t in tree]\n"
+      "flat = [(b['name'], b['quantity']) for b in nt.bom(top_level=False, parts_only=True)]\n"
+      "nested = [(b['name'], b['quantity']) for b in nt.bom(top_level=False)]\n")
+    rows = r("rows")
+    assert len(rows) == 7
+    assert sorted(x[:4] for x in rows) == [
+        ["nblk-1", None, 0, "nblk.SLDPRT"],
+        ["nsub-1", None, 0, "nsub.SLDASM"], ["nsub-1/nblk-1", "nsub-1", 1, "nblk.SLDPRT"], ["nsub-1/nblk-2", "nsub-1", 1, "nblk.SLDPRT"],
+        ["nsub-2", None, 0, "nsub.SLDASM"], ["nsub-2/nblk-1", "nsub-2", 1, "nblk.SLDPRT"], ["nsub-2/nblk-2", "nsub-2", 1, "nblk.SLDPRT"]]
+    names = [x[0] for x in rows]          # tree order: children straight after their parent
+    for sub in ("nsub-1", "nsub-2"):
+        i = names.index(sub)
+        assert sorted(names[i + 1:i + 3]) == [sub + "/nblk-1", sub + "/nblk-2"]
+    assert {x[4] for x in rows} == {"resolved"} and not any(x[5] for x in rows)
+    assert r("flat") == [["nblk", 5]]
+    assert r("nested") == [["nblk", 5], ["nsub", 2]]
+    assert r("nt.mass['volume'] / mm**3") == pytest.approx(5 * 1000)
+
+
+def test_lightweight_and_virtual_components(r):
+    # an assembly still open from the test before keeps nsub loaded, and lightweight does not take
+    r("for d in list(sw.GetDocuments() or []):\n"
+      "    if d.GetTitle().lower().startswith(('ntop', 'nsub', 'nblk')):\n        sw.CloseDoc(d.GetTitle())\n")
+    r(NEW_PART.format(name="unused2") + "opened.append(unused2)\n" + NESTED_ASM
+      + "nt.set_component_state('nsub-1', 'lightweight')\n"
+      "states = {t['name']: t['state'] for t in nt.component_tree()}\n"
+      "lw_mass = nt.mass['volume'] / mm**3\n"
+      "nt.set_component_state('nsub-1', 'resolved')\n"
+      "resolved = {t['name']: t['state'] for t in nt.component_tree()}\n"
+      "v = nt.make_virtual(nt.component('nblk-1'))\n"
+      "vrow = [(t['name'], t['virtual']) for t in nt.component_tree() if t['depth'] == 0]\n"
+      "vp = nt.add_virtual_part()\n"
+      "with nt.edit_virtual_part(vp) as vm:\n"
+      "    with vm.sketch(vm.planes.front) as s:\n        s.rect((0, -.05), 10 * mm, 10 * mm)\n"
+      "    vm.extrude(s, 10 * mm)\n"
+      "active = sw.ActiveDoc.GetTitle() == nt.doc.GetTitle()\n"
+      "after = [(b['name'], b['quantity']) for b in nt.bom()]\n"
+      "total = nt.mass['volume'] / mm**3\n")
+    states = r("states")
+    # lightweight goes with the referenced file: both copies of nsub go together, the parts in them
+    # (another file) and the loose part stay resolved
+    assert states == {"nsub-1": "lightweight", "nsub-2": "lightweight", "nblk-1": "resolved",
+                      **{f"nsub-{i}/nblk-{j}": "resolved" for i in (1, 2) for j in (1, 2)}}
+    assert r("lw_mass") == pytest.approx(5000)
+    assert set(r("resolved").values()) == {"resolved"}
+    assert r("[nt.component('nsub-1/nblk-1').Name2, nt.component('nblk-9')]") == ["nsub-1/nblk-1", None]
+    assert r("v.IsVirtual") is True and r("v.Name2").startswith("Copy of nblk^ntop")
+    assert sorted(r("vrow")) == sorted([[r("v.Name2"), True], ["nsub-1", False], ["nsub-2", False]])
+    assert r("vp.IsVirtual") is True and r("active") is True
+    assert r("total") == pytest.approx(5000 + 1000)       # the new virtual part's 10 mm cube counts
+    names = sorted(x[0] for x in r("after"))
+    assert len(names) == 3 and "nsub" in names and any(n.startswith("Copy of nblk^ntop") for n in names)
+    assert any(n.startswith("Part") and n.endswith("^ntop") for n in names)
+
+
+BAR_PART = (
+    "bar = Model.new_part(units='mm')\nopened.append(bar)\n"
+    "with bar.sketch(bar.planes.front) as s:\n    s.rect((0, 0), 100 * mm, 20 * mm)\n"
+    "bar.extrude(s, 10 * mm)\n"
+    "with bar.sketch(bar.faces.normal(Z).largest()) as s:\n    s.circle((30 * mm, 0), 4 * mm)\n"
+    "bar.cut(s, None)\nbar.save(os.path.join(out, 'gbar.SLDPRT'))\n"
+    "def axes(v):\n"
+    "    t = list(v.ModelToViewTransform.ArrayData)\n"
+    "    return [[round(t[3 * i + j], 6) for j in range(3)] for i in range(3)]\n")
+
+
+@pytest.mark.parametrize("mode", ["standard", "first_angle"])
+def test_drawing_projection_angle(r, mode):
+    # Rows: where model x, y, z go in the view (sheet x right, y up, z out of the sheet). The top view
+    # (model +y towards the viewer) is above the front in third angle, below it in first angle; the
+    # side view to the right of the front shows the right side (+x towards the viewer) in third
+    # angle, the left side (+x away) in first angle.
+    r(BAR_PART + f"pd = bar.create_drawing('gb', views={mode!r}, units='mm')\nopened.append(pd)\n"
+      "vs = pd.views()\ngot = [(list(v.Position), axes(v)) for v in vs]")
+    (front_at, front), (top_at, top), (side_at, side) = r("got")
+    assert front == [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    assert top[1] == [0, 0, 1] and top[2] == [0, -1, 0]
+    assert top_at[0] == pytest.approx(front_at[0]) and side_at[1] == pytest.approx(front_at[1])
+    if mode == "standard":
+        assert top_at[1] > front_at[1] and side_at[0] > front_at[0] and side[0] == [0, 0, 1]
+    else:
+        assert top_at[1] < front_at[1] and side_at[0] > front_at[0] and side[0] == [0, 0, -1]
+
+
+def test_drawing_break_crop_broken_out(r):
+    r(BAR_PART + "pd = bar.create_drawing('gb', views='first_angle', units='mm')\nopened.append(pd)\n"
+      "front, top, side = pd.views()\n"
+      "scale, gap = front.ScaleDecimal, front.BreakLineGap\n"
+      "b0 = list(front.GetOutline())\npd.break_view(front, (-40 * mm, 0, 0), (0, 0, 0))\nb1 = list(front.GetOutline())\n"
+      "c0 = list(top.GetOutline())\npd.crop_view(top, (30 * mm, 0, 5 * mm), 12 * mm)\nc1 = list(top.GetOutline())\n"
+      "hatch0 = side.GetFaceHatchCount()\n"
+      "pd.broken_out_section(side, (30 * mm, 0, 5 * mm), 8 * mm, 40 * mm)\n"
+      "got = [side.GetBreakOutSectionCount(), side.GetFaceHatchCount(), top.IsCropped(), front.IsBroken()]\n"
+      "try:\n    pd.crop_view(front, (0, 0, 0), 5 * mm); err = None\nexcept FeatureError as e:\n    err = str(e)\n")
+    scale, gap = r("[scale, gap]")
+    b0, b1 = r("b0"), r("b1")
+    # 40 mm of model at the view scale, less the gap the break lines keep
+    assert (b0[2] - b0[0]) - (b1[2] - b1[0]) == pytest.approx(.04 * scale - gap, abs=1e-6)
+    assert b1[1] == pytest.approx(b0[1]) and b1[3] == pytest.approx(b0[3])
+    c0, c1 = r("c0"), r("c1")
+    assert c1[2] - c1[0] < (c0[2] - c0[0]) / 2 and c0[0] < c1[0] < c1[2] < c0[2]
+    assert r("hatch0") == 0 and r("got") == [1, r("side.GetFaceHatchCount()"), True, True]
+    assert r("side.GetFaceHatchCount()") > 0
+    assert "cannot be cropped" in r("err")      # a broken view
+
+
+def test_export_options_restore_settings(r):
+    # 20 x 30 x 10 block with a dia 10 hole. STEP schema per AP; STL binary (84 + 50 n bytes) or
+    # ASCII, in mm or m (20 mm wide: 20 or 0.02), coarse fewer triangles than fine. The application
+    # settings the options use are back as they were afterwards.
+    r(NEW_PART.format(name="expo") + "opened.append(expo)\n"
+      "import struct\nfrom swpy import swconst as C\n"
+      "I, T = C.swUserPreferenceIntegerValue_e, C.swUserPreferenceToggle_e\n"
+      "def prefs():\n"
+      "    return [sw.GetUserPreferenceIntegerValue(I.swStepAP), sw.GetUserPreferenceIntegerValue(I.swExportStlUnits),"
+      " sw.GetUserPreferenceIntegerValue(I.swSTLQuality), sw.GetUserPreferenceToggle(T.swSTLBinaryFormat)]\n"
+      "with expo.sketch(expo.planes.front) as s:\n    s.rect((0, 0), 20 * mm, 30 * mm)\n    s.circle((0, 0), 5 * mm)\n"
+      "expo.extrude(s, 10 * mm)\nbefore = prefs()\n"
+      "def schema(ap):\n"
+      "    txt = open(expo.export(os.path.join(out, f'e{ap}.step'), options={'ap': ap}), encoding='latin-1').read()\n"
+      "    return txt[txt.index('FILE_SCHEMA'):].split(\"'\")[1]\n"
+      "schemas = [schema(203), schema(214)]\n"
+      "def stl(name, **o):\n"
+      "    data = open(expo.export(os.path.join(out, name), options=o), 'rb').read()\n"
+      "    if data[:5] == b'solid':\n"
+      "        xs = [float(l.split()[1]) for l in data.decode().splitlines() if l.strip().startswith('vertex')]\n"
+      "        return ['ascii', len(xs) // 3, round(max(xs) - min(xs), 6)]\n"
+      "    n = struct.unpack('<I', data[80:84])[0]\n"
+      "    xs = [struct.unpack('<f', data[84 + 50 * k + 12 + 12 * j:88 + 50 * k + 12 + 12 * j])[0] for k in range(n) for j in range(3)]\n"
+      "    return ['binary', n, len(data) == 84 + 50 * n, round(max(xs) - min(xs), 6)]\n"
+      "stls = [stl('a.stl', binary=True, units='mm', quality='fine'), stl('b.stl', binary=False, units='m', quality='fine'),"
+      " stl('c.stl', binary=True, units='mm', quality='coarse')]\n"
+      "after = prefs()\n"
+      "errs = []\n"
+      "for bad in ({'ap': 242}, {'binary': True}):\n"
+      "    try:\n        expo.export(os.path.join(out, 'x.step'), options=bad)\n"
+      "    except ValueError as e:\n        errs.append(str(e))\n")
+    assert r("schemas") == ["CONFIG_CONTROL_DESIGN", "AUTOMOTIVE_DESIGN"]
+    fine, ascii_m, coarse = r("stls")
+    assert fine[0] == "binary" and fine[2] is True and fine[3] == pytest.approx(20, abs=1e-4)
+    assert ascii_m[0] == "ascii" and ascii_m[1] == fine[1] and ascii_m[2] == pytest.approx(.02, abs=1e-7)
+    assert coarse[0] == "binary" and coarse[1] < fine[1]
+    assert r("after") == r("before")
+    errs = r("errs")
+    assert "203 or 214" in errs[0] and "not supported for .step" in errs[1]
+
+
+def test_save_and_export_warnings(r):
+    # A fillet made too big fails on rebuild: saving and exporting still work (last good geometry)
+    # but SOLIDWORKS warns RebuildError.
+    r(NEW_PART.format(name="warned") + "opened.append(warned)\n"
+      "import warnings\nfrom swpy.drawing import SaveWarning\n"
+      "with warned.sketch(warned.planes.front) as s:\n    s.rect((0, 0), 20 * mm, 30 * mm)\n"
+      "warned.extrude(s, 10 * mm)\nfl = warned.fillet(warned.edges.parallel(Z), 4 * mm)\n"
+      "clean = []\n"
+      "with warnings.catch_warnings(record=True) as w:\n"
+      "    warnings.simplefilter('always')\n"
+      "    warned.export(os.path.join(out, 'clean.step'))\n"
+      "    clean = [str(x.message) for x in w]\n"
+      "warned.doc.Parameter('D1@' + fl.Name).SystemValue = 40 * mm\nwarned.doc.EditRebuild3()\n"
+      "with warnings.catch_warnings(record=True) as w:\n"
+      "    warnings.simplefilter('always')\n"
+      "    p1 = warned.export(os.path.join(out, 'warned.step'))\n"
+      "    p2 = warned.save(os.path.join(out, 'warned.SLDPRT'))\n"
+      "    got = [(x.category.__name__, str(x.message)) for x in w]\n"
+      "try:\n    warned.export(os.path.join(out, 'warned2.step'), on_warning='raise'); err = None\n"
+      "except FeatureError as e:\n    err = str(e)\n"
+      "with warnings.catch_warnings(record=True) as w:\n"
+      "    warnings.simplefilter('always')\n"
+      "    warned.export(os.path.join(out, 'warned3.step'), on_warning='ignore')\n"
+      "    ignored = len(w)\n")
+    assert r("clean") == []
+    got = r("got")
+    assert [g[0] for g in got] == ["SaveWarning", "SaveWarning"]
+    assert all("RebuildError" in g[1] for g in got)
+    assert r("os.path.exists(p1) and os.path.exists(p2)") is True
+    assert "RebuildError" in r("err") and r("ignored") == 0
+
+
+def test_surface_sweep_follows_guide_curves(r):
+    # The rectangle's diagonal swept up the 30 mm path between the two corner helices: following
+    # both guides, the far edge is the diagonal turned by 90 degrees.
+    r(NEW_PART.format(name="sguide") + "opened.append(sguide)\n"
+      + SWEEP_FIXTURE.format(n="sguide", path=STRAIGHT, nguides=2).replace(
+          "    s.rect((0,0),10*mm,4*mm)\n", "    s.line((-5*mm,-2*mm),(5*mm,2*mm))\n")
+      + "f=sguide.surface_sweep(s,path,guides=guides,orientation='guides')\n"
+      "face=f.GetFaces()[0]\n")
+    assert r("f.GetDefinition().TwistControlType") == 3
+    assert sum(r("top_vertices(face.GetBody(),29.9*mm)"), []) == pytest.approx([-2, 5, 30, 2, -5, 30], abs=1e-3)
+    # a helicoid strip: half-width a, turning k = (pi/2)/30 mm per mm of height
+    a, k = math.hypot(5, 2), (math.pi / 2) / 30
+    helicoid = 2 * 30 * (a / 2 * math.sqrt(1 + (k * a) ** 2) + math.asinh(k * a) / (2 * k))
+    assert r("face.GetArea()/mm**2") == pytest.approx(helicoid, rel=5e-3)
