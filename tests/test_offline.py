@@ -664,6 +664,11 @@ _U = Untouchable()
     lambda: drawing.table(_U, [["a"]], (0, 0), row_height=-1.),
     lambda: drawing.balloons(_U, _U, layout="spiral"),
     lambda: drawing.balloons(_U, _U, style="cloud"),
+    lambda: drawing.table(_U, [["a", "b"]], (0, 0), merge=[(0, 0, 1, 1)]),         # past the last row
+    lambda: drawing.table(_U, [["a"]], (0, 0), border="heavy"),
+    lambda: drawing.frame(_U, margin=0.),
+    lambda: drawing.view_arrow(_U, (0, 0), "B", direction=(0, 0)),
+    lambda: drawing.view_arrow(_U, (0, 0), " "),
 ])
 def test_drawing_arguments_rejected(call):
     with pytest.raises(ValueError):

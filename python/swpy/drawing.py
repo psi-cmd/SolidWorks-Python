@@ -169,8 +169,11 @@ def add_view(model, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, con
         raise FeatureError(f"inserting view {view!r} failed")
     # With "automatically scale new drawing views" on, the first view rescales the sheet (1:1.5
     # became 1:2); the sheet keeps the scale it was given.
-    if list(sheet.GetProperties2())[2:4] != kept and not sheet.SetScale(kept[0], kept[1], True, False):
-        raise FeatureError(f"restoring the sheet scale {kept[0]:g}:{kept[1]:g} failed")
+    if list(sheet.GetProperties2())[2:4] != kept:
+        if not sheet.SetScale(kept[0], kept[1], True, False):
+            raise FeatureError(f"restoring the sheet scale {kept[0]:g}:{kept[1]:g} failed")
+        if scale is None:                      # the view had been given the rescaled sheet's scale
+            v.UseSheetScale = True
     if config is not None:
         v.ReferencedConfiguration = config
         if v.ReferencedConfiguration != config:
@@ -1079,10 +1082,17 @@ def geometric_tolerance(model, view, entity, symbol, value, datums=(), *, at, di
 _TOP_LEFT, _TOP_RIGHT = 1, 2      # swBOMConfigurationAnchorType_e
 
 
-def table(model, rows, at, *, template="", widths=None, row_height=None, text_height=None, font=None):
+_LINE_WEIGHTS = {"thin": _c.swLineWeights_e.swLW_THIN, "normal": _c.swLineWeights_e.swLW_NORMAL,
+                 "thick": _c.swLineWeights_e.swLW_THICK}
+
+
+def table(model, rows, at, *, template="", widths=None, row_height=None, text_height=None, font=None,
+          merge=(), border=None):
     """General table with `rows` (lists of texts; the first row is a row like the others), top-left at
     sheet position `at`. widths: column widths (m), row_height (m), text_height (m); font: typeface
-    (default FangSong when a text has Chinese characters, as for `note`). Returns the ITableAnnotation."""
+    (default FangSong when a text has Chinese characters, as for `note`); merge: (first row, first
+    column, last row, last column) cell ranges shown as one cell with the first cell's text; border:
+    'thin', 'normal' or 'thick' outline (a title block's). Returns the ITableAnnotation."""
     rows = [[("" if v is None else str(v)) for v in row] for row in rows]
     if not rows or not max(map(len, rows)):
         raise ValueError("give at least one nonempty row")
@@ -1091,6 +1101,11 @@ def table(model, rows, at, *, template="", widths=None, row_height=None, text_he
         raise ValueError(f"give {width} positive column widths")
     if (row_height is not None and row_height <= 0) or (text_height is not None and text_height <= 0):
         raise ValueError("row and text heights must be positive")
+    merge = [tuple(int(v) for v in m) for m in merge]
+    if any(len(m) != 4 or not (0 <= m[0] <= m[2] < len(rows) and 0 <= m[1] <= m[3] < width) for m in merge):
+        raise ValueError(f"merge ranges are (row, column, last row, last column) inside {len(rows)} x {width}")
+    if border is not None and border not in _LINE_WEIGHTS:
+        raise ValueError(f"unknown border weight {border!r} (use {', '.join(_LINE_WEIGHTS)})")
     _activate(model)
     _sheet_mode(model)
     t = _drawing(model).InsertTableAnnotation2(False, at[0], at[1], _TOP_LEFT, template or "", len(rows), width)
@@ -1114,7 +1129,86 @@ def table(model, rows, at, *, template="", widths=None, row_height=None, text_he
     if row_height:
         for i in range(len(rows)):
             t.SetRowHeight(i, float(row_height), 0)
+    for r0, c0, r1, c1 in merge:
+        if (r0, c0) != (r1, c1) and not t.MergeCells(r0, c0, r1, c1):
+            raise FeatureError(f"merging cells {(r0, c0)}-{(r1, c1)} failed")
+    if border is not None:
+        t.BorderLineWeight = _LINE_WEIGHTS[border]
     return t
+
+
+def frame(model, *, binding=0.025, margin=0.01, thick=0.0005, thin=0.00025):
+    """Drawing frame on a sheet without a sheet format: the trimmed edge of the sheet in thin lines and the
+    border `margin` (m) inside it, `binding` from the left edge (GB: 25 / 10 mm with a binding edge, or
+    binding=margin), in thick lines. Line widths in m. Returns the frame's (x0, y0, x1, y1) on the sheet."""
+    if binding <= 0 or margin <= 0 or thick <= 0 or thin <= 0:
+        raise ValueError("margins and line widths must be positive")
+    _activate(model)
+    _sheet_mode(model)
+    w, h = _drawing(model).GetCurrentSheet().GetSize(0.0, 0.0)[1:3]
+    if binding + margin >= w or 2 * margin >= h:
+        raise ValueError("the margins leave no room on the sheet")
+    inner = (binding, margin, w - margin, h - margin)
+    sm, doc = model.doc.SketchManager, model.doc
+    for (x0, y0, x1, y1), width in (((0.0, 0.0, w, h), thin), (inner, thick)):
+        doc.ClearSelection2(True)
+        segs = [sm.CreateLine(a[0], a[1], 0, b[0], b[1], 0) for a, b in
+                (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0)))]
+        if any(s_ is None for s_ in segs):
+            raise FeatureError("drawing the frame failed")
+        _fix(doc, segs, width)
+    doc.ClearSelection2(True)
+    return inner
+
+
+def _fix(doc, segments, width=None):
+    """Fix sheet-sketch segments in place (an unconstrained sketch prints blue) and set their width."""
+    doc.ClearSelection2(True)
+    for i, s_ in enumerate(segments):
+        s_.Select4(i > 0, None)
+    if width is not None:
+        doc.SetLineWidthCustom(float(width))
+    doc.SketchAddConstraints("sgFIXED")
+    doc.ClearSelection2(True)
+
+
+def view_arrow(model, at, label, *, direction=(0, -1), length=0.012, head=(0.0038, 0.0012), width=0.00025):
+    """Viewing-direction arrow of a reference view (GB/T 4458.1) on the sheet: the arrow ends at `at`
+    (sheet position, m) pointing along `direction`, its letter `label` beside the arrow's tail. head:
+    (length, width) of the arrowhead. Returns the label's INote."""
+    dx, dy = (float(v) for v in direction)
+    n = math.hypot(dx, dy)
+    if n < 1e-12 or length <= head[0] or min(head) <= 0 or not str(label).strip():
+        raise ValueError("give a direction, a length beyond the head, a head size and a label")
+    dx, dy = dx / n, dy / n
+    x, y = float(at[0]), float(at[1])
+    tail = (x - dx * length, y - dy * length)
+    base = (x - dx * head[0], y - dy * head[0])
+    side = (-dy * head[1] / 2, dx * head[1] / 2)
+    _activate(model)
+    _sheet_mode(model)
+    sm = model.doc.SketchManager
+    pts = [tail, (x, y), (base[0] + side[0], base[1] + side[1]), (base[0] - side[0], base[1] - side[1])]
+    segs = [sm.CreateLine(a[0], a[1], 0, b[0], b[1], 0) for a, b in
+            ((pts[0], pts[1]), (pts[1], pts[2]), (pts[2], pts[3]), (pts[3], pts[1]))]
+    if any(s_ is None for s_ in segs):
+        raise FeatureError("drawing the view arrow failed")
+    _fix(model.doc, segs, width)
+    return note(model, str(label), (tail[0] + 0.002 * abs(dy) + 0.002, tail[1] + 0.002 * abs(dx)),
+                font="FangSong" if _cjk(str(label)) else None)
+
+
+def place_view(model, view, at):
+    """Move a view's centre to sheet position `at`, breaking its alignment with its parent first (a
+    section or projected view otherwise stays lined up). Under GB/T 4458.1 a view moved out of its
+    projection place is a reference view: label it, and mark the viewing direction on the view it is
+    seen from. Returns the view."""
+    view.RemoveAlignment()
+    view.Position = [float(at[0]), float(at[1])]
+    got = list(view.Position)
+    if abs(got[0] - at[0]) > 1e-6 or abs(got[1] - at[1]) > 1e-6:
+        raise FeatureError(f"moving view {view.Name!r} failed (it is at {got})")
+    return view
 
 
 def _column(texts, *names):

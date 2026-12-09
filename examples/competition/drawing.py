@@ -1,7 +1,10 @@
 # 12th "Gaojiao Cup" planetary gearbox: assembly drawing (question 1, part 3; drawing page 1, box 2).
-# A2 GB sheet, first angle, 1:1.5. Main view: full section A-A through the axis (shafts, pins and
-# fasteners uncut, GB/T 4458.6); top view below it. Balloons carry the numbers of table 1, the parts
-# list (明细栏) sits on the title block and is numbered upwards, header at the bottom (GB/T 10609.2).
+# A2, 1:1, GB frame with a binding edge and a title block of our own (no SOLIDWORKS sheet format: the
+# installed 'a2 - gb' format has an English title block). Main view: full section A-A through the axis
+# (shafts, pins and fasteners uncut, GB/T 4458.6) over the left of the sheet. The top view is moved to
+# the upper right, out of its projection place, so it is a reference view "B" with the viewing arrow
+# above the main view (GB/T 4458.1). Balloons carry the numbers of table 1; the parts list (明细栏)
+# sits on the title block, numbered upwards, header at the bottom (GB/T 10609.2).
 import math
 import os
 from swpy import drawing as D, swconst as C
@@ -46,14 +49,19 @@ UNCUT = ["05_output_shaft", "10_planet_shaft", "14_input_shaft", "16_washer_8", 
 asm = Model.open(ASM)
 drw = asm.create_drawing("gb", views=None, units="mm")
 first = D.sheets(drw)[0]
-drw.add_sheet("装配图", (0.594, 0.42), scale=(1, 1.5), first_angle=True, template="a2 - gb")
+drw.add_sheet("装配图", (0.594, 0.42), scale=(1, 1), first_angle=True)
 drw.delete_sheet(first)
+X0, Y0, X1, Y1 = drw.frame()                       # 25 / 10 mm margins: frame 25..584 x 10..410
 # GB balloons end in a dot on the part, also where SOLIDWORKS attaches them to an edge.
 drw.doc.SetUserPreferenceIntegerValue(C.swUserPreferenceIntegerValue_e.swDetailingArrowStyleForEdgeVertexAttachment,
                                       C.swArrowStyle_e.swDOT_ARROWHEAD)
 
-top = drw.add_view(ASM, "*Top", (0.15, 0.105))
-sec = drw.section_view(top, ((-0.1, 0, 0), (0.1, 0, 0)), (0.15, 0.29), "A", exclude=UNCUT)
+# Right column, 180 mm wide (title block width): parts list on the title block; the top view above it.
+TB_W, TB_H, ROW = 180 * MM, 56 * MM, 7 * MM
+RIGHT = X1 - TB_W
+top = drw.add_view(ASM, "*Top", (0.44, 0.30))           # upper right, above the parts list
+sec = drw.section_view(top, ((-0.1, 0, 0), (0.1, 0, 0)), (0.2, 0.2), "A", exclude=UNCUT)
+drw.place_view(sec, (0.175, 0.225))
 balloons = drw.balloons(sec, layout="sides", style="underline", numbers=number)
 
 
@@ -76,28 +84,41 @@ def ends(view):
 
 hi, lo = ends(sec)
 x0, y0, x1, y1 = sec.GetOutline()
-height = drw.dimension(sec, hi, lo, kind="vertical", at=(x0 - 0.03, (y0 + y1) / 2))
+height = drw.dimension(sec, hi, lo, kind="vertical", at=(x0 - 0.035, (y0 + y1) / 2))
 circles = [e for e in D.view_edges(top) if e.GetCurve().IsCircle()]
 rim = max(circles, key=lambda e: e.GetCurve().CircleParams[6])
 diameter = drw.dimension(top, rim, kind="diameter")
 for d in (height, diameter):
     d.ShowParenthesis = False          # overall sizes of an assembly drawing, not reference values
 
+# Reference view B: its letter above it, the viewing arrow with the letter above the main view.
+tx0, ty0, tx1, ty1 = top.GetOutline()
+drw.note("B", ((tx0 + tx1) / 2 - 2 * MM, ty1 + 8 * MM))
+# Arrow 12 mm above the output shaft's end, beside the axis, looking down.
+end_x, end_y = D._entity_point(sec, hi)
+drw.view_arrow((end_x + 25 * MM, end_y + 4 * MM), "B")
+
 drw.requirements(["行星轮组件装配完成后，将行星轮轴架和行星轮支架铆接在一起。",
                   "减速箱装配完成后，转动灵活，不能出现卡阻、爬行现象。",
-                  "检验合格后，减速箱内部加注润滑脂。"], (0.25, 0.13))
+                  "检验合格后，减速箱内部加注润滑脂。"], (X0 + 10 * MM, Y0 + 45 * MM))
 
-# Parts list: header at the bottom, numbered upwards, on top of the 180 mm title block.
-ROW = 7 * MM
+# Parts list: header at the bottom, numbered upwards, on top of the title block.
 rows = [[str(n), code, name, str(q), mat, mass, ""] for n, code, name, q, mat, mass in reversed(PARTS)]
 rows.append(["序号", "代号", "名称", "数量", "材料", "质量(g)", "备注"])
-TB_LEFT, TB_TOP = 0.4036, 0.066
-parts_list = drw.table(rows, (TB_LEFT, TB_TOP + ROW * len(rows)),
-                       widths=[w * MM for w in (10, 38, 44, 10, 36, 22, 20)], row_height=ROW, text_height=3.5 * MM)
+parts_list = drw.table(rows, (RIGHT, Y0 + TB_H + ROW * len(rows)),
+                       widths=[w * MM for w in (10, 38, 44, 10, 36, 22, 20)], row_height=ROW, text_height=3.5 * MM,
+                       border="thick")
 
-drw.note("洗衣机减速器", (0.497, 0.054))
-drw.note("XYJJSQ-00", (0.540, 0.042))
-drw.note("考号：", (0.537, 0.024))
+# Title block, 180 x 56 (layout after GB/T 10609.1, simplified as in the competition papers):
+# name and drawing number in the top rows, the exam number in the bottom-right corner.
+title = drw.table([
+    ["洗衣机减速器", "", "", "比例", "1:1", "XYJJSQ-00", ""],
+    ["", "", "", "件数", "1", "", ""],
+    ["制图", "", "", "材料", "", "", ""],
+    ["审核", "", "", "质量", "", "考号：", ""],
+], (RIGHT, Y0 + TB_H), widths=[w * MM for w in (15, 35, 25, 15, 25, 30, 35)], row_height=14 * MM,
+    text_height=3.5 * MM, merge=[(0, 0, 1, 2), (0, 5, 1, 6), (2, 5, 2, 6), (3, 5, 3, 6)],
+    border="thick")
 
 drw.doc.ForceRebuild3(False)
 D.save(drw, OUT + ".SLDDRW")

@@ -23,7 +23,8 @@ All notable changes to this project are documented here. The format follows
 - **Assembly drawings** (worked through on the competition gearbox, `examples/competition/drawing.py`):
   `section_view(exclude=)` leaves shafts, pins and fasteners uncut; `balloons(numbers=, style=, layout="sides")`
   numbers balloons from your own parts list (GB underline style) in columns that keep leaders apart;
-  `table(widths=, row_height=, text_height=, font=)` for a GB parts list; `delete_sheet`; `entity_component`.
+  `table(widths=, row_height=, text_height=, font=, merge=, border=)` for a GB parts list and title block;
+  `frame` (GB border on a sheet without a format), `place_view`, `view_arrow`; `delete_sheet`; `entity_component`.
 - **Conics**: `Sketch.conic(start, end, control, rho)` - the UI conic (end tangents through `control`,
   shoulder point at `rho`).
 - **Replace face**: `replace_face(faces, surface)`.

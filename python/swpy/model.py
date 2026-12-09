@@ -1691,11 +1691,28 @@ class Model:
                                            diameter=diameter, material=material)
 
     def table(self, rows, at, *, template="", widths=None, row_height=None, text_height=None,
-              font=None) -> "ITableAnnotation":
-        """Drawing: general table of text rows, top-left at `at` (column widths, row and text heights in m)."""
+              font=None, merge=(), border=None) -> "ITableAnnotation":
+        """Drawing: general table of text rows, top-left at `at` (column widths, row and text heights in m;
+        merged cell ranges; outline weight)."""
         from swpy import drawing
         return drawing.table(self, rows, at, template=template, widths=widths, row_height=row_height,
-                             text_height=text_height, font=font)
+                             text_height=text_height, font=font, merge=merge, border=border)
+
+    def frame(self, *, binding=0.025, margin=0.01, thick=0.0005, thin=0.00025) -> tuple:
+        """Drawing: sheet edge and border frame (GB margins), for a sheet without a sheet format."""
+        from swpy import drawing
+        return drawing.frame(self, binding=binding, margin=margin, thick=thick, thin=thin)
+
+    def view_arrow(self, at, label, *, direction=(0, -1), length=0.012, head=(0.0038, 0.0012),
+                   width=0.00025) -> "INote":
+        """Drawing: viewing-direction arrow with its letter on the sheet (reference views, GB/T 4458.1)."""
+        from swpy import drawing
+        return drawing.view_arrow(self, at, label, direction=direction, length=length, head=head, width=width)
+
+    def place_view(self, view, at) -> "IView":
+        """Drawing: move a view (breaking its alignment) to sheet position `at`."""
+        from swpy import drawing
+        return drawing.place_view(self, view, at)
 
     def revision(self, description, *, revision=None, approved="", at=None, template=None) -> list:
         """Drawing: add a revision row (the revision table is made if missing); returns its rows."""
