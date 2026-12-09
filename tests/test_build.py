@@ -2512,6 +2512,68 @@ def test_drawing_bom_table_and_balloons(r):
     assert "unknown BOM kind" in msg
 
 
+
+def test_drawing_assembly_section_balloons_sheet(r):
+    """Assembly drawing parts (gearbox drawing, B56): a 40 x 30 x 20 block and two 8 mm pins standing
+    30 mm tall at x 60 / 80. A sheet at 1:1.5 keeps that scale after its first view (automatic view
+    scaling had made it 1:2); the first sheet is deleted. view_edges of the front view covers all three
+    components, and pin points mapped through their components lie 20 mm x 2/3 apart. A section at
+    y = 10 hatches the block and both pins; with the pins excluded, two hatches fewer. Balloons with
+    own numbers are notes, not BOM balloons, one per part, in columns beside the view. A general
+    table takes column widths, row height and FangSong for Chinese text."""
+    r(DRAWN_BLOCK + NEW_PART.format(name="spin") + """opened.append(spin)
+with spin.sketch(spin.planes.top) as s:
+    s.circle((0, 0), .004)
+spin.extrude(s, .03)
+spinpath = spin.save(os.path.join(out, 'spin.SLDPRT'))
+atpl = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)
+sasm = Model(sw.NewDocument(atpl, 0, 0, 0))
+opened.append(sasm)
+sasm.add_component(dpath)
+sasm.add_component(spinpath, at=(.06, 0, 0))
+sasm.add_component(spinpath, at=(.08, 0, 0))
+apath = sasm.save(os.path.join(out, 'sasm.SLDASM'))
+from swpy import drawing as D
+sd = sasm.create_drawing('gb', views=None, units='mm')
+opened.append(sd)
+first = sd.sheets()[0]
+sh = sd.add_sheet('S', (.42, .297), scale=(1, 1.5))
+sd.delete_sheet(first)
+front = sd.add_view(apath, '*Front', (.12, .1))
+sheet_scale = list(sh.GetProperties2())[2:4]
+edges = D.view_edges(front)
+names = sorted({D.entity_component(e).Name2 for e in edges})
+def top_centre(name):
+    e = next(e for e in D.view_edges(front) if D.entity_component(e).Name2 == name
+             and e.GetCurve().IsCircle() and e.GetCurve().CircleParams[1] > .029)
+    return D.to_sheet(front, e.GetCurve().CircleParams[:3], D.entity_component(e))
+c1, c2 = top_centre('spin-1'), top_centre('spin-2')
+s1 = sd.section_view(front, ((-.1, .01, 0), (.2, .01, 0)), (.12, .25), 'A')
+s2 = sd.section_view(front, ((-.1, .01, 0), (.2, .01, 0)), (.3, .25), 'B', exclude=['spin'])
+hatches = [s1.GetFaceHatchCount(), s2.GetFaceHatchCount()]
+excluded = sorted(c.Name2 for c in s2.GetSection().GetExcludedComponents())
+balls = sd.balloons(front, layout='sides', style='underline', numbers={'dblk': '1', 'spin': '2'})
+box = list(front.GetOutline())
+notes = [a for a in front.GetAnnotations() if a.GetType() == 6]
+kinds = [a.GetSpecificAnnotation().IsBomBalloon() for a in notes]
+xs = [a.GetPosition()[0] for a in notes]
+t = sd.table([['序号', '名称'], ['1', 'dblk']], (.3, .1), widths=[.01, .03], row_height=.007, text_height=.0035)
+tab = [[t.GetColumnWidth(0), t.GetColumnWidth(1)], t.GetTextFormat().TypeFaceName, round(t.GetTextFormat().CharHeight, 6)]
+""")
+    assert r("sheet_scale") == [1.0, 1.5] and r("sd.sheets()") == ["S"]
+    assert r("front.ScaleDecimal") == pytest.approx(2 / 3)
+    assert r("names") == ["dblk-1", "spin-1", "spin-2"]
+    c1, c2 = r("c1"), r("c2")
+    assert abs(c2[0] - c1[0]) == pytest.approx(.02 * 2 / 3) and c1[1] == pytest.approx(c2[1])
+    h1, h2 = r("hatches")
+    assert h1 - h2 == 2 and r("excluded") == ["spin-1", "spin-2"]
+    assert sorted(r("balls")) == [["1", "dblk-1"], ["2", "spin-1"]] or sorted(r("balls")) == [["1", "dblk-1"], ["2", "spin-2"]]
+    box = r("box")
+    assert r("kinds") == [False, False] and all(x < box[0] or x > box[2] for x in r("xs"))
+    widths, face, height = r("tab")
+    assert widths == pytest.approx([.01, .03]) and face == "FangSong" and height == pytest.approx(.0035)
+
+
 # -- Batch 29: Hole Wizard holes and cosmetic threads from the native standard tables
 
 def _cone(r, half=math.radians(59)):

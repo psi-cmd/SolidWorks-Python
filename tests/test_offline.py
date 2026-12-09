@@ -659,6 +659,11 @@ _U = Untouchable()
     lambda: drawing.geometric_tolerance(_U, _U, E, "position", 1e-5, ["A", "B", "C", "D"], at=(0, 0)),
     lambda: drawing.table(_U, [], (0, 0)),
     lambda: drawing.table(_U, [[]], (0, 0)),
+    lambda: drawing.table(_U, [["a", "b"]], (0, 0), widths=[.01]),              # one width for two columns
+    lambda: drawing.table(_U, [["a"]], (0, 0), widths=[0.]),
+    lambda: drawing.table(_U, [["a"]], (0, 0), row_height=-1.),
+    lambda: drawing.balloons(_U, _U, layout="spiral"),
+    lambda: drawing.balloons(_U, _U, style="cloud"),
 ])
 def test_drawing_arguments_rejected(call):
     with pytest.raises(ValueError):

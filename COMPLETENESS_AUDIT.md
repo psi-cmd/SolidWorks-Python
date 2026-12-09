@@ -1036,6 +1036,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | G05/G07 trimmed sheet holes | `trimmed_sheet(surface, [outer, hole, ...])`: loops separated by a null entry (help remark). The earlier None (B7) came from the hole's direction: a hole running the same way round as the outer loop works, the other way gives None, so does a second outer loop. Live: 20 x 30 mm with a 4 mm radius hole, one face, two loops, 600 - 16 pi mm2 to 1e-9. | Curved trims with holes. |
 | G06 modeler loft/sweep | `geometry.loft_body(model, profiles, guides=, solid=, closed=)` (IModeler.CreateLoftBody2 with sketch features) and `sweep_body(model, profile, path, guides=)` (CreateSweptBody: profile mark 1, path 4, guides 2, from the help remarks). Live, temporary and nothing added to the part: 20 -> 10 mm squares 30 mm apart, 7000 mm3 (frustum) to 1e-9 and as a sheet 4 x 15 x sqrt(925) mm2; circle r 3 swept 40 mm, pi 9 40 mm3. Knitting was already `knit` / `knit_sheets`. | Guided and centre-line lofts, twisted sweeps (feature versions cover them). |
 
+### Batch 56 — assembly drawing of the competition gearbox
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| A04/N02 assembly drawing | `examples/competition/drawing.py`: A2 GB sheet, first angle, 1:1.5; full section A-A with 12 components uncut, top view, balloons 1-18 numbered as table 1, GB parts list on the title block (header at the bottom), overall height 221.6 mm (= the assembly box, -139.7..81.9) and pulley dia 150, technical requirements, title block notes. Plugin findings: CreateSectionViewAt5 ignores ExcludedComponents (IDrSection.SetExcludedComponents takes them: hatches 52 -> 44 on the gearbox, 2 fewer for two pins in the test); NewSheet3 rounds the scale to integers and the first view rescales the sheet (swAutomaticScaling3ViewDrawings), ISheet.SetScale keeps 1:1.5; BOM balloons keep the BOM number whatever custom text SetBomBalloonText is given (returns True), so own numbers are note balloons (SetBalloon) attached to the same entity, whose leader then ends at the same point; GetVisibleEntities2(None) on an assembly view misses most components, and component edges are in part space; a sheet selected by name is deleted by DeleteSelection2, not EditDelete. Live test: block + two pins (scale 1:1.5 kept, components mapped 20 mm x 2/3 apart, 2 hatches fewer, note balloons beside the view, table widths / FangSong). | GB gear and thread conventions (SOLIDWORKS draws real teeth), fit dimensions from the part drawings, part 9 redesign drawing (question 5). |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1060,6 +1066,7 @@ Batch 49: drawing annotation, second set (N02).
 Batch 50: weldments (W01).
 Batch 51: curve, sketch and table patterns (F17); fill patterns crash SOLIDWORKS.
 Batch 52: sheet-metal jogs, closed corners and gussets (D13).
+Batch 56: assembly drawing of the competition gearbox (section exclusions, own-number balloons in columns, GB parts list, sheet scale kept, assembly view edges).
 Batch 55: conics, replace face, freeform centre pull, circular/polygon/perforated fill layouts, mold tools (parting line, shut-off, parting surface, tooling split with interlock), trimmed sheets with holes, temporary loft/sweep bodies (S02, F17, G05, G06, G07, section 8).
 Batch 54: sweep orientation and end faces, loft ends and guide influence, rib draft, shell thickness edits, inactive-configuration dimensions, nested/lightweight/virtual components, first-angle check and break/crop/broken-out views, export options and warnings (F04, F05, F06, F09, U03, U04, M04, A01, A04, A06).
 

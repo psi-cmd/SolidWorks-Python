@@ -1594,6 +1594,11 @@ class Model:
         from swpy import drawing
         return drawing.add_sheet(self,name,size,scale=scale,first_angle=first_angle,template=template)
 
+    def delete_sheet(self, name):
+        """Delete a drawing sheet (not the only one)."""
+        from swpy import drawing
+        return drawing.delete_sheet(self, name)
+
     def activate_sheet(self, name):
         """Activate the named drawing sheet."""
         from swpy import drawing
@@ -1609,10 +1614,11 @@ class Model:
         from swpy import drawing
         return drawing.views(self)
 
-    def section_view(self, view, line, at, label="A", *, flip=False) -> "IView":
-        """Drawing: full section of `view` along line=(p1, p2) (model points or sheet positions), at `at`."""
+    def section_view(self, view, line, at, label="A", *, flip=False, exclude=None) -> "IView":
+        """Drawing: full section of `view` along line=(p1, p2) (model points or sheet positions), at `at`;
+        `exclude` components (or names) are shown uncut."""
         from swpy import drawing
-        return drawing.section_view(self, view, line, at, label, flip=flip)
+        return drawing.section_view(self, view, line, at, label, flip=flip, exclude=exclude)
 
     def detail_view(self, view, center, radius, at, label="B", *, scale=None) -> "IView":
         """Drawing: detail of `view` in a circle (centre: model point or sheet position, radius: model m)."""
@@ -1655,10 +1661,11 @@ class Model:
         from swpy import drawing
         return drawing.bom_table(self, view, at, kind=kind, template=template, config=config)
 
-    def balloons(self, view, *, layout="square") -> list:
-        """Drawing: balloon each component in `view` once (after `bom_table`). Returns (number, component)."""
+    def balloons(self, view, *, layout="square", style=None, numbers=None, gap=0.015, pitch=0.008) -> list:
+        """Drawing: balloon each component in `view` once, with BOM item numbers (after `bom_table`) or
+        your own `numbers` ({name: text} or a function). Returns (text, component)."""
         from swpy import drawing
-        return drawing.balloons(self, view, layout=layout)
+        return drawing.balloons(self, view, layout=layout, style=style, numbers=numbers, gap=gap, pitch=pitch)
 
     def tolerance(self, display_dimension, kind="bilateral", lower=None, upper=None, *, hole_fit="",
                   shaft_fit="") -> dict:
@@ -1683,10 +1690,12 @@ class Model:
         return drawing.geometric_tolerance(self, view, entity, symbol, value, datums, at=at,
                                            diameter=diameter, material=material)
 
-    def table(self, rows, at, *, template="") -> "ITableAnnotation":
-        """Drawing: general table of text rows, top-left at `at`."""
+    def table(self, rows, at, *, template="", widths=None, row_height=None, text_height=None,
+              font=None) -> "ITableAnnotation":
+        """Drawing: general table of text rows, top-left at `at` (column widths, row and text heights in m)."""
         from swpy import drawing
-        return drawing.table(self, rows, at, template=template)
+        return drawing.table(self, rows, at, template=template, widths=widths, row_height=row_height,
+                             text_height=text_height, font=font)
 
     def revision(self, description, *, revision=None, approved="", at=None, template=None) -> list:
         """Drawing: add a revision row (the revision table is made if missing); returns its rows."""

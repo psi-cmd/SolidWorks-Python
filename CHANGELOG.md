@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Drawing sheets keep their scale: `add_sheet(scale=(1, 1.5))` was rounded to 1:2 by SOLIDWORKS, and the
+  first view rescaled the sheet when automatic view scaling is on.
+- `view_edges` of an assembly view returns the edges of every visible component (the native call with no
+  component missed most); `to_sheet(view, p, component)` maps part-space points of a component.
 - `fill_pattern` builds through `FeatureFillPattern` with every setting as an argument: the feature-data
   route dropped the polygon side count.
 - `geometry.trimmed_sheet` takes a list of loops (outer boundary, then holes).
@@ -16,6 +20,10 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- **Assembly drawings** (worked through on the competition gearbox, `examples/competition/drawing.py`):
+  `section_view(exclude=)` leaves shafts, pins and fasteners uncut; `balloons(numbers=, style=, layout="sides")`
+  numbers balloons from your own parts list (GB underline style) in columns that keep leaders apart;
+  `table(widths=, row_height=, text_height=, font=)` for a GB parts list; `delete_sheet`; `entity_component`.
 - **Conics**: `Sketch.conic(start, end, control, rho)` - the UI conic (end tangents through `control`,
   shoulder point at `rho`).
 - **Replace face**: `replace_face(faces, surface)`.

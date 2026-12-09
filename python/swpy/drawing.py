@@ -162,9 +162,15 @@ def add_view(model, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, con
     """Insert a named model view ('*Front', '*Top', '*Isometric' ...) at a sheet position (m)."""
     if scale is not None and scale<=0:
         raise ValueError("view scale must be positive")
+    sheet = _drawing(model).GetCurrentSheet()
+    kept = list(sheet.GetProperties2())[2:4]
     v = _drawing(model).CreateDrawViewFromModelView3(model_path, view, at[0], at[1], 0)
     if v is None:
         raise FeatureError(f"inserting view {view!r} failed")
+    # With "automatically scale new drawing views" on, the first view rescales the sheet (1:1.5
+    # became 1:2); the sheet keeps the scale it was given.
+    if list(sheet.GetProperties2())[2:4] != kept and not sheet.SetScale(kept[0], kept[1], True, False):
+        raise FeatureError(f"restoring the sheet scale {kept[0]:g}:{kept[1]:g} failed")
     if config is not None:
         v.ReferencedConfiguration = config
         if v.ReferencedConfiguration != config:
@@ -181,15 +187,34 @@ def add_sheet(model, name, size, *, scale=(1,1), first_angle=False, template=Non
     drw = _drawing(model)
     if not name or name in sheets(model) or any(v<=0 for v in (*size,*scale)):
         raise ValueError("unique sheet name, positive dimensions and scale required")
+    num, den = (float(v) for v in scale)
     if template and not os.path.isfile(template):
         formats = sheet_formats()
         if template not in formats:
             raise ValueError(f"no sheet format {template!r} (see swpy.drawing.sheet_formats())")
         template = formats[template]
-    if not drw.NewSheet3(name,12,12 if template else 13,*scale,first_angle,
+    if not drw.NewSheet3(name,12,12 if template else 13,num,den,first_angle,
                          template or "",*size,""):
         raise FeatureError(f"creating sheet {name!r} failed")
-    return activate_sheet(model,name)
+    sheet = activate_sheet(model,name)
+    # NewSheet3 rounds the scale to whole numbers (1:1.5 became 1:2); SetScale keeps it.
+    if list(sheet.GetProperties2())[2:4] != [num, den] and not sheet.SetScale(num, den, False, False):
+        raise FeatureError(f"setting the scale {num:g}:{den:g} of sheet {name!r} failed")
+    return sheet
+
+
+def delete_sheet(model, name):
+    """Delete a sheet of the drawing (not the only one)."""
+    names = sheets(model)
+    if name not in names:
+        raise ValueError(f"no sheet {name!r} (sheets: {names})")
+    if len(names) == 1:
+        raise ValueError("a drawing keeps at least one sheet")
+    model.doc.ClearSelection2(True)
+    # EditDelete leaves a selected sheet in place; DeleteSelection2 removes it.
+    if not (model.doc.Extension.SelectByID2(name, "SHEET", 0, 0, 0, False, 0, None, 0)
+            and model.doc.Extension.DeleteSelection2(0)) or name in sheets(model):
+        raise FeatureError(f"deleting sheet {name!r} failed")
 
 
 def activate_sheet(model,name):
@@ -297,11 +322,15 @@ def _activate(model):
     _sw().ActivateDoc3(model.doc.GetTitle(), False, 0, 0)
 
 
-def to_sheet(view, point):
-    """Sheet position (x, y) in m of a model point (x, y, z) shown in a drawing view. A 2-tuple is
-    returned unchanged (already a sheet position)."""
+def to_sheet(view, point, component=None):
+    """Sheet position (x, y) in m of a model point (x, y, z) shown in a drawing view; with `component`,
+    a point in that component's part space (the geometry of a component's edges and faces is there).
+    A 2-tuple is returned unchanged (already a sheet position)."""
     if len(point) == 2:
         return float(point[0]), float(point[1])
+    if component is not None:
+        from swpy.assembly import component_point
+        point = component_point(component, point)
     p = _sw().GetMathUtility().CreatePoint([float(c) for c in point])
     x, y, _ = p.MultiplyTransform(view.ModelToViewTransform).ArrayData
     return x, y
@@ -340,11 +369,32 @@ def _delete(model, view):
     model.doc.ClearSelection2(True)
 
 
-def section_view(model, view, line, at, label="A", *, flip=False):
+def _components_named(view, items):
+    """Assembly components of the model shown in `view` for `items`: components, or names - a full
+    name ('bolt-2'), or a name without the instance number for every instance ('bolt')."""
+    doc = view.ReferencedDocument
+    every = list(doc.GetComponents(False) or []) if doc is not None and doc.GetType() == 2 else []
+    out = []
+    for item in items:
+        if not isinstance(item, str):
+            out.append(item)
+            continue
+        found = [c for c in every if c.Name2.rsplit("/", 1)[-1] == item
+                 or c.Name2.rsplit("/", 1)[-1].rsplit("-", 1)[0] == item]
+        if not found:
+            raise ValueError(f"no component {item!r} in the assembly of view {view.Name!r}")
+        out += found
+    return out
+
+
+def section_view(model, view, line, at, label="A", *, flip=False, exclude=None):
     """Full section of `view` cut along `line` = (p1, p2), two points the cut passes through (model points
     or sheet positions); the cut is extended across the whole view. Placed at sheet position `at` (lined
-    up with the parent, as SOLIDWORKS does); `flip` looks the other way. Raises FeatureError, leaving no
-    view behind, if the cut misses the model (nothing hatched). Returns the section IView."""
+    up with the parent, as SOLIDWORKS does); `flip` looks the other way. `exclude`: assembly components
+    (or their names, see `_components_named`) shown uncut, as drawing standards want shafts, pins and
+    fasteners cut along their axis. Raises FeatureError, leaving no view behind, if the cut misses the
+    model (nothing hatched). Returns the section IView."""
+    excluded = _components_named(view, exclude) if exclude else []
     (ax, ay), (bx, by) = to_sheet(view, line[0]), to_sheet(view, line[1])
     dx, dy = bx - ax, by - ay
     n = (dx * dx + dy * dy) ** 0.5
@@ -374,6 +424,15 @@ def section_view(model, view, line, at, label="A", *, flip=False):
     if not sec.GetFaceHatchCount():
         _delete(model, sec)
         raise FeatureError(f"section {label}-{label} of {view.Name!r} cuts nothing: the line misses the model")
+    if excluded:
+        # CreateSectionViewAt5 ignores its ExcludedComponents argument; the section object takes them.
+        from swpy.com import dispatch_array
+        section = sec.GetSection()
+        if not section.SetExcludedComponents(dispatch_array(excluded)) or \
+                len(section.GetExcludedComponents() or []) != len(excluded):
+            _delete(model, sec)
+            raise FeatureError(f"section {label}-{label}: excluding {len(excluded)} components failed")
+        model.doc.ForceRebuild3(False)
     return sec
 
 
@@ -408,15 +467,24 @@ _DIMENSION = {"smart": "AddDimension2", "horizontal": "AddHorizontalDimension2",
               "radius": "AddRadialDimension2", "angular": "AddDimension2", "chamfer": None}
 
 
+def entity_component(entity):
+    """The assembly component an edge, face or vertex of a drawing view belongs to (None in a part)."""
+    try:
+        return entity.as_("IEntity").GetComponent()
+    except (AttributeError, TypeError):
+        return None
+
+
 def _entity_point(view, entity):
     """Sheet position of an edge's midpoint (circle: its centre) or a vertex."""
+    comp = entity_component(entity)
     if hasattr(entity, "GetPoint"):
-        return to_sheet(view, entity.GetPoint())
+        return to_sheet(view, entity.GetPoint(), comp)
     curve = entity.GetCurve()
     if curve.IsCircle():
-        return to_sheet(view, curve.CircleParams[:3])
+        return to_sheet(view, curve.CircleParams[:3], comp)
     lo, hi = curve.GetEndParams()[1:3]
-    return to_sheet(view, curve.Evaluate2((lo + hi) / 2, 0)[:3])
+    return to_sheet(view, curve.Evaluate2((lo + hi) / 2, 0)[:3], comp)
 
 
 _GAP = 0.01        # first dimension line off the view outline (m, sheet)
@@ -452,7 +520,8 @@ def _line_sheet(view, edge):
     if not c.IsLine():
         raise ValueError("angular and chamfer dimensions need straight edges")
     lo, hi = c.GetEndParams()[1:3]
-    return to_sheet(view, c.Evaluate2(lo, 0)[:3]), to_sheet(view, c.Evaluate2(hi, 0)[:3])
+    comp = entity_component(edge)
+    return to_sheet(view, c.Evaluate2(lo, 0)[:3], comp), to_sheet(view, c.Evaluate2(hi, 0)[:3], comp)
 
 
 def _angle_place(view, a, b, reach=0.015):
@@ -574,10 +643,16 @@ def dimension_value(display_dimension):
     return display_dimension.GetDimension2(0).SystemValue
 
 
-def view_edges(view):
-    """Edges visible in a drawing view, as an `Edges` query (geometry in the view model's coordinates)."""
+def view_edges(view, component=None):
+    """Edges visible in a drawing view, as an `Edges` query. In an assembly view: of every visible
+    component, or of `component` only (the native call with no component misses most of them); their
+    geometry is in part space - map points with `to_sheet(view, p, entity_component(edge))`."""
     from swpy.model import Edges
-    return Edges(view.GetVisibleEntities2(None, _c.swViewEntityType_e.swViewEntityType_Edge) or [])
+    kind = _c.swViewEntityType_e.swViewEntityType_Edge
+    comps = [component] if component is not None else list(view.GetVisibleComponents() or [])
+    if not comps:
+        return Edges(view.GetVisibleEntities2(None, kind) or [])
+    return Edges([e for c in comps for e in (view.GetVisibleEntities2(c, kind) or [])])
 
 
 _MODEL_ITEMS = {"dimensions": _c.swInsertAnnotation_e.swInsertDimensionsMarkedForDrawing,
@@ -762,14 +837,37 @@ def table_text(table):
 
 
 _BALLOON_LAYOUT = {"square": 1, "circle": 2, "top": 3, "bottom": 4, "right": 5, "left": 6}
+BALLOON_STYLES = {"circle": _c.swBalloonStyle_e.swBS_Circular, "underline": _c.swBalloonStyle_e.swBS_Underline,
+                  "none": _c.swBalloonStyle_e.swBS_None, "box": _c.swBalloonStyle_e.swBS_Box,
+                  "triangle": _c.swBalloonStyle_e.swBS_Triangle, "hexagon": _c.swBalloonStyle_e.swBS_Hexagon}
 
 
-def balloons(model, view, *, layout="square"):
-    """Balloon every component visible in `view` once (insert the BOM first: the balloons show its item
-    numbers). layout: 'square', 'circle', 'top', 'bottom', 'right', 'left'. Returns (item number,
-    component name) for every balloon of the view."""
+def _short(component):
+    return component.Name2.rsplit("/", 1)[-1] if component is not None else None
+
+
+def balloons(model, view, *, layout="square", style=None, numbers=None, gap=0.015, pitch=0.008):
+    """Balloon every component visible in `view` once, laid out by SOLIDWORKS. layout: 'square',
+    'circle', 'top', 'bottom', 'right', 'left'; style: a key of `BALLOON_STYLES` (default: the
+    document's, 'underline' is the GB form). Without `numbers` the balloons show the BOM item numbers
+    (insert the BOM first). `numbers`: {name: text} or a function of the component name (the name
+    without the instance number, e.g. 'bolt'), giving the number each component shows - a parts list of
+    your own, no BOM needed; a component without a number (None) gets no balloon. SOLIDWORKS keeps BOM
+    numbers in its balloons (custom text is accepted and not shown), so these become note balloons
+    with the same position and leader end. layout 'sides' (not native) puts the balloons in a column
+    left and right of the view, `gap` (m) out, each column ordered by the height of its leader ends and
+    at least `pitch` (m) apart, so no two leaders cross. Returns (text, component name) for every
+    balloon."""
+    sides = layout == "sides"
+    if sides:
+        layout = "square"
     if layout not in _BALLOON_LAYOUT:
         raise ValueError(f"unknown balloon layout {layout!r} (use {', '.join(_BALLOON_LAYOUT)})")
+    if style is not None and style not in BALLOON_STYLES:
+        raise ValueError(f"unknown balloon style {style!r} (use {', '.join(BALLOON_STYLES)})")
+    if numbers is not None and not callable(numbers):
+        table_ = dict(numbers)
+        numbers = table_.get
     _activate(model)
     model.doc.ClearSelection2(True)
     if not model.doc.Extension.SelectByID2(view.Name, "DRAWINGVIEW", 0, 0, 0, False, 0, None, 0):
@@ -778,17 +876,73 @@ def balloons(model, view, *, layout="square"):
     opts = drw.CreateAutoBalloonOptions()
     opts.Layout = _BALLOON_LAYOUT[layout]
     opts.IgnoreMultiple = True
+    if style is not None:
+        opts.Style = BALLOON_STYLES[style]
     made = drw.AutoBalloon5(opts)
     model.doc.ClearSelection2(True)
     if not made:
         raise FeatureError(f"no balloons in {view.Name!r} (does it show assembly components?)")
-    out = []
+    out, placed = [], []
     for a in _annotations(view, _c.swAnnotationType_e.swNote):
         n = a.GetSpecificAnnotation()
-        if n.IsBomBalloon():
-            comps = [e.GetComponent() for e in (a.GetAttachedEntities3() or [])]
-            out.append((n.GetText(), next((c.Name2 for c in comps if c is not None), None)))
+        if not n.IsBomBalloon():
+            continue
+        entities = list(a.GetAttachedEntities3() or [])
+        comp = next((c for c in (e.GetComponent() for e in entities) if c is not None), None)
+        name = _short(comp)
+        if numbers is None:
+            out.append((n.GetText(), name))
+            placed.append(a)
+            continue
+        text = numbers(name.rsplit("-", 1)[0]) if name else None
+        position = list(a.GetPosition())[:2]
+        model.doc.ClearSelection2(True)
+        a.Select3(False, None)
+        model.doc.Extension.DeleteSelection2(0)
+        if text is None:
+            continue
+        drw.ActivateView(view.Name)
+        model.doc.ClearSelection2(True)
+        if not entities or not view.SelectEntity(entities[0], False):
+            raise FeatureError(f"cannot attach the balloon of {name!r} in {view.Name!r}")
+        note_ = model.doc.InsertNote(str(text))
+        if note_ is None:
+            raise FeatureError(f"balloon {text!r} of {name!r} failed")
+        note_.SetBalloon(BALLOON_STYLES[style] if style else
+                         model.doc.GetUserPreferenceIntegerValue(_c.swUserPreferenceIntegerValue_e.swDetailingBalloonStyle),
+                         _c.swBalloonFit_e.swBF_Tightest)
+        note_.GetAnnotation().SetPosition2(position[0], position[1], 0)
+        model.doc.ClearSelection2(True)
+        out.append((note_.GetText(), name))
+        placed.append(note_.GetAnnotation())
+    if sides:
+        _balloon_columns(view, placed, gap, pitch)
     return out
+
+
+def _balloon_columns(view, annotations, gap, pitch):
+    """Move balloons into a column each side of the view: a balloon goes to the side of its leader end,
+    the column keeps the leader ends' top-to-bottom order, at least `pitch` apart."""
+    x0, y0, x1, y1 = _outline(view)
+    mid = (x0 + x1) / 2
+    columns = {-1: [], 1: []}
+    for a in annotations:
+        lp = list(a.GetLeaderPointsAtIndex(0) or [])
+        end = lp[-3:-1] if len(lp) >= 3 else list(a.GetPosition())[:2]
+        columns[1 if end[0] >= mid else -1].append((end[1], a))
+    for side, items in columns.items():
+        items.sort(key=lambda t: -t[0])
+        x = (x1 + gap) if side > 0 else (x0 - gap)
+        y = None
+        for want, a in items:
+            y = want if y is None else min(want, y - pitch)
+            a.SetPosition2(x, y, 0)
+        # Pushed below the view? Shift the column back up, keeping the spacing.
+        low = min((it[1].GetPosition()[1] for it in items), default=y0)
+        if low < y0:
+            for _, a in items:
+                px, py = list(a.GetPosition())[:2]
+                a.SetPosition2(px, py + (y0 - low), 0)
 
 
 def sheet_formats():
@@ -925,13 +1079,18 @@ def geometric_tolerance(model, view, entity, symbol, value, datums=(), *, at, di
 _TOP_LEFT, _TOP_RIGHT = 1, 2      # swBOMConfigurationAnchorType_e
 
 
-def table(model, rows, at, *, template=""):
+def table(model, rows, at, *, template="", widths=None, row_height=None, text_height=None, font=None):
     """General table with `rows` (lists of texts; the first row is a row like the others), top-left at
-    sheet position `at`. Returns the ITableAnnotation."""
+    sheet position `at`. widths: column widths (m), row_height (m), text_height (m); font: typeface
+    (default FangSong when a text has Chinese characters, as for `note`). Returns the ITableAnnotation."""
     rows = [[("" if v is None else str(v)) for v in row] for row in rows]
     if not rows or not max(map(len, rows)):
         raise ValueError("give at least one nonempty row")
     width = max(map(len, rows))
+    if widths is not None and (len(widths) != width or any(w <= 0 for w in widths)):
+        raise ValueError(f"give {width} positive column widths")
+    if (row_height is not None and row_height <= 0) or (text_height is not None and text_height <= 0):
+        raise ValueError("row and text heights must be positive")
     _activate(model)
     _sheet_mode(model)
     t = _drawing(model).InsertTableAnnotation2(False, at[0], at[1], _TOP_LEFT, template or "", len(rows), width)
@@ -941,6 +1100,20 @@ def table(model, rows, at, *, template=""):
         for j, v in enumerate(row):
             if v:
                 t.set_Text(i, j, v)
+    font = font or ("FangSong" if any(_cjk(v) for row in rows for v in row) else None)
+    if font or text_height:
+        tf = t.GetTextFormat()
+        if font:
+            tf.TypeFaceName = font
+        if text_height:
+            tf.CharHeight = float(text_height)
+        if not t.SetTextFormat(False, tf):
+            raise FeatureError("setting the table text format failed")
+    for j, w in enumerate(widths or ()):
+        t.SetColumnWidth(j, float(w), 0)
+    if row_height:
+        for i in range(len(rows)):
+            t.SetRowHeight(i, float(row_height), 0)
     return t
 
 
