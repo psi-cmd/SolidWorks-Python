@@ -1276,12 +1276,17 @@ class Model:
                                    alignment=alignment, method=method)
 
     def fill_pattern(self, features, boundary, direction, spacing, *, margin=0.,
-                     loop_spacing=None, geometry=False) -> "IFeature":
-        """Square fill pattern of existing features on a planar face, along a straight edge.
-        Distances (spacing, margin and loop_spacing) are metres; the native API determines the count."""
+                     loop_spacing=None, geometry=False,
+                     layout: Literal["square", "circular", "polygon", "perforated"] = "square",
+                     sides: int = 6, stagger: float | None = None) -> "IFeature":
+        """Fill pattern of existing features on a planar face, oriented by a straight edge. layout:
+        square rows, circular or regular-polygon (`sides`) rings round the seed, or perforated
+        (staggered rows, `stagger` radians, default 60 degrees). Distances (spacing, margin and
+        loop_spacing) are metres; the native API determines the count."""
         from swpy import build
         return build.fill_pattern(self, features, boundary, direction, spacing, margin=margin,
-                                  loop_spacing=loop_spacing, geometry=geometry)
+                                  loop_spacing=loop_spacing, geometry=geometry, layout=layout,
+                                  sides=sides, stagger=stagger)
 
     def sketch_pattern(self, features, sketch, *, centroid=True, geometry=False) -> "IFeature":
         """Pattern to the points of a sketch (the seed's centroid lands on each)."""
@@ -1319,6 +1324,48 @@ class Model:
         given at creation); faces cannot be added or removed."""
         from swpy import build
         return build.edit_shell(self, feature, thickness=thickness, alternate=alternate)
+
+    def replace_face(self, faces, surface) -> "IFeature":
+        """Replace faces with a sheet body (or surface feature); neighbouring faces extend or trim
+        to it."""
+        from swpy import build
+        return build.replace_face(self, faces, surface)
+
+    def freeform(self, face, height: float) -> "IFeature":
+        """Push or pull a four-sided planar face's centre `height` metres along its outward normal
+        (negative: inward) into a smooth bump; its edges stay put."""
+        from swpy import build
+        return build.freeform(self, face, height)
+
+    def parting_line(self, edges, pull, *, flip: bool = False) -> "IFeature":
+        """Mold parting line along a closed loop of edges, pull direction normal to `pull`."""
+        from swpy import mold
+        return mold.parting_line(self, edges, pull, flip=flip)
+
+    def shut_off_surface(self, edges) -> "IFeature":
+        """Mold shut-off surface closing the through-openings bounded by `edges`."""
+        from swpy import mold
+        return mold.shut_off_surface(self, edges)
+
+    def parting_surface(self, distance: float, *,
+                        mode: Literal["perpendicular", "tangent", "normal"] = "perpendicular",
+                        angle: float = 0.0, reverse: bool = False, knit: bool = True,
+                        smooth: float | None = None) -> "IFeature":
+        """Mold parting surface grown `distance` metres outward from the parting line."""
+        from swpy import mold
+        return mold.parting_surface(self, distance, mode=mode, angle=angle, reverse=reverse,
+                                    knit=knit, smooth=smooth)
+
+    def tooling_split(self, sketch, cavity_depth: float, core_depth: float, *,
+                      interlock: float | None = None) -> "IFeature":
+        """Cut the block outlined by `sketch` into cavity (along the pull) and core solids."""
+        from swpy import mold
+        return mold.tooling_split(self, sketch, cavity_depth, core_depth, interlock=interlock)
+
+    def mold_surface_bodies(self) -> dict:
+        """The core, cavity and parting surface bodies of the mold folders."""
+        from swpy import mold
+        return mold.mold_surface_bodies(self)
 
     def split_body(self, tools) -> "IFeature":
         """Split bodies by cutting references, retaining results in this part."""

@@ -6607,3 +6607,280 @@ def test_surface_sweep_follows_guide_curves(r):
     a, k = math.hypot(5, 2), (math.pi / 2) / 30
     helicoid = 2 * 30 * (a / 2 * math.sqrt(1 + (k * a) ** 2) + math.asinh(k * a) / (2 * k))
     assert r("face.GetArea()/mm**2") == pytest.approx(helicoid, rel=5e-3)
+
+
+# ------------------------------------------------------------------ B55: conics, replace face, freeform, fill layouts, mold tools, modeler bodies
+def _conic_area(rho):
+    """Area between the chord (0,0)-(40,0) mm and the conic through control (20,20) mm."""
+    w = rho / (1 - rho)
+    pts = []
+    for i in range(4001):
+        t = i / 4000
+        b0, b1, b2 = (1 - t) ** 2, 2 * w * t * (1 - t), t * t
+        d = b0 + b1 + b2
+        pts.append(((b1 * 20 + b2 * 40) / d, (b1 * 20) / d))
+    return abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]))) / 2
+
+
+@pytest.mark.parametrize("rho", [0.3, 0.5, 0.7])
+def test_sketch_conic(r, rho):
+    # Conic from (0,0) to (40,0) mm, end tangents through (20,20) mm: the rational quadratic Bezier
+    # with middle weight rho/(1-rho). Every sample of it lies on SOLIDWORKS' curve (to 1e-9 m), and the
+    # closed profile (conic + chord) extruded 10 mm has the integrated area x 10 mm, to the accuracy
+    # of SOLIDWORKS' mass properties on this face (they and the face area stray by up to 4e-4).
+    r(NEW_PART.format(name="conic") + "opened.append(conic)\n"
+      "from swpy import geometry as geo\n"
+      f"w={rho}/(1-{rho})\n"
+      "def B(t):\n    b0,b1,b2=(1-t)**2,2*w*t*(1-t),t*t\n    d=b0+b1+b2\n"
+      "    return ((b1*20+b2*40)*mm/d,(b1*20)*mm/d,0.)\n"
+      "with conic.sketch(conic.planes.front) as s:\n"
+      f"    seg=s.conic((0,0),(40*mm,0),(20*mm,20*mm),{rho})\n"
+      "    s.line((40*mm,0),(0,0))\n"
+      "    kind=seg.GetType()\n    cv=seg.GetCurve()\n"
+      "    dev=max(math.dist(geo.closest_point(cv,B(i/20)),B(i/20)) for i in range(21))\n"
+      "conic.extrude(s,10*mm)\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__\n"
+      "with conic.sketch(conic.planes.top) as s2:\n"
+      "    e_line=err(lambda: s2.conic((0,0),(40*mm,0),(20*mm,0)))\n"
+      "    e_rho=err(lambda: s2.conic((0,0),(40*mm,0),(20*mm,20*mm),1.0))\n"
+      "    s2.point((0,0))\n")
+    assert r("kind") == 5
+    assert r("dev") < 1e-9
+    assert r("conic.mass['volume']/mm**3") == pytest.approx(_conic_area(rho) * 10, rel=5e-4)
+    if rho == 0.5:
+        assert _conic_area(rho) == pytest.approx(800 / 3, rel=1e-6)  # Archimedes: 2/3 of the control triangle
+    assert r("[e_line,e_rho]") == ["ValueError", "ValueError"]
+
+
+@pytest.mark.parametrize("curved", [False, True])
+def test_replace_face(r, curved):
+    # 40 x 30 x 10 block; its top face is replaced by a sheet extruded 40 mm across it: the plane
+    # z = 15 (volume 40 x 30 x 15), or the arc through (+-25, 12) and (0, 16) mm (radius 80.125,
+    # volume 30 x the area under the arc over |x| <= 20).
+    R = (25 ** 2 + 4 ** 2) / 8
+    c = 16 - R
+    F = lambda x: (x * math.sqrt(R * R - x * x) + R * R * math.asin(x / R)) / 2
+    expected = 30 * (c * 40 + F(20) - F(-20)) if curved else 18000
+    r(NEW_PART.format(name="rface") + "opened.append(rface)\n"
+      "with rface.sketch(rface.planes.front) as s:\n    s.rect((0,0),40*mm,30*mm)\n"
+      "rface.extrude(s,10*mm)\n"
+      "with rface.sketch(rface.planes.top) as s:\n"
+      + ("    s.segments.append(rface.doc.SketchManager.Create3PointArc(-25*mm,-12*mm,0,25*mm,-12*mm,0,0,-16*mm,0))\n"
+         if curved else "    s.line((-25*mm,-15*mm),(25*mm,-15*mm))\n") +
+      "sf=rface.surface_extrude(s,40*mm,both=True)\n"
+      "f=rface.replace_face(rface.faces.normal(Z).largest(),sf)\n"
+      "d=f.GetDefinition()\nd.AccessSelections(rface.doc,None)\n"
+      "counts=[d.GetFacesForReplacementCount(),d.GetReplacementSurfacesCount()]\nd.ReleaseSelectionAccess()\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__\n"
+      "e_solid=err(lambda: rface.replace_face(rface.faces.normal(X).largest(),rface.bodies()[0]))\n")
+    assert r("f.GetTypeName2()") == "ReplaceFace"
+    assert r("counts") == [1, 1]
+    assert r("rface.mass['volume']/mm**3") == pytest.approx(expected, rel=1e-9)
+    assert r("rface.bodies()[0].GetBodyBox()[5]/mm") == pytest.approx(16 if curved else 15, abs=1e-6)
+    assert r("e_solid") == "ValueError"
+    assert r("rface.doc.ForceRebuild3(False)") is True
+
+
+@pytest.mark.parametrize("height", [5, -3])
+def test_freeform_centre(r, height):
+    # 40 x 30 x 10 block: the top face's centre moves `height` mm along +Z, its edges stay at z = 10.
+    r(NEW_PART.format(name="ffm") + "opened.append(ffm)\n"
+      "from swpy import geometry as geo\n"
+      "with ffm.sketch(ffm.planes.front) as s:\n    s.rect((0,0),40*mm,30*mm)\n"
+      "ffm.extrude(s,10*mm)\n"
+      f"f=ffm.freeform(ffm.faces.normal(Z).largest(),{height}*mm)\n"
+      "def top(x,y):\n"
+      "    return max(h['point'][2] for h in geo.ray_intersections(ffm,ffm.bodies(),[(x*mm,y*mm,50*mm)],[(0,0,-1)]))/mm\n"
+      "zs=[top(0,0),top(19.999,0),top(0,14.999),top(19.999,14.999)]\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__\n"
+      "e_zero=err(lambda: ffm.freeform(ffm.faces.normal(X).largest(),0))\n")
+    assert r("f.GetTypeName2()") == "PPGordonFeature"
+    zs = r("zs")
+    assert zs[0] == pytest.approx(10 + height, abs=1e-3)
+    assert zs[1:] == pytest.approx([10, 10, 10], abs=2e-2)
+    v = r("ffm.mass['volume']/mm**3")
+    assert (v - 12000) * height > 0
+    assert r("e_zero") == "ValueError"
+
+
+@pytest.mark.parametrize("layout,options,rings", [
+    # seed at the plate centre; ring radius (mm) -> angles (deg) of the copies on it
+    ("circular", "", {20: [0, 60, 120, 180, 240, 300]}),
+    ("polygon", ",sides=6", {20: [0, 60, 120, 180, 240, 300], 34.64: [30, 150, 210, 330]}),
+    ("polygon", ",sides=4", {14.14: [45, 135, 225, 315], 20: [0, 90, 180, 270]}),
+])
+def test_fill_pattern_layouts(r, layout, options, rings):
+    # 100 x 80 plate, 6 mm hole at its centre; rings 20 mm apart, copies 20 mm apart, 4 mm margin.
+    # Circular: the first ring (r 20) holds 6 copies; the second (r 40) copies are 360/14 deg apart.
+    # A regular polygon ring has its corners on the circle (hexagon: corners r 20 and 40, the
+    # second ring's edge midpoints at 40 cos 30 = 34.64; square: corners r 20, midpoints 14.14).
+    r(DRIVEN_PLATE +
+      "p, h = plate((0, 0))\n"
+      "face = max(p.faces.planar(), key=lambda f: f.GetBox()[2] if abs(f.Normal[2]) > .99 else -1)\n"
+      f"f = p.fill_pattern(h, face, bottom(p), .02, margin=.004, layout={layout!r}{options})\n"
+      "pol = {}\n"
+      "for x, y in centres(p):\n"
+      "    pol.setdefault(round(math.hypot(x, y) * 1000, 2), []).append(round(math.degrees(math.atan2(y, x)) % 360, 2))\n"
+      "pol = {k: sorted(v) for k, v in pol.items()}\n")
+    pol = {float(k): v for k, v in r("pol").items()}
+    assert pol[0.0] == [0.0]
+    for radius, angles in rings.items():
+        assert pol[radius] == pytest.approx(angles, abs=1e-2)
+    if layout == "circular":
+        assert set(pol) == {0.0, 20.0, 40.0}
+        assert all(abs(a / (360 / 14) - round(a / (360 / 14))) < 1e-3 for a in pol[40.0])
+    assert r("p.rebuild(force=True)") is True
+
+
+def test_fill_pattern_perforated(r):
+    # Seed 15 mm in from the bottom-left corner; staggered rows: each copy's neighbours in the next row
+    # are 20 mm away at +-`stagger` from x, so a row's copies are 2 x 20 cos(stagger) apart, the next
+    # row 20 sin(stagger) higher and shifted 20 cos(stagger).
+    r(DRIVEN_PLATE +
+      "out = {}\n"
+      "for st in (60, 45):\n"
+      "    p, h = plate()\n"
+      "    face = max(p.faces.planar(), key=lambda f: f.GetBox()[2] if abs(f.Normal[2]) > .99 else -1)\n"
+      "    p.fill_pattern(h, face, bottom(p), .02, margin=.004, layout='perforated', stagger=math.radians(st))\n"
+      "    out[st] = centres(p)\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__\n"
+      "e_st = err(lambda: p.fill_pattern(h, face, bottom(p), .02, stagger=.5))\n"
+      "e_sides = err(lambda: p.fill_pattern(h, face, bottom(p), .02, layout='polygon', sides=2))\n")
+    for st in (60, 45):
+        c = [tuple(v * 1000 for v in q) for q in r(f"out[{st}]")]
+        assert (-35, -25) in [tuple(round(v, 6) for v in q) for q in c]
+        rows = sorted(set(round(y, 3) for _, y in c))
+        dy = 20 * math.sin(math.radians(st))
+        assert [b - a for a, b in zip(rows, rows[1:])] == pytest.approx([dy] * (len(rows) - 1), abs=1e-3)
+        first = sorted(x for x, y in c if abs(y - rows[0]) < 1e-3)
+        second = sorted(x for x, y in c if abs(y - rows[1]) < 1e-3)
+        step = 40 * math.cos(math.radians(st))
+        assert [b - a for a, b in zip(first, first[1:])] == pytest.approx([step] * (len(first) - 1), abs=1e-3)
+        assert (second[0] - first[0]) % step == pytest.approx(20 * math.cos(math.radians(st)), abs=1e-3)
+    assert r("[e_st, e_sides]") == ["ValueError", "ValueError"]
+
+
+MOLD_PART = (
+    "from swpy import mold\n"
+    "def molded(name, hole, dist=20, sketch_z=0):\n"
+    "    p = Model.new_part(units='mm')\n    opened.append(p)\n"
+    "    with p.sketch(p.planes.front) as s:\n        s.rect((0, 0), 40*mm, 30*mm)\n"
+    "    p.extrude(s, 10*mm, draft=math.radians(5))\n"
+    "    if hole:\n"
+    "        with p.sketch(p.faces.normal(Z).largest()) as s2:\n            s2.circle((0, 0), 4*mm)\n"
+    "        p.cut(s2)\n"
+    "    bottom = p.faces.normal((0, 0, -1)).largest()\n"
+    "    pl = p.parting_line([e for e in bottom.GetEdges() if e.GetCurve().IsLine()], p.planes.front)\n"
+    "    if hole:\n"
+    "        top = p.faces.normal(Z).largest()\n"
+    "        p.shut_off_surface([e for e in top.GetEdges() if not e.GetCurve().IsLine()])\n"
+    "    p.parting_surface(dist*mm)\n"
+    "    plane = p.planes.front if sketch_z == 0 else p.offset_plane(p.planes.front, sketch_z*mm)\n"
+    "    with p.sketch(plane) as s3:\n        s3.rect((0, 0), 60*mm, 50*mm)\n"
+    "    return p, pl, s3\n"
+    "def vols(p):\n"
+    "    return sorted([round(b.GetBodyBox()[2]/mm, 6), round(b.GetBodyBox()[5]/mm, 6), b.GetMassProperties(0)[3]/mm**3]"
+    " for b in p.bodies())\n")
+
+
+def _drafted_box():
+    a = 10 * math.tan(math.radians(5))
+    return 10 / 6 * (1200 + 4 * (40 - a) * (30 - a) + (40 - 2 * a) * (30 - 2 * a))
+
+
+@pytest.mark.parametrize("hole", [False, True])
+def test_mold_tooling_split(r, hole):
+    # Part: 40 x 30 rectangle extruded 10 mm with 5 deg draft (a frustum), optionally a 4 mm radius
+    # hole through it. Parting line round the bottom, pull +Z; perpendicular parting surface 20 mm;
+    # block 60 x 50 on the parting plane, cavity 20 mm up, core 15 mm down. Cavity = block above
+    # minus the part's envelope; core = block below, plus the hole's pin (the shut-off closes it at
+    # the top, so the hole belongs to the core).
+    pin = math.pi * 16 * 10 if hole else 0
+    part = _drafted_box() - pin
+    r(MOLD_PART + f"p, pl, sk = molded('m', {hole!r})\n"
+      "surf = {k: [b.Name for b in v] for k, v in p.mold_surface_bodies().items()}\n"
+      "ts = p.tooling_split(sk, 20*mm, 15*mm)\n")
+    assert r("pl.GetTypeName2()") == "MoldPartingLine"
+    assert r("ts.GetTypeName2()") is not None
+    assert all(len(v) == 1 for v in r("surf").values())
+    got = r("vols(p)")
+    assert got == [[-15, 10 if hole else 0, pytest.approx(45000 + pin, rel=1e-9)],
+                   [0, 10, pytest.approx(part, rel=1e-9)],
+                   [0, 20, pytest.approx(60 * 50 * 20 - _drafted_box(), rel=1e-9)]]
+    assert r("p.doc.ForceRebuild3(False)") is True
+
+
+def test_mold_interlock_and_errors(r):
+    # Interlock: parting surface 5 mm (inside the 60 x 50 block), block sketch 3 mm below it; the
+    # ruled interlock faces run from the parting surface down to the sketch plane. Core, cavity and
+    # part fill the block (60 x 50 x 35) but for a void SOLIDWORKS leaves at the parting surface's
+    # notched corners: 0.79 mm3 at 5 deg, 4.0 mm3 at 10 deg (without interlock they fill it
+    # exactly). A larger draft also moves material between core and cavity.
+    r(MOLD_PART +
+      "res = {}\n"
+      "for deg in (5, 10):\n"
+      "    p, pl, sk = molded('i', False, dist=5, sketch_z=-3)\n"
+      "    p.tooling_split(sk, 20*mm, 15*mm, interlock=math.radians(deg))\n"
+      "    res[deg] = vols(p)\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__ + ': ' + str(e)\n"
+      "q = Model.new_part(units='mm')\nopened.append(q)\n"
+      "with q.sketch(q.planes.front) as s:\n    s.rect((0, 0), 40*mm, 30*mm)\n"
+      "q.extrude(s, 10*mm, draft=math.radians(5))\n"
+      "with q.sketch(q.planes.front) as s4:\n    s4.rect((0, 0), 60*mm, 50*mm)\n"
+      "e_split = err(lambda: q.tooling_split(s4, 20*mm, 15*mm))\n"
+      "b = q.faces.normal((0, 0, -1)).largest()\n"
+      "e_open = err(lambda: q.parting_line([e for e in b.GetEdges()][:3], q.planes.front))\n"
+      "n_after = len([f for f in q.features() if f.GetTypeName2() == 'MoldPartingLine'])\n"
+      "e_mode = err(lambda: q.parting_surface(5*mm, angle=.1))\n")
+    a, b = r("res[5]"), r("res[10]")
+    gaps = [60 * 50 * 35 - sum(v[2] for v in got) for got in (a, b)]
+    assert gaps == pytest.approx([0.786, 4.000], abs=5e-3)
+    for got in (a, b):
+        assert sorted([v[0], v[1]] for v in got) == [[-18, 0], [-3, 17], [0, 10]]
+    assert abs(a[0][2] - b[0][2]) > 10      # the draft changes the split
+    assert r("e_split").startswith("FeatureError") and "surface bodies" in r("e_split")
+    assert r("e_open").startswith("ValueError") and "closed loop" in r("e_open") and r("n_after") == 0
+    assert r("e_mode").startswith("ValueError")
+
+
+def test_trimmed_sheet_with_hole(r):
+    # 20 x 30 mm rectangle with a 4 mm radius hole: one face, 600 - 16 pi mm2. A hole running the
+    # other way round, or a second outer loop, is refused by SOLIDWORKS.
+    r("from swpy import geometry as geo\nfrom swpy.build import FeatureError\n"
+      "def seg(p,q):\n    return geo.line(sw,p,tuple(y-x for x,y in zip(p,q))).CreateTrimmedCurve2(*p,*q)\n"
+      "def loop(pts):\n    return [seg(p,q) for p,q in zip(pts,pts[1:]+pts[:1])]\n"
+      "def circ(r,axis):\n    return [geo.arc(sw,(0,0,0),r,(r,0,0),(-r,0,0),axis=axis),geo.arc(sw,(0,0,0),r,(-r,0,0),(r,0,0),axis=axis)]\n"
+      "sf=geo.plane(sw,(0,0,0))\nouter=loop([(-.01,-.015,0),(.01,-.015,0),(.01,.015,0),(-.01,.015,0)])\n"
+      "sh=geo.trimmed_sheet(sf,[outer,circ(.004,(0,0,1))])\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__\n"
+      "e_cw=err(lambda: geo.trimmed_sheet(sf,[outer,circ(.004,(0,0,-1))]))\n"
+      "e_two=err(lambda: geo.trimmed_sheet(sf,[outer,loop([(.02,-.005,0),(.03,-.005,0),(.03,.005,0),(.02,.005,0)])]))\n"
+      "e_empty=err(lambda: geo.trimmed_sheet(sf,[outer,[]]))\n")
+    assert r("[sh.GetType(),len(sh.GetFaces())]") == [1, 1]
+    assert r("sh.GetFaces()[0].GetArea()/mm**2") == pytest.approx(600 - 16 * math.pi, rel=1e-9)
+    assert r("len(sh.GetFaces()[0].GetLoops())") == 2
+    assert r("[e_cw,e_two,e_empty]") == ["FeatureError", "FeatureError", "ValueError"]
+
+
+def test_modeler_loft_and_sweep_bodies(r):
+    # Temporary bodies, nothing added to the part: a loft between a 20 mm square and a 10 mm square
+    # 30 mm above it (frustum 30/3 (400 + 100 + 200) = 7000 mm3; as a sheet its four trapezoids,
+    # 4 x 15 x sqrt(30^2 + 5^2)); a 3 mm radius circle swept 40 mm along a line (pi 9 40).
+    r(NEW_PART.format(name="mbody") + "opened.append(mbody)\n"
+      "from swpy import geometry as geo\n"
+      "with mbody.sketch(mbody.planes.front) as s1:\n    s1.rect((0,0),20*mm,20*mm)\n"
+      "pl=mbody.offset_plane(mbody.planes.front,30*mm)\n"
+      "with mbody.sketch(pl) as s2:\n    s2.rect((0,0),10*mm,10*mm)\n"
+      "with mbody.sketch(mbody.planes.top) as s3:\n    s3.circle((50*mm,0),3*mm)\n"
+      "with mbody.sketch(mbody.planes.front) as s4:\n    s4.line((50*mm,0),(50*mm,40*mm))\n"
+      "n0=len(mbody.features())\n"
+      "solid=geo.loft_body(mbody,[s1,s2])\nsheet=geo.loft_body(mbody,[s1,s2],solid=False)\n"
+      "swept=geo.sweep_body(mbody,s3,s4)\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__\n"
+      "e_one=err(lambda: geo.loft_body(mbody,[s1]))\n")
+    assert r("[solid.IsTemporaryBody(),solid.GetType(),sheet.GetType(),swept.IsTemporaryBody(),swept.GetType()]") == [True, 0, 1, True, 0]
+    assert r("solid.GetMassProperties(0)[3]/mm**3") == pytest.approx(7000, rel=1e-9)
+    assert r("sum(f.GetArea() for f in sheet.GetFaces())/mm**2") == pytest.approx(4 * 15 * math.hypot(30, 5), rel=1e-9)
+    assert r("swept.GetMassProperties(0)[3]/mm**3") == pytest.approx(math.pi * 9 * 40, rel=1e-9)
+    assert r("[len(mbody.features())-n0,len(mbody.bodies())]") == [0, 0]
+    assert r("e_one") == "ValueError"

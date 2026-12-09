@@ -73,7 +73,10 @@ methods.
 | `linear_pattern(features, direction, count, spacing, reverse=False, geometry=False, *, direction2=None, count2=1, spacing2=0, reverse2=False, seed_only2=False, skip=None)` | One/two-direction feature pattern |
 | `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, symmetric=False, skip=None)` | Circular pattern by total span or increment; second direction or symmetric mirror |
 | `curve_pattern(features, curve, count, spacing=None, *, reverse=False, geometry=False, alignment="tangent", method="transform")` | Pattern along a curve; equal spacing with `spacing=None` |
-| `fill_pattern(features, boundary, direction, spacing, *, margin=0., loop_spacing=None, geometry=False)` | Square fill of existing features on a planar face, along a straight edge. All lengths in metres; count determined by SOLIDWORKS. |
+| `fill_pattern(features, boundary, direction, spacing, *, margin=0., loop_spacing=None, geometry=False, layout="square", sides=6, stagger=None)` | Fill of existing features on a planar face, oriented by a straight edge. `layout` (`build.FILL_LAYOUTS`): `"square"` rows, `"circular"` rings round the seed `loop_spacing` apart with copies about `spacing` apart, `"polygon"` regular `sides`-gon rings, `"perforated"` staggered rows (neighbours in the next row `spacing` away at +-`stagger` rad, default 60 deg). All lengths in metres; count determined by SOLIDWORKS. The instance-count mode and seed cuts are not offered: SOLIDWORKS ignores their count, size, sides and rotation |
+| `replace_face(faces, surface)` | Replace faces with a sheet body (or a surface feature's body); the neighbouring faces extend or trim to it. The sheet stays in the part |
+| `freeform(face, height)` | Push (`height` > 0, m) or pull a four-sided planar face's centre along its outward normal into a smooth bump; the edges stay. Only the centre point: SOLIDWORKS' Freeform point calls are a journal of interactive dragging and do not place other points predictably |
+| `parting_line(edges, pull, *, flip=False)`, `shut_off_surface(edges)`, `parting_surface(distance, *, mode="perpendicular", angle=0.0, reverse=False, knit=True, smooth=None)`, `tooling_split(sketch, cavity_depth, core_depth, *, interlock=None)`, `mold_surface_bodies()` | Mold tools, see [swpy.mold](#swpymold) |
 | `sketch_pattern(features, sketch, *, centroid=True, geometry=False)` | Pattern to a sketch's points |
 | `table_pattern(features, points, coordinate_system, *, centroid=True, geometry=False)` | Pattern to a table of points in a coordinate system |
 | `fillet(edges, radius, *, propagate=True, distance2=None, distance2_face=None, conic_rho=None, conic_radius=None, curvature_continuous=False)` | Uniform radius or one constant radius per edge; asymmetric, conic or curvature-continuous profile |
@@ -157,10 +160,12 @@ plate.table_pattern(hole, [(0, 0, 0), (20*mm, 10*mm, 0)], cs)
 With `spacing=None` a curve pattern spreads its copies from the seed to the curve's end, not over the
 whole curve. SOLIDWORKS keeps a curve or table pattern whose copies fall off the body or past the
 curve's end with some or none of them; swpy removes it and raises `FeatureError` ("made about 1 of 3
-copies"). For square fill patterns, select an existing seed feature, a planar face and a straight
-direction edge, e.g. `plate.fill_pattern(hole, top_face, bottom_edge, 20*mm, margin=4*mm)`.
-The number of copies is determined by the native fill calculation. Other layouts, target
-instance counts, seed-cut creation and non-face boundaries have not been validated.
+copies"). For fill patterns, select an existing seed feature, a planar face and a straight
+direction edge, e.g. `plate.fill_pattern(hole, top_face, bottom_edge, 20*mm, margin=4*mm)`;
+`layout="circular"` / `"polygon"` (with `sides`) put rings round the seed, `"perforated"`
+staggers the rows. The number of copies is determined by the native fill calculation.
+SOLIDWORKS ignores a target instance count and the size of seed cuts, so neither is offered;
+non-face boundaries have not been validated.
 
 For subtraction, pass the tool bodies as `bodies` and the retained target as `main`.
 
@@ -867,9 +872,15 @@ mode, which first checks 17 sample rays (natively, missed rays gave a
 degenerate curve at the origin and grazing rays an off-surface one).
 Cylinder tests compare 201 independent samples against analytic ray hits.
 
-`geometry.trimmed_sheet(surface, curves, tolerance=1e-6)` accepts a single
-ordered closed loop of curves already on the surface. Planar and cylindrical
-patches tested; holes/multiple loops are not supported.
+`geometry.trimmed_sheet(surface, curves, tolerance=1e-6)` accepts one
+ordered closed loop of curves already on the surface, or a list of loops: the
+outer boundary first, then holes, each running the same way round as the
+outer one (SOLIDWORKS returns nothing for a reversed hole or a second outer
+loop). Planar and cylindrical patches and a rectangle with a round hole tested.
+`geometry.loft_body(model, profiles, *, guides=None, solid=True, closed=False)`
+and `geometry.sweep_body(model, profile, path, *, guides=None)` build temporary
+loft and sweep bodies from sketches (nothing is added to the part; insert one
+with `insert_body`).
 `geometry.knit_sheets(app, sheets, tolerance=1e-6)` knits copies and returns
 all resulting bodies. Tested native option 1 returns a sheet even for a
 closed six-face shell; do not assume a solid. Temporary thickening direction
@@ -1083,3 +1094,29 @@ examples tested. Explicit-unit suffixes are not guaranteed.
 Nondefault loft tangent weights 0.5 and 2 have geometric regressions.
 Native freeform lofts can approximate the profile and body box; use
 actual face coordinates when exact end position is needed.
+
+### Conics, replace face, freeform and mold tools
+
+`s.conic(start, end, control, rho)` draws the sketch conic of the UI: tangent at
+both ends to the lines through `control`, through the shoulder point at `rho`
+along the line from the chord's midpoint to `control` (0.5: a parabola).
+
+`part.replace_face(top_face, sheet)` swaps a face for a surface body; the side
+faces extend or trim to it. `part.freeform(face, 5*mm)` raises a four-sided
+planar face's centre into a smooth bump with its edges fixed.
+
+A mold, in SOLIDWORKS' order:
+
+```python
+pl = part.parting_line(bottom_edges, part.planes.front)   # pull +Z
+part.shut_off_surface([hole_top_edge])                     # close through holes
+part.parting_surface(20*mm)                                 # perpendicular sheet
+with part.sketch(part.planes.front) as block:
+    block.rect((0, 0), 60*mm, 50*mm)
+part.tooling_split(block, 20*mm, 15*mm)                     # cavity up, core down
+```
+
+The cavity is the block above the parting surface minus the part, the core the
+block below plus any pins the shut-off surfaces made. `interlock=angle` adds
+ruled interlock faces between a parting surface kept inside the block and a
+block sketch off its plane.

@@ -7,12 +7,27 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `fill_pattern` builds through `FeatureFillPattern` with every setting as an argument: the feature-data
+  route dropped the polygon side count.
+- `geometry.trimmed_sheet` takes a list of loops (outer boundary, then holes).
 - `dims.get_values` reads other configurations without activating them (`activate="auto"` activates only
   to check a native false 0).
 - `component(name)` returns the component with exactly that name: the native lookup answered `bolt-1`
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- **Conics**: `Sketch.conic(start, end, control, rho)` - the UI conic (end tangents through `control`,
+  shoulder point at `rho`).
+- **Replace face**: `replace_face(faces, surface)`.
+- **Freeform**: `freeform(face, height)` pulls a four-sided planar face's centre into a bump with its
+  edges fixed (other Freeform points are not placed predictably by SOLIDWORKS, so only the centre).
+- **Fill pattern layouts**: `fill_pattern(layout="circular" / "polygon" / "perforated", sides=, stagger=)`.
+  The instance-count mode and seed cuts are not offered: SOLIDWORKS ignores their settings.
+- **Mold tools** (`swpy.mold`): `parting_line`, `shut_off_surface`, `parting_surface`, `tooling_split`
+  (core and cavity solids, optional interlock) and `mold_surface_bodies`. The tooling split selects the
+  core, cavity and parting surface bodies itself, which the native call needs and does not document.
+- **Temporary loft and sweep bodies**: `geometry.loft_body`, `geometry.sweep_body`; trimmed sheets
+  with holes.
 - **Sweep orientation**: `sweep(orientation=...)` follows the first guide, the first two guides, minimum
   twist or a direction vector (`direction=`), also for `surface_sweep`; `align_end_faces=True` carries a
   sweep through the faces its path starts and ends on. Twist together with guides is refused, because

@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from swpy import assembly, build, configurations, documents, drawing, geometry, motion, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
+from swpy import assembly, build, configurations, documents, drawing, geometry, mold, motion, props, sheetmetal, units  # noqa: E402  (no SOLIDWORKS)
 from swpy import swconst as c                            # noqa: E402
 
 T = c.swCustomInfoType_e
@@ -927,3 +927,71 @@ def test_save_warning_names():
     with pytest.raises(build.FeatureError, match="ViewsNeedUpdate"):
         drawing._warned("x", 4, "raise")
     assert drawing._warned("x", 1 | 4, "ignore") == ["RebuildError", "ViewsNeedUpdate"]
+
+
+# ------------------------------------------------------------------ B55 argument checks
+@pytest.mark.parametrize("args", [
+    ((0, 0), (.04, 0), (.02, 0), .5),            # control on the chord line
+    ((0, 0), (.04, 0), (.06, 0), .5),            # ... beyond it
+    ((0, 0), (.04, 0), (.02, .02), 0.),          # rho outside (0, 1)
+    ((0, 0), (.04, 0), (.02, .02), 1.),
+    ((0, 0), (.04, 0), (.02, .02), math.nan),
+])
+def test_conic_rejected(args):
+    with pytest.raises(ValueError):
+        build.Sketch.conic(Untouchable(), *args)
+
+
+@pytest.mark.parametrize("kw", [
+    dict(layout="hexagonal"), dict(layout="polygon", sides=2), dict(layout="polygon", sides=4.0),
+    dict(stagger=.5), dict(layout="perforated", stagger=0.), dict(layout="perforated", stagger=math.pi),
+    dict(spacing=0.), dict(margin=-.001), dict(loop_spacing=math.inf),
+])
+def test_fill_pattern_layout_rejected(kw):
+    spacing = kw.pop("spacing", .02)
+    with pytest.raises(ValueError):
+        build.fill_pattern(Untouchable(), [_Feat()], _Face(), _Edge(), spacing, **kw)
+
+
+def test_replace_face_and_freeform_rejected():
+    with pytest.raises(ValueError):
+        build.replace_face(Untouchable(), [], _Body())
+    with pytest.raises(ValueError):
+        build.replace_face(Untouchable(), [_Face()], None)
+    with pytest.raises(ValueError):
+        build.freeform(Untouchable(), None, .005)
+
+
+@pytest.mark.parametrize("call", [
+    lambda: mold.parting_line(Untouchable(), [], _Feat()),
+    lambda: mold.parting_line(Untouchable(), [_Face()], _Feat()),
+    lambda: mold.parting_line(Untouchable(), [_Edge()], None),
+    lambda: mold.shut_off_surface(Untouchable(), [_Face()]),
+    lambda: mold.parting_surface(Untouchable(), 0.),
+    lambda: mold.parting_surface(Untouchable(), .01, mode="radial"),
+    lambda: mold.parting_surface(Untouchable(), .01, angle=.1),          # perpendicular has no angle
+    lambda: mold.parting_surface(Untouchable(), .01, mode="tangent", angle=math.pi / 2),
+    lambda: mold.parting_surface(Untouchable(), .01, smooth=0.),
+    lambda: mold.tooling_split(Untouchable(), _Feat(), 0., .01),
+    lambda: mold.tooling_split(Untouchable(), _Feat(), .01, -1.),
+    lambda: mold.tooling_split(Untouchable(), _Feat(), .01, .01, interlock=0.),
+    lambda: mold.tooling_split(Untouchable(), None, .01, .01),
+])
+def test_mold_arguments_rejected(call):
+    with pytest.raises(ValueError):
+        call()
+
+
+def test_modeler_bodies_rejected():
+    with pytest.raises(ValueError):
+        geometry.trimmed_sheet(Untouchable(), [[_Edge()], []])
+    with pytest.raises(ValueError):
+        geometry.trimmed_sheet(Untouchable(), [_Edge()], tolerance=0.)
+    with pytest.raises(ValueError):
+        geometry.loft_body(Untouchable(), [_Feat()])
+    with pytest.raises(ValueError):
+        geometry.loft_body(Untouchable(), [_Feat(), None])
+    with pytest.raises(ValueError):
+        geometry.sweep_body(Untouchable(), [_Feat(), _Feat()], _Feat())
+    with pytest.raises(ValueError):
+        geometry.sweep_body(Untouchable(), _Feat(), None)

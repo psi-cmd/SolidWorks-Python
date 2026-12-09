@@ -317,17 +317,25 @@ def _fit_projected_curve(app, curve, surface, direction, tolerance, max_depth):
 
 def trimmed_sheet(surface, curves, *, tolerance: float = 1e-6,
                   preserve_analytic=True) -> "IBody2":
-    """Trim an underlying surface with one ordered closed loop of native curves.
+    """Trim an underlying surface into a one-face sheet with native curves lying on it.
 
-    Curves must already lie on the surface. Tolerance is in metres.
-    Multiple loops and holes are not supported by this wrapper.
+    curves: one ordered closed loop, or a list of loops (each a list of curves): the first is the
+    outer boundary, the others are holes. Every loop runs the same way round as the outer one
+    (SOLIDWORKS returns nothing for a hole running the other way, or for a second outer loop).
+    Trim lines and arcs first (CreateTrimmedCurve2; `line`/`arc` here do). Tolerance in metres.
     """
+    curves = list(curves)
+    loops = curves if curves and all(isinstance(c, (list, tuple)) for c in curves) else [curves]
+    if not loops or any(not loop for loop in loops) or not math.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("nonempty closed loops and positive tolerance required")
+    flat = []
+    for i, loop in enumerate(loops):
+        if i:
+            flat.append(None)  # native loop separator
+        flat.extend(loop)
     from swpy.com import dispatch_array
-    curves=list(curves)
-    if not curves or not math.isfinite(tolerance) or tolerance<=0:
-        raise ValueError("nonempty closed loop and positive tolerance required")
-    return _check(surface.CreateTrimmedSheet5(dispatch_array(curves),
-                                              preserve_analytic,tolerance),"trimmed sheet")
+    return _check(surface.CreateTrimmedSheet5(dispatch_array(flat), preserve_analytic, tolerance),
+                  "trimmed sheet", "every loop must run the same way round as the outer one")
 
 
 def knit_sheets(app, sheets, *, tolerance: float = 1e-6,
@@ -351,6 +359,70 @@ def knit_sheets(app, sheets, *, tolerance: float = 1e-6,
     if mode=="solid" and any(q.GetType()!=0 for q in result):
         raise FeatureError("knit sheets did not produce solids")
     return list(result)
+
+
+def _sketch_features(items, what):
+    from swpy.build import Sketch
+    out = []
+    for item in ([] if items is None else items if isinstance(items, (list, tuple)) else [items]):
+        if isinstance(item, Sketch):
+            if item.feature is None:
+                raise ValueError(f"close the {what} sketch first")
+            item = item.feature
+        if item is None:
+            raise ValueError(f"give the {what} sketches")
+        out.append(item)
+    return out
+
+
+def loft_body(model, profiles, *, guides=None, solid: bool = True, closed: bool = False,
+              keep_tangency: bool = False) -> "IBody2":
+    """Temporary loft body through closed profile sketches in order (solid), or a sheet through
+    open or closed ones (solid=False), with optional guide-curve sketches. Nothing is added to the
+    part: insert the body with insert_body or use it for booleans and measurements."""
+    profiles = _sketch_features(profiles, "profile")
+    if len(profiles) < 2:
+        raise ValueError("a loft needs at least two profiles")
+    guides = _sketch_features(guides, "guide")
+    from swpy.com import dispatch_array
+    doc = model.doc
+    doc.ClearSelection2(True)
+    body = _modeler(_app()).CreateLoftBody2(
+        doc, dispatch_array(profiles), dispatch_array(guides) if guides else None, None,
+        False, 0, 0., 0., False, bool(closed), bool(keep_tangency), False, bool(solid), 1.,
+        1., 1., True, True, 0, 0, False)
+    return _check(body, "loft body", "solid lofts need closed profiles")
+
+
+def sweep_body(model, profile, path, *, guides=None, keep_tangency: bool = False) -> "IBody2":
+    """Temporary sweep body of a profile sketch along a path (sketch, edge or curve feature):
+    solid for a closed profile, a sheet for an open one. Guides are sketches the profile follows.
+    Nothing is added to the part."""
+    profile = _sketch_features(profile, "profile")
+    if len(profile) != 1:
+        raise ValueError("give one profile sketch")
+    if path is None:
+        raise ValueError("give the sweep path")
+    if not hasattr(path, "interfaces") or "IFeature" in path.interfaces:
+        path = _sketch_features(path, "path")[0]
+    guides = _sketch_features(guides, "guide")
+    from swpy.build import _marked
+    doc = model.doc
+    try:
+        _marked(doc, profile, 1, False)
+        _marked(doc, path, 4)
+        if guides:
+            _marked(doc, guides, 2)
+        body = _modeler(_app()).CreateSweptBody(doc, False, False, 0, bool(keep_tangency), False,
+                                                0, 0, False, 0., 0., 0, 0, 0., False)
+    finally:
+        doc.ClearSelection2(True)
+    return _check(body, "sweep body", "is the profile at the start of the path?")
+
+
+def _app():
+    from swpy._host import _sw
+    return _sw
 
 
 def project_point(app, point, surface, direction: tuple[float,float,float]):

@@ -388,6 +388,23 @@ class Sketch:
         """Ellipse from center and major/minor axis endpoints in sketch coordinates."""
         return self._add(self._sm.CreateEllipse(*center, 0, *major, 0, *minor, 0), "ellipse")
 
+    def conic(self, start, end, control, rho=0.5):
+        """Conic from start to end, tangent at both ends to the lines through `control` (the top
+        vertex where the end tangents meet). rho (0 < rho < 1) places the shoulder point, which the
+        curve passes through, on the line from the chord's midpoint M to control: M + rho*(control - M).
+        rho < 0.5 is an ellipse arc, 0.5 a parabola, > 0.5 a hyperbola. Sketch coordinates (m)."""
+        import math
+        if not (isinstance(rho, (int, float)) and 0 < rho < 1):
+            raise ValueError("rho must be between 0 and 1 (exclusive)")
+        (x0, y0), (x2, y2), (x1, y1) = start, end, control
+        if abs((x2 - x0) * (y1 - y0) - (y2 - y0) * (x1 - x0)) <= 1e-12 * max(
+                1e-12, math.hypot(x2 - x0, y2 - y0) * math.hypot(x1 - x0, y1 - y0)):
+            raise ValueError("control must not lie on the line through start and end")
+        mx, my = (x0 + x2) / 2, (y0 + y2) / 2
+        sx, sy = mx + rho * (x1 - mx), my + rho * (y1 - my)
+        # native argument names say focus/apex; they are the top vertex and the shoulder point
+        return self._add(self._sm.CreateConic(x1, y1, 0, sx, sy, 0, x0, y0, 0, x2, y2, 0), "conic")
+
     def polygon(self, center, vertex, sides, inscribed=True):
         """Regular polygon around center; `vertex` lies on the defining circle.
 
@@ -1894,6 +1911,70 @@ def draft_faces(model, faces, neutral_plane, angle: float, *, reverse: bool = Fa
         angle, reverse, False, props[propagate], False, False), "draft faces")
 
 
+def replace_face(model, faces, surface):
+    """Replace faces of a solid with a surface body (Replace Face): the faces adjacent to them are
+    extended or trimmed to the new surface, which must span them. `surface` is a sheet body (or
+    a surface feature's body); it stays in the part as a separate sheet."""
+    faces = _as_list(faces)
+    if not faces or any(f is None or "IFace2" not in f.interfaces for f in faces):
+        raise ValueError("give the faces to replace")
+    if surface is not None and "IFeature" in surface.interfaces:
+        bodies = [b for b in (model.bodies(False) or []) if any(
+            x.Name == surface.Name for x in (b.GetFeatures() or []))]
+        surface = bodies[0] if bodies else None
+    if surface is None or "IBody2" not in surface.interfaces or surface.GetType() != 1:
+        raise ValueError("give the replacement surface as a sheet body")
+    doc = model.doc
+    before = _feature_count(doc)
+    try:
+        _marked(doc, faces, 1, False)
+        _marked(doc, surface, 2)
+        doc.InsertFeatureReplaceFace()
+    finally:
+        doc.ClearSelection2(True)
+    return _new_feature(doc, before, "ReplaceFace", "replace face",
+                        "the surface must cross every face next to the replaced ones")
+
+
+def freeform(model, face, height: float):
+    """Push or pull a four-sided planar face into a smooth bump (Freeform): its centre moves
+    `height` metres along the face's outward normal (negative: inward) while its edges stay put.
+    Only this single centre point is offered: the native Freeform curve and point calls are a
+    journal of interactive dragging and do not place other points predictably."""
+    import math
+    if face is None or "IFace2" not in face.interfaces or not face.GetSurface().IsPlane():
+        raise ValueError("freeform needs a planar face")
+    if len(face.GetEdges() or []) != 4:
+        raise ValueError("freeform needs a face with four edges")
+    if not math.isfinite(height) or height == 0:
+        raise ValueError("height must be a nonzero distance")
+    n = face.Normal
+    doc = model.doc
+    fm = doc.FeatureManager
+    before = _feature_count(doc)
+    try:
+        _marked(doc, face, 1, False)
+        fm.SetFreeformCurveData(0, 0.5, 0, 0, 0, 0, 0, 0)
+        fm.SetFreeformPointData(0, 0.5, 0.5, n[0] * height, n[1] * height, n[2] * height)
+        fm.InsertFreeform(0, 0, 0, 0, False, False)
+    finally:
+        doc.ClearSelection2(True)
+    return _new_feature(doc, before, "PPGordonFeature", "freeform")
+
+
+def _feature_count(doc):
+    return doc.FeatureManager.GetFeatureCount(True)
+
+
+def _new_feature(doc, before, type_name, what, hint=""):
+    """The feature a call without a usable return value added at the end of the tree."""
+    if doc.FeatureManager.GetFeatureCount(True) > before:
+        feature = doc.FeatureByPositionReverse(0)
+        if feature is not None and feature.GetTypeName2() == type_name:
+            return feature
+    raise FeatureError(f"{what} failed" + (f": {hint}" if hint else ""))
+
+
 def thin_extrude(model, sketch, depth: float | None = None, thickness: float | None = None, *,
                  cut: bool = False, reverse: bool = False, merge: bool = True,
                  wall: Literal["center", "one_side", "opposite", "two_side"] = "center",
@@ -2594,18 +2675,32 @@ def curve_pattern(model, features, curve, count, spacing=None, *, reverse=False,
     return _pattern_made(model, feature, "curve pattern", features, count - 1)
 
 
-def fill_pattern(model, features, boundary, direction, spacing, *, margin=0., loop_spacing=None,
-                 geometry=False):
-    """Square fill pattern of existing features inside a planar face, along a linear edge.
+FILL_LAYOUTS = {"circular": 0, "square": 1, "polygon": 2, "perforated": 3}
 
-    All distances are metres. The seed is retained; SOLIDWORKS determines the instance count
-    from the boundary, seed position, spacing and margin. loop_spacing defaults to spacing.
+
+def fill_pattern(model, features, boundary, direction, spacing, *, margin=0., loop_spacing=None,
+                 geometry=False, layout: Literal["square", "circular", "polygon", "perforated"] = "square",
+                 sides: int = 6, stagger: float | None = None):
+    """Fill pattern of existing features inside a planar face, oriented by a linear edge.
+
+    layout: 'square' (rows `loop_spacing` apart, copies `spacing` apart along each row),
+    'circular' (rings `loop_spacing` apart round the seed, copies about `spacing` apart on each
+    ring), 'polygon' (rings shaped as regular `sides`-gons round the seed) or 'perforated'
+    (staggered rows: each copy's neighbours in the next row are `spacing` away at +-`stagger`
+    radians from the direction, default 60 degrees, so copies in a row are
+    2 spacing cos(stagger) apart). All distances are metres; loop_spacing
+    defaults to spacing. The seed is retained; SOLIDWORKS determines the instance count from the
+    boundary, seed position, spacing and margin (copies within `margin` of the boundary are left
+    out). The native instance-count mode and seed cuts are not offered: SOLIDWORKS ignores their
+    count, size, sides and rotation.
     """
     features = _as_list(features)
     if not features or any(f is None for f in features):
         raise ValueError("give the features to pattern")
     if boundary is None or direction is None:
         raise ValueError("give a planar boundary face and a direction edge")
+    if layout not in FILL_LAYOUTS:
+        raise ValueError(f"unknown fill layout {layout!r} (use {', '.join(FILL_LAYOUTS)})")
     if not math.isfinite(spacing) or spacing <= 0:
         raise ValueError("spacing must be positive")
     if not math.isfinite(margin) or margin < 0:
@@ -2613,6 +2708,10 @@ def fill_pattern(model, features, boundary, direction, spacing, *, margin=0., lo
     loop_spacing = spacing if loop_spacing is None else loop_spacing
     if not math.isfinite(loop_spacing) or loop_spacing <= 0:
         raise ValueError("loop_spacing must be positive")
+    if layout == "polygon" and (not isinstance(sides, int) or sides < 3):
+        raise ValueError("a polygon layout needs sides >= 3")
+    if stagger is not None and (layout != "perforated" or not 0 < stagger < math.pi):
+        raise ValueError("stagger is for the perforated layout, between 0 and 180 degrees (radians)")
     if "IFace2" not in boundary.interfaces or not boundary.GetSurface().IsPlane():
         raise ValueError("fill pattern boundary must be a planar face")
     if "IEdge" not in direction.interfaces or not direction.GetCurve().IsLine():
@@ -2622,16 +2721,12 @@ def fill_pattern(model, features, boundary, direction, spacing, *, margin=0., lo
         _marked(doc, features, 4, False)
         _marked(doc, boundary, 16384)
         _marked(doc, direction, 1)
-        fm = doc.FeatureManager
-        data = _check(fm.CreateDefinition(_c.swFeatureNameID_e.swFmFillPattern), "fill pattern definition")
-        data.PatternLayoutType = _c.swPatternLayoutType_e.swPatternLayoutSquare
-        data.LayoutSpacingType = _c.swPatternLayoutSpacingType_e.swPatternLayoutTargetSpacing
-        data.InstanceSpacing = float(spacing)
-        data.LoopSpacing = float(loop_spacing)
-        data.Margins = float(margin)
-        data.FeaturesToPatternType = _c.swFeaturesToPatternType_e.swFeaturesToPatternSelectedFeatures
-        data.GeometryPattern = bool(geometry)
-        feature = fm.CreateFeature(data)
+        # FeatureFillPattern rather than CreateFeature(FillPatternFeatureData): the feature data
+        # drops PatternLayoutPolygonSides (B55); every setting here is an argument.
+        feature = doc.FeatureManager.FeatureFillPattern(
+            FILL_LAYOUTS[layout], 0, float(spacing), float(math.radians(60) if stagger is None else stagger),
+            float(margin), float(loop_spacing), 0, int(sides), 0, 0, 0., 0., 0., 0., 0, 0., 0.,
+            False, bool(geometry))
     finally:
         doc.ClearSelection2(True)
     return _pattern_made(model, feature, "fill pattern")
