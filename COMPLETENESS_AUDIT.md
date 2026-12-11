@@ -157,7 +157,7 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | G03 P1 | analytic surfaces | untouched | — | Nondefault origin/axes, radius/semi-angle geometry, degenerate input, normal orientation. |
 | G04 P1 | bspline_curve / bspline_surface | partial | B4 | Both-direction periodic, custom knots, higher degree, curvature continuity. |
 | G05 P1 | sheet_from_surface, offset_surface | partial | B7, B55 | Holes in trimmed sheets done (B55: holes run the same way as the outer loop). Curved trim with holes, tolerance degeneracies. |
-| G06 P1 | extruded_body, thickened_body, wire_body | partial | B8, B55 | Temporary loft and sweep bodies done (B55). Disconnected/curved shells, multi-curve wire (native None/DivideByZero). |
+| G06 P1 | extruded_body, thickened_body, wire_body | partial | B8, B55 | Temporary loft and sweep bodies done (B55). Multi-curve wire done (B57, E1: dispatch array; open/closed paths, edges, merge; branches and gaps refused). Disconnected/curved shells open. |
 | G07 P1 | planar_body / polyhedron / insert_body | partial | B7, B55 | Hole protocol known (B55, trimmed_sheet). Curved trim, tolerance degeneracies. |
 | G08 P1 | boolean, transforms | partial | B8 | Containment, near-tangency, curved bodies. |
 | G09 P1 | interference | partial | B8 | Containment, near-tangency, face ownership; coincident flag does not report touching as interference. |

@@ -1005,3 +1005,17 @@ def test_modeler_bodies_rejected():
         geometry.sweep_body(Untouchable(), [_Feat(), _Feat()], _Feat())
     with pytest.raises(ValueError):
         geometry.sweep_body(Untouchable(), _Feat(), None)
+
+
+def test_wire_path_topology():
+    """wire_body's pre-check: one open path or one closed loop, any order and direction."""
+    p = geometry._wire_path
+    assert p([((0, 0, 0), (1, 0, 0)), ((1, 0, 1), (1, 0, 0))], 1e-8) is False          # reversed second
+    assert p([((0, 0, 0), (1, 0, 0)), ((1, 1, 0), (0, 0, 0)), ((1, 0, 0), (1, 1, 0))], 1e-8) is True
+    assert p([((0, 0, 0), (1, 0, 0)), ((1, 0, 0), (2, 0, 0))], 1e-8) is False
+    with pytest.raises(ValueError, match="branch"):
+        p([((0, 0, 0), (1, 0, 0)), ((1, 0, 0), (2, 0, 0)), ((1, 0, 0), (1, 1, 0))], 1e-8)
+    with pytest.raises(ValueError, match="not connected"):
+        p([((0, 0, 0), (1, 0, 0)), ((1 + 1e-5, 0, 0), (2, 0, 0))], 1e-8)
+    with pytest.raises(ValueError, match="not connected"):                              # two loops
+        p([((0, 0, 0), (1, 0, 0)), ((1, 0, 0), (0, 0, 0)), ((5, 0, 0), (6, 0, 0)), ((6, 0, 0), (5, 0, 0))], 1e-8)

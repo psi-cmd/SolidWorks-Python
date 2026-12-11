@@ -903,6 +903,15 @@ sheet). Closed six-face shell and open-sheet cases tested. All modes
 operate on copies. A finite B-spline is accepted by wire_body even if the
 native trimmed flag is false.
 
+`geometry.wire_body(curves, *, merge=False, tol=1e-8)` also takes a list of
+bounded curves and edges that run end to end as one open path or one closed
+loop, in any order and direction (3D paths, rectangles, a face's edges
+tested); `merge=True` joins collinear and tangent curves into one edge. It
+passes IModeler.CreateWireBody a SAFEARRAY(VT_DISPATCH): the default VARIANT
+array returns a type-3 body with no edges and no error. Branches and gaps
+are refused before the native call, which silently drops the first curve
+of a T junction and returns None for a gap.
+
 `Model.add_component(path, at=(0,0,0), config="Alt")` selects an existing
 source configuration rather than creating a new configuration. Unknown
 configuration names are rejected. Source initially open/closed cases are

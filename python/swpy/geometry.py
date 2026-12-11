@@ -1,6 +1,7 @@
 """Direct native B-Rep construction (metres), independent of sketch/feature workflows."""
 import math
 from typing import Literal
+from swpy import swconst as _c
 from swpy.build import FeatureError, _check
 
 
@@ -437,14 +438,74 @@ def project_point(app, point, surface, direction: tuple[float,float,float]):
     return None if hit is None else tuple(hit.ArrayData)
 
 
-def wire_body(curve) -> "IBody2":
-    """Create a temporary wire body from a bounded native curve."""
-    if not curve.IsTrimmedCurve() and not curve.IsBcurve():
-        raise ValueError("wire body requires a trimmed curve or finite B-spline")
-    ok,lo,hi,_,_=curve.GetEndParams(0.,0.,False,False)
-    if not ok or not math.isfinite(lo) or not math.isfinite(hi) or lo>=hi:
+def _wire_ends(item):
+    """(start, end) points of a bounded curve or an edge (m)."""
+    if "IEdge" in item.interfaces:
+        q = list(item.GetCurveParams2())
+        return tuple(q[0:3]), tuple(q[3:6])
+    if not item.IsTrimmedCurve() and not item.IsBcurve():
+        raise ValueError("wire body requires trimmed curves, finite B-splines or edges")
+    ok, lo, hi, _, _ = item.GetEndParams(0., 0., False, False)
+    if not ok or not math.isfinite(lo) or not math.isfinite(hi) or lo >= hi:
         raise ValueError("wire body requires finite curve bounds")
-    return _check(curve.CreateWireBody(), "wire body")
+    return tuple(item.Evaluate2(lo, 0)[:3]), tuple(item.Evaluate2(hi, 0)[:3])
+
+
+def _wire_path(ends, tol):
+    """Check that curve ends form one open path or one closed loop: every end point shared by at most
+    two curves, all curves connected. Returns True for a closed loop."""
+    nodes, use = [], []                        # end points, and curve ends at each
+    def node(p):
+        for i, q in enumerate(nodes):
+            if math.dist(p, q) <= tol:
+                return i
+        nodes.append(p); use.append(0)
+        return len(nodes) - 1
+    links = []
+    for a, b in ends:
+        i, j = node(a), node(b)
+        use[i] += 1; use[j] += 1
+        links.append((i, j))
+    if max(use) > 2:
+        raise ValueError("wire curves branch (an end point is shared by more than two curves): "
+                         "SOLIDWORKS would silently drop a curve")
+    seen, todo = {0}, [0]
+    while todo:
+        n = todo.pop()
+        for i, j in links:
+            for a, b in ((i, j), (j, i)):
+                if a == n and b not in seen:
+                    seen.add(b); todo.append(b)
+    if len(seen) != len(nodes):
+        raise ValueError(f"wire curves are not connected end to end (within {tol:g} m)")
+    return min(use) == 2
+
+
+def wire_body(curves, *, merge=False, tol=1e-8) -> "IBody2":
+    """Temporary wire body from a bounded native curve, or from curves and edges that run end to end
+    as one open path or one closed loop (any order and direction). merge=True joins curves that meet
+    tangentially (and collinear lines) into single edges. Branches and gaps are refused: the native
+    call drops a branch's first curve without an error, and returns None for a gap."""
+    from swpy._host import _sw
+    from swpy.com import dispatch_array
+    items = list(curves) if isinstance(curves, (list, tuple)) else [curves]
+    if not items:
+        raise ValueError("wire body needs at least one curve")
+    ends = [_wire_ends(c) for c in items]
+    if len(items) == 1:
+        if not merge and "IEdge" not in items[0].interfaces:
+            return _check(items[0].CreateWireBody(), "wire body")
+    else:
+        _wire_path(ends, tol)
+    opt = _c.swCreateWireBodyOptions_e
+    # SAFEARRAY(VT_DISPATCH): a VARIANT array returns a body of type 3 with no edges, without an error.
+    body = _check(_sw.GetModeler().CreateWireBody(
+        dispatch_array(items), opt.swCreateWireBodyMergeCurves if merge else opt.swCreateWireBodyByDefault),
+        "wire body")
+    edges = list(body.GetEdges() or [])
+    if body.GetType() != _c.swBodyType_e.swWireBody or not edges or (not merge and len(edges) != len(items)):
+        raise FeatureError(f"the wire body has {len(edges)} edges from {len(items)} curves")
+    return body
 
 
 def planar_body(model, faces):

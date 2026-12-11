@@ -2023,6 +2023,42 @@ def test_bounded_spline_wire(r):
     assert r("geo.edge_length(wire.GetEdges()[0])") == pytest.approx(.01*(math.sqrt(2)+math.asinh(1)))
 
 
+def test_multi_curve_wire(r):
+    """E1: CreateWireBody takes a SAFEARRAY(VT_DISPATCH) of curves or edges (a VARIANT array gives a
+    type-3 body with no edges, no error). Paths in any order and direction, closed loops, edges, and
+    merging collinear / tangent curves; branches and gaps refused before the native call (it drops
+    the first curve of a T without an error)."""
+    r('''from swpy import geometry as geo
+def seg(a, b):
+    a = [v * mm for v in a]; b = [v * mm for v in b]
+    return geo.line(sw, a, [b[i] - a[i] for i in range(3)]).CreateTrimmedCurve2(*a, *b)
+def info(body):
+    es = list(body.GetEdges())
+    return [body.GetType(), len(es), len(list(body.GetVertices())), sum(geo.edge_length(e) for e in es) / mm]
+path = info(geo.wire_body([seg((10,20,5),(10,0,0)), seg((0,0,0),(10,0,0)), seg((10,20,5),(0,20,9))]))
+rect = info(geo.wire_body([seg((0,0,0),(10,0,0)), seg((10,0,0),(10,20,0)), seg((10,20,0),(0,20,0)), seg((0,20,0),(0,0,0))]))
+lines = [seg((0,0,0),(10,0,0)), seg((10,0,0),(30,0,0))]
+apart, joined = info(geo.wire_body(lines)), info(geo.wire_body(lines, merge=True))
+arc = geo.arc(sw, (10*mm, 10*mm, 0), 10*mm, (10*mm, 0, 0), (20*mm, 10*mm, 0))
+tangent = info(geo.wire_body([seg((0,0,0),(10,0,0)), arc], merge=True))
+bx = geo.box(sw, (0,0,0), (.01,.02,.03))
+face = info(geo.wire_body(list(max(bx.GetFaces(), key=lambda f: f.GetArea()).GetEdges())))
+errors = []
+for bad in ([seg((0,0,0),(10,0,0)), seg((10,0,0),(20,0,0)), seg((10,0,0),(10,10,0))],
+            [seg((0,0,0),(10,0,0)), seg((10.01,0,0),(20,0,0))]):
+    try:
+        geo.wire_body(bad)
+    except ValueError as e:
+        errors.append(str(e)[:20])
+''')
+    assert r("path") == pytest.approx([2, 3, 4, 10 + math.sqrt(425) + math.sqrt(116)])
+    assert r("rect") == pytest.approx([2, 4, 4, 60])
+    assert r("apart") == pytest.approx([2, 2, 3, 30]) and r("joined") == pytest.approx([2, 1, 2, 30])
+    assert r("tangent") == pytest.approx([2, 1, 2, 10 + 5 * math.pi])
+    assert r("face") == pytest.approx([2, 4, 4, 100])
+    assert r("errors") == ["wire curves branch (", "wire curves are not "]
+
+
 def test_batch_restores_prior_flags(r):
     r(NEW_PART.format(name="batchflags")+"opened.append(batchflags)\n"
       "fm=batchflags.doc.FeatureManager\nview=batchflags.doc.ActiveView\n"

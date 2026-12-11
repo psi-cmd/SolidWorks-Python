@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- `geometry.wire_body([curves...], merge=)`: wire bodies from several curves or edges forming one path or
+  loop (the native call needs a dispatch array); branches and gaps are refused, not silently truncated.
 - `curve_edges(feature)`: current edges of a projected (reference) curve after rebuilds where
   `IReferenceCurve.GetSegments` returns None (SOLIDWORKS keeps the first wrapper): persistent IDs recorded
   by `projected_curve` and the wire body of the surviving edges, also when the curve splits.
