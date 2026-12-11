@@ -1856,7 +1856,55 @@ def projected_curve(model, sketch, faces, *, reverse=False, view="*Isometric"):
         doc.ViewZoomtofit2()
     _marked(doc,faces,0,False)
     _marked(doc,sketch,2)
-    return _check(doc.InsertProjectedSketch2(int(reverse)), "projected curve")
+    feature = _check(doc.InsertProjectedSketch2(int(reverse)), "projected curve")
+    curve_edges(model, feature)                # record persistent seeds while native access works
+    return feature
+
+
+# Persistent IDs of a reference curve's edges, by (document title, feature name). SOLIDWORKS caches the
+# IReferenceCurve wrapper on the feature with the wire of its first read: after a rebuild that changes
+# the curve, GetSegments returns None and GetSegmentCount the old count (C03 / E3).
+_CURVE_SEEDS = {}
+
+
+def curve_edges(model, feature):
+    """Current edges of a reference curve feature (projected curve), also after rebuilds where the native
+    IReferenceCurve.GetSegments returns None. Uses the native segments when they come back, otherwise
+    the persistent IDs recorded at the last successful read; either way every edge of the seeds' wire
+    bodies, so a curve that split into branches or gained segments is read whole. Raises FeatureError
+    when neither works (every recorded edge was replaced, or the feature was never read in this
+    session: save and reopen the document to read it)."""
+    from swpy.compat import PersistentReference
+    doc = model.doc
+    key = (doc.GetTitle(), feature.Name)
+    seeds = list(feature.GetSpecificFeature2().GetSegments() or [])
+    if not seeds:
+        for data in _CURVE_SEEDS.get(key, ()):
+            try:
+                seeds.append(PersistentReference.from_bytes(doc, data).resolve())
+            except RuntimeError:               # that edge was deleted or replaced
+                pass
+    edges, seen = [], set()
+    for seed in seeds:                         # two seeds of one wire body give its edges twice, under
+        body = seed.GetBody()                  # different persistent IDs and not IsSame: tell them apart
+        for e in (list(body.GetEdges() or []) if body is not None else []) or [seed]:
+            sig = _edge_signature(e)           # by shape (a curve has no coincident edges)
+            if sig not in seen:
+                seen.add(sig)
+                edges.append(e)
+    if not edges:
+        raise FeatureError(f"the edges of reference curve {feature.Name!r} cannot be read in this session "
+                           "(SOLIDWORKS returns no segments and no recorded edge survives)")
+    _CURVE_SEEDS[key] = [PersistentReference(doc, e).bytes for e in edges]
+    return edges
+
+
+def _edge_signature(edge, digits=8):
+    """An edge's ends and middle point, rounded (m), the ends in sorted order."""
+    c = edge.GetCurve()
+    lo, hi = list(c.GetEndParams())[1:3]
+    pts = [tuple(round(v, digits) + 0.0 for v in c.Evaluate2(t, 0)[:3]) for t in (lo, (lo + hi) / 2, hi)]
+    return (*sorted((pts[0], pts[2])), pts[1])
 
 
 def split_line(model, sketch, faces, *, both=False, reverse=False):

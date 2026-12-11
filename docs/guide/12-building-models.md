@@ -835,10 +835,19 @@ is part of the selection protocol; reverse follows the sketch normal.
 Planar and cylindrical geometry and parent-depth changes are verified after
 saving/reopening a disposable part. **Native limitation in SW 2026 SP4.1:**
 after rebuild, IReferenceCurve.GetSegments/GetFirstSegment may return None
-despite a positive segment count and no feature error. Saving/reopening
-restores access in tested cases. Do not automatically save/reopen user
-documents; AccessSelections on rebuilt projection data caused a native
-process exit in a probe. See C03 in the audit.
+despite a positive segment count and no feature error. SOLIDWORKS caches the
+IReferenceCurve wrapper on the feature with the wire of its first read and
+does not refresh it on rebuild; GetSegmentCount keeps the old count too.
+Read the curve with `Model.curve_edges(feature)` instead: it takes the
+native segments when they come back, otherwise resolves the persistent IDs
+recorded at the last successful read (`projected_curve` records them), and
+returns every edge of their wire body, so a curve that moved, split into
+branches or gained segments is read whole in the same session (verified
+against reopened controls). It raises when every recorded edge was replaced
+or the feature was never read in this session; then save/reopen restores
+native access. Separate wire bodies of one feature are not covered. Do not
+automatically save/reopen user documents; AccessSelections on rebuilt
+projection data caused a native process exit in a probe. See C03 in the audit.
 
 `geometry.project_point(app, point, surface, direction)` projects a single
 point along a directed ray and returns coordinates or None (no forward hit).

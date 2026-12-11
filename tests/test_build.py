@@ -1831,6 +1831,57 @@ def test_parametric_projected_curve(r,curved):
         assert [p[2] for p in r("pts")] == pytest.approx([.025]*9)
 
 
+def test_projected_curve_edges_after_rebuild(r):
+    """C03 / E3: after a rebuild that moves or splits a projected curve, the native GetSegments returns
+    None (SOLIDWORKS keeps the first wrapper); curve_edges reads the current edges in the same session.
+    Planar: three segments follow the parent depth. Cylinder: radius 18 -> 23 -> 25 mm splits the curve
+    into two branches, every sample on the new cylinder (matches a reopened control in the probe)."""
+    code = NEW_PART.format(name="cepart") + "opened.append(cepart)\nfrom swpy import geometry as geo\n" + '''
+def pts(e):
+    cv = e.GetCurve(); ok, lo, hi, _, _ = cv.GetEndParams(0., 0., False, False)
+    return [geo.curve_point(cv, lo + (hi - lo) * i / 8) for i in range(9)]
+with cepart.sketch(cepart.planes.front) as s:
+    s.rect((0, 0), .04, .04)
+boss = cepart.extrude(s, .02)
+pl = cepart.offset_plane(cepart.planes.front, .03)
+with cepart.sketch(pl) as s:
+    s.line((-.01, -.01), (0, .005)); s.line((0, .005), (.01, -.005)); s.line((.01, -.005), (.012, .01))
+f = cepart.projected_curve(s, cepart.faces.normal(Z).largest(), reverse=True)
+planar = []
+for d in (.025, .028, .022):
+    cepart.modify_feature(boss, lambda fd: fd.SetDepth(True, d))
+    assert cepart.doc.ForceRebuild3(False)
+    es = cepart.curve_edges(f)
+    planar.append([f.GetSpecificFeature2().GetSegments() is None, len(es), sorted({round(q[2], 7) for e in es for q in pts(e)})])
+sw.CloseDoc(cepart.title); opened.remove(cepart)
+''' + NEW_PART.format(name="cepart") + "opened.append(cepart)\n" + '''
+with cepart.sketch(cepart.planes.front) as s:
+    c = s.circle((0, 0), .02)
+    dia = s.dimension([c], (.025, .025), kind="diameter")
+cepart.extrude(s, .04)
+pl = cepart.offset_plane(cepart.planes.right, .03)
+with cepart.sketch(pl) as s2:
+    s2.line((-.005, .01), (.005, .03))
+f = cepart.projected_curve(s2, cepart.faces.cylindrical().largest(), reverse=True)
+cyl = []
+for rr in (.018, .023, .025):
+    dia.SetSystemValue3(2 * rr, 1, None)
+    assert cepart.doc.ForceRebuild3(False)
+    es = cepart.curve_edges(f)
+    cyl.append([len(es), max(abs(math.hypot(q[0], q[1]) - rr) for e in es for q in pts(e)),
+                sorted(round(abs(q[0]), 6) for e in es for q in (pts(e)[0], pts(e)[-1]) if abs(q[2] - .005) < 1e-6)])
+'''
+    r(code)
+    planar = r("planar")
+    assert [p[1] for p in planar] == [3, 3, 3] and [p[2] for p in planar] == [[.025], [.028], [.022]]
+    assert any(p[0] for p in planar)                    # the native read did fail at least once
+    cyl = r("cyl")
+    assert [c[0] for c in cyl] == [1, 2, 2] and max(c[1] for c in cyl) < 1e-7
+    # the branch ends on the sketch line's lower end (z = 5 mm, y = 10 mm): x = +-sqrt(r^2 - 0.01^2)
+    for (n, _, xs), rr in zip(cyl, (.018, .023, .025)):
+        assert xs == pytest.approx([math.sqrt(rr**2 - .01**2)] * 2, abs=1e-6)
+
+
 def test_project_point_direction(r):
     r("from swpy import geometry as geo\nsf=geo.cylindrical_surface(sw,(0,0,0),.02)\n"
       "hit=geo.project_point(sw,(.03,.005,.01),sf,(-1,0,0))\n"

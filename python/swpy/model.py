@@ -896,6 +896,11 @@ class Model:
         from swpy import build
         return build.projected_curve(self, sketch, faces, reverse=reverse,view=view)
 
+    def curve_edges(self, feature) -> list:
+        """Current edges of a reference curve feature, also after rebuilds (native GetSegments None)."""
+        from swpy import build
+        return build.curve_edges(self, feature)
+
     def split_line(self, sketch, faces, *, both=False, reverse=False) -> "IFeature":
         """Project a sketch onto faces and split their topology."""
         from swpy import build
