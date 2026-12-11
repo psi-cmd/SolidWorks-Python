@@ -1363,8 +1363,14 @@ def boundary_surface(model, direction1, direction2=None, *, trim=False):
     BlendClosed leaves the surface open, and ModifyDefinition on a boundary surface fails and leaves
     it without faces even when nothing is changed. A macro recorded in the UI while making a surface with
     "Tangency To Face" (adjacent faces selected at curve mark + 256) builds the untangent surface
-    when run, so tangency is out of the API's reach (debug/r5_boundary). InsertNetBlend2 returns None
-    even when it succeeds, so the new feature is taken from the end of the tree.
+    when run, so tangency is out of the API's reach (debug/r5_boundary). The tangency values do reach
+    the native command (sldrefgeomu extractCurveParams sees type 3, length 1), but only the UI path
+    builds the face contact references (iUpdateContactFromSelectedTangentFaces, moSingleFaceRef_w);
+    the API path stores scalars only (debug/sw_crashes/work/C02_TANGENCY_ROOT_CAUSE.md). And the
+    direction setter stores its direction index as BlendClosed, ignoring the flag: direction 1 always
+    reads closed = 0, direction 2 closed = 1 (no effect seen on open direction-2 curves in the tests).
+    InsertNetBlend2 returns None even when it succeeds, so the new feature is taken from the end of
+    the tree.
     """
     d1 = _boundary_curves(direction1, "direction1")
     d2 = _boundary_curves(direction2, "direction2")
