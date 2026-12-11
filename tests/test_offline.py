@@ -669,6 +669,8 @@ _U = Untouchable()
     lambda: drawing.frame(_U, margin=0.),
     lambda: drawing.view_arrow(_U, (0, 0), "B", direction=(0, 0)),
     lambda: drawing.view_arrow(_U, (0, 0), " "),
+    lambda: build.curve_sketch(_U, []),
+    lambda: build.curve_sketch(_U, [object()]),
 ])
 def test_drawing_arguments_rejected(call):
     with pytest.raises(ValueError):

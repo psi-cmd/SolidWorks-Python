@@ -1330,6 +1330,21 @@ def _boundary_curves(curves, which):
     return out
 
 
+def curve_sketch(model, items):
+    """A new 3D sketch holding the given sketch segments or model edges, converted (SketchUseEdge3) so
+    they stay linked to their source: one curve as a whole sketch, e.g. for `boundary_surface`, which
+    can group only one chain of segments (SOLIDWORKS crashes on a second segment group, R5b). This adds
+    a sketch feature to the tree. Returns the sketch (its `.feature`, `.segments`)."""
+    items = list(items) if isinstance(items, (list, tuple)) else [items]
+    if not items or not all({"ISketchSegment", "IEdge"} & set(getattr(x, "interfaces", ())) for x in items):
+        raise ValueError("curve_sketch takes sketch segments or model edges")
+    with Sketch3D(model) as s:                 # Sketch3D.project is refused (2D projection); converting
+        s._derived(items, lambda: s._sm.SketchUseEdge3(False, False), "curve sketch")   # copies in place
+    if len(s.segments) != len(items):
+        raise FeatureError(f"curve sketch converted {len(s.segments)} of {len(items)} curves")
+    return s
+
+
 def boundary_surface(model, direction1, direction2=None, *, trim=False):
     """Boundary surface (InsertNetBlend2) through curves in one or two directions.
 
@@ -1338,6 +1353,8 @@ def boundary_surface(model, direction1, direction2=None, *, trim=False):
     (SELOBJGROUP), and SOLIDWORKS 2026 crashes when a second group is made in the same selection;
     bare segments given without a group make InsertNetBlend2 recurse in the selection manager until
     SOLIDWORKS dies (R5). Model edges cannot be chained into one curve: SELOBJGROUP refuses edges.
+    For more chains, or a chain of edges, make each one a linked sketch first with `curve_sketch`
+    (the group crash is a re-entrant selection-owner lookup, R5b; the converted sketches avoid it).
     Any number of curves per direction. trim cuts direction-1 curves that run past the direction-2
     curves (TrimCurves), so the surface ends at the outer direction-2 curves.
 
@@ -1359,7 +1376,8 @@ def boundary_surface(model, direction1, direction2=None, *, trim=False):
         raise ValueError("trim needs direction-2 curves to trim the direction-1 curves at")
     if sum(kind == "chain" for kind, _ in d1 + d2) > 1:
         raise ValueError("at most one curve may be given as sketch segments: SOLIDWORKS crashes when a second "
-                         "segment group is made (R5); give the other curves as whole sketches or edges")
+                         "segment group is made (R5b); give the other curves as whole sketches or edges, "
+                         "e.g. linked ones made with curve_sketch(segments)")
     doc = model.doc
     sm = doc.SelectionManager
     entries = [(d, i, kind, x) for d, curves in ((1, d1), (2, d2)) for i, (kind, x) in enumerate(curves)]

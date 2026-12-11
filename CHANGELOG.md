@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- `curve_sketch(items)`: a linked 3D sketch of sketch segments or edges (SketchUseEdge3), so
+  `boundary_surface` can take more than one multi-segment curve (a second segment group crashes SOLIDWORKS, R5b).
 - `geometry.wire_body([curves...], merge=)`: wire bodies from several curves or edges forming one path or
   loop (the native call needs a dispatch array); branches and gaps are refused, not silently truncated.
 - `curve_edges(feature)`: current edges of a projected (reference) curve after rebuilds where

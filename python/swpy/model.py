@@ -746,6 +746,11 @@ class Model:
         from swpy.build import Sketch3D
         return Sketch3D(self)
 
+    def curve_sketch(self, items) -> "Sketch3D":
+        """3D sketch of sketch segments or edges converted from (and linked to) their source: one curve."""
+        from swpy import build
+        return build.curve_sketch(self, items)
+
     def extrude(self, sketch, depth=None, reverse=False, both=False, merge=True, draft=0.0, draft2=None,
                 *, until=None, offset=0.0, translate=False, depth2=None,
                 end: Literal["surface", "vertex", "next", "body", "through_all"] = "surface", direction=None,

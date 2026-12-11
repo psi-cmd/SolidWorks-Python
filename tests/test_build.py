@@ -6248,6 +6248,63 @@ def test_boundary_surface(r):
     assert [row[2] for row in r("rows")] == pytest.approx([row[2] for row in r("reopened")], rel=1e-12)
 
 
+def test_boundary_surface_curve_sketches(r):
+    """R5b: SOLIDWORKS dies on a second segment group, so chains become linked 3D sketches first
+    (curve_sketch, SketchUseEdge3). Four lines of one source sketch, each in its own curve sketch:
+    the surface is the bilinear patch (area integrated here); moving the shared corner D in the source
+    from z 10 to 15 mm rebuilds it to the new patch. Two curves of two segments each (two chains,
+    beyond one group): every source line lies on the surface and the corners are the chain ends."""
+    r('''A, B, C, D = (0, 0, 0), (.04, 0, 0), (0, .03, 0), (.04, .03, .01)
+Mab, Ncd = (.02, -.005, .004), (.02, .035, .006)
+bp = Model.new_part(units='mm')
+opened.append(bp)
+def area(f): return sum(fc.GetArea() for fc in f.GetFaces())
+def on(f, q): return min(math.dist(fc.GetClosestPointOn(*q)[:3], q) for fc in f.GetFaces())
+def corners(f):
+    edges = [e for fc in f.GetFaces() for e in fc.GetEdges()]
+    free = [e for e in edges if sum(x == e for x in edges) == 1]
+    return sorted({tuple(round(x, 9) for x in v.GetPoint()[:3]) for e in free for v in (e.GetStartVertex(), e.GetEndVertex())})
+with bp.sketch3d() as src:
+    ab, cd, ac, bd = src.line(A, B), src.line(C, D), src.line(A, C), src.line(B, D)
+cs = [bp.curve_sketch(x) for x in (ab, cd, ac, bd)]
+parents = [[p.Name for p in c.feature.GetParents()] for c in cs]
+f = bp.boundary_surface(cs[:2], cs[2:])
+name = f.Name
+first = [area(f), corners(f)]
+doc = bp.doc
+doc.ClearSelection2(True)
+assert doc.Extension.SelectByID2(src.feature.Name, "SKETCH", 0, 0, 0, False, 0, None, 0)
+doc.EditSketch()
+moved = 0
+for p in doc.GetActiveSketch2().GetSketchPoints2():
+    if math.dist((p.X, p.Y, p.Z), D) < 1e-9:
+        p.SetCoords(.04, .03, .015); moved += 1
+doc.SketchManager.Insert3DSketch(True)
+assert doc.ForceRebuild3(False)
+f = doc.FeatureByName(name)
+edited = [area(f), corners(f), f.GetErrorCode2(False)[0], moved]
+with bp.sketch3d() as src2:
+    segs = [src2.line(a_, b_) for a_, b_ in ((A, Mab), (Mab, B), (C, Ncd), (Ncd, D), (A, C), (B, D))]
+cs2 = [bp.curve_sketch(x) for x in (segs[0:2], segs[2:4], segs[4], segs[5])]
+g = bp.boundary_surface(cs2[:2], cs2[2:])
+lines = [(A, Mab), (Mab, B), (C, Ncd), (Ncd, D), (A, C), (B, D)]
+chains = [g.GetTypeName2(), max(on(g, tuple(p + (q - p) * t / 8 for p, q in zip(a_, b_))) for a_, b_ in lines for t in range(9)),
+          corners(g), len(cs2[0].segments)]
+''')
+    assert r("parents") == [["Front Plane", r("src.feature.Name")]] * 4
+    a10, c10 = r("first")
+    assert a10 == pytest.approx(_bilinear_area((0, 0, 0), (.04, 0, 0), (0, .03, 0), (.04, .03, .01)), rel=1e-6)
+    assert sum(c10, []) == pytest.approx([0, 0, 0, 0, .03, 0, .04, 0, 0, .04, .03, .01], abs=1e-9)
+    a15, c15, err, moved = r("edited")
+    assert moved == 1 and err == 0
+    assert a15 == pytest.approx(_bilinear_area((0, 0, 0), (.04, 0, 0), (0, .03, 0), (.04, .03, .015)), rel=1e-6)
+    assert sum(c15, []) == pytest.approx([0, 0, 0, 0, .03, 0, .04, 0, 0, .04, .03, .015], abs=1e-9)
+    kind, gap, pts, nseg = r("chains")
+    assert kind == "NetBlend" and gap < 1e-8 and nseg == 2
+    assert sum(pts, []) == pytest.approx(sum(map(list, sorted([(0, 0, 0), (0, .03, 0), (.02, -.005, .004),
+                                                               (.02, .035, .006), (.04, 0, 0), (.04, .03, .01)])), []), abs=1e-9)
+
+
 def test_boundary_surface_curves_trim_rebuild(r):
     """Three straight curves in direction 1 (the middle one lifted 5 mm) between two splines through
     their ends: every curve lies on the surface. Direction-1 lines running 10 mm past both
