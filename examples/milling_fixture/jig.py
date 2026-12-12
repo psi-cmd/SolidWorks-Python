@@ -199,8 +199,37 @@ def handle():
         ORIGIN,VERTICAL,180).translate((TIP-69,-37.5,78))
 
 
+def pin():
+    # Part 2 in its own frame: axis X from the entry end, profile radius in Y.
+    # Detail I: 0.4 mm relief and R1 root. Placed by the pose in placements().
+    run=[(0,17.5-6*tan(radians(30))),(6,17.5),(70,17.5),(70,12),(69.6,12),(69.6,9.6)]
+    tail=[(72.6,8.6),(73,9),(99,9),(100,8),(100,0)]
+    outline=cq.Workplane('XY').moveTo(0,0)
+    for point in run:
+        outline=outline.lineTo(*point)
+    outline=outline.threePointArc((70.6-sqrt(.5),9.6-sqrt(.5)),(70.6,8.6))
+    for point in tail:
+        outline=outline.lineTo(*point)
+    return outline.close().revolve(360,(0,0,0),(1,0,0)).val()
+
+
+def plate():
+    # Part 3 in its own frame: Y from the bottom, +Z from the inner face towards the nut.
+    body=prism('XY',ORIGIN,[(-15,0),(15,0),(26,40),(26,95),(-26,95),(-26,40)],18)
+    body=body.cut(cylz(-1,19,0,40,16.5),cylz(-1,19,0,57,7))
+    slot=cq.Workplane('XY').moveTo(-6,-1).lineTo(-6,14).threePointArc((0,20),(6,14)).lineTo(6,-1).close().extrude(5).val()
+    body=body.cut(slot)
+    # The two 10-degree jaw faces meet at the ear tip; each ear is 13 mm wide about x = +-19.5.
+    t=tan(radians(10))
+    drop=(20-17*t)/(1-t*t)
+    ear=[(95,0),(95,-17),(95-drop,-17+drop*t),(75,0)]
+    for x in (-19.5,19.5):
+        body=body.fuse(prism('YZ',(x-6.5,0,0),ear,13))
+    return body.clean()
+
+
 def parts():
-    return {1:base,2:lambda: load(2),3:lambda: load(3),4:rocker_support,
+    return {1:base,2:pin,3:plate,4:rocker_support,
         5:lambda:cylx(62,65,-37.5,78,10).cut(cylx(61,66,-37.5,78,2)),6:sleeve,7:auxiliary,
         8:lambda:cylz(109,119,22,-37.5,12).cut(cylz(108,115,22,-37.5,10),cylz(114,120,22,-37.5,5.5)),
         9:wedge,10:adjuster,11:lambda:cylx(TIP-28,TIP-26.4,-37.5,78,6.7).cut(
@@ -269,8 +298,7 @@ def generate(numbers):
             solid_count=len(shape.Solids())
             if not valid or solid_count != 1:
                 raise ValueError((number,valid,solid_count))
-            if number not in (2,3):
-                shape.exportStep(str(path))
+            shape.exportStep(str(path))
         else:
             shape=load(number)
         inventory[number]=dict(name=NAMES[number-1],material=GRADES[number-1],standard=STANDARDS[number-1],

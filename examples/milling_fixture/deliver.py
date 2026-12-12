@@ -10,6 +10,8 @@ layout = json.loads((folder/'layout.json').read_text('utf8'))
 parts = layout['parts']
 logfile = folder/'host.log'
 start = perf_counter()
+NOTES = {'2': {'配合': '工作段 Ø35g6；安装段 Ø18r6；同轴度 Ø0.02 A', '热处理': '渗碳深度 0.8–1.2 mm，HRC55–60'},
+         '3': {'热处理': 'HRC35–40，发黑'}}
 
 
 def native_name(number):
@@ -31,7 +33,7 @@ def import_parts(initial=None):
         for number, row in parts.items():
             target=folder/f'{native_name(number)}.SLDPRT'
             source=folder/f'{number}.stp'
-            if number in ('2','3') or target.exists() and target.stat().st_mtime >= source.stat().st_mtime:
+            if target.exists() and target.stat().st_mtime >= source.stat().st_mtime:
                 continue
             log('import', number)
             doc, errors = initial if number=='1' and initial else sw.LoadFile4(str(source),'r',None,0)
@@ -47,6 +49,8 @@ def import_parts(initial=None):
                 model.props['材料']=row['material']
                 if row['standard']:
                     model.props['标准']=row['standard']
+                for key,value in NOTES.get(number,{}).items():
+                    model.props[key]=value
                 if number in ('1','20','25'):
                     color={'1':[.42,.54,.65], '20':[.88,.68,.33], '25':[.32,.35,.38]}[number]
                     doc.MaterialPropertyValues=Array[Double](color+[.3,.8,.25,.45,0,0])

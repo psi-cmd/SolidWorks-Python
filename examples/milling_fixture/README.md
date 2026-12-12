@@ -2,7 +2,7 @@
 
 | 题目 | 交付文件 | 可修改源码与记录 |
 | --- | --- | --- |
-| 一 · 支架铣削夹具 | [JJ.stp](fixture/JJ.stp)、[ZPTZ.dwg](fixture/ZPTZ.dwg)、[装配图 PDF](fixture/ZPTZ.pdf)、[1–29 号单件](fixture/) | [原生装配](fixture/JJ.SLDASM)、[原生图纸](fixture/ZPTZ.SLDDRW)、[零件](jig.py)、[原生特征](fixture.py)、[批量装配](deliver.py)、[制图](sheet.py)、[回读验证](verify.py) |
+| 一 · 支架铣削夹具 | [JJ.stp](fixture/JJ.stp)、[ZPTZ.dwg](fixture/ZPTZ.dwg)、[装配图 PDF](fixture/ZPTZ.pdf)、[1–29 号单件](fixture/) | [原生装配](fixture/JJ.SLDASM)、[原生图纸](fixture/ZPTZ.SLDDRW)、[零件](jig.py)、[批量装配](deliver.py)、[制图](sheet.py)、[回读验证](verify.py) |
 | 二 · 互补立体 | [12.stp](complement/12.stp)、[A](complement/1.stp)、[B](complement/2.stp) | [构造与约束求解](complement/build.py)、[验证数据](complement/verification.json) |
 | 三 · 球形鲁班锁 | [Nu.stp](puzzle/Nu.stp)、[六件单体](puzzle/) | [构造与拼装](puzzle/puzzle.py)、[验证数据](puzzle/validation.json) |
 | 四 · 问答与测量 | 本页下方四问 | [夹具回读与拆卸检查](fixture/verification.json)、[运行耗时](STATUS.md) |
@@ -19,7 +19,7 @@
 脚本以底座底面中心为原点，+Z 向上，+X 沿销轴指向压板。题图的 X、Y、Z 分别对应模型的 −Y、+X、+Z。定位销轴线位于模型 Y = 27.5、Z = 120 mm。支架 B 面高 146 mm。主孔与销按 Ø35 H8/g6 表达，底座与销按 Ø18 H7/r6 表达，实体采用基本尺寸。
 
 - 明细表有 29 种、32 件，含支架 20。件 27、28、29 各装两件。件 12、19 的单件图各写两件，按总明细表各装一件。
-- 件 2、3 由 Host SolidWorks Python 创建原生特征，其余 27 种由 CadQuery 建模并导入 SolidWorks 为单实体。原生文件 10–29 使用 `010.SLDPRT` 至 `029.SLDPRT`，防止与其他打开的装配同名。所有单件 STEP 均按题号命名。移动原生装配时请整体保留 `fixture` 目录。
+- 全部 29 种零件由 CadQuery 建模，导出 STEP 后导入 SolidWorks 为单实体，再由 SwPy 写入名称、材料、标准及件 2、3 的配合与热处理属性。原生文件 10–29 使用 `010.SLDPRT` 至 `029.SLDPRT`，防止与其他打开的装配同名。所有单件 STEP 均按题号命名。移动原生装配时请整体保留 `fixture` 目录。
 - 整机固定在夹紧位置。SolidWorks 重建时核对全部引用、位姿和固定状态。导出后按质心匹配 32 个实体，496 对中筛出 76 对精算，交叠体积均未超过 0.0001 mm³。定位、支承、夹紧及传动链的 14 处最小间隙均为零。检测值见 [验证记录](fixture/verification.json)。
 - 装配图采用 A1 横向图幅。投影视图及 A–A、B–B、C–C 剖视图比例均为 1∶1，轴测图为 1∶2。B–B 剖切面偏离调节螺杆轴线 4.5 mm，以显示挡圈。图中有明细表、29 个序号、7 项尺寸和装配技术要求。详见 [视图与尺寸](fixture/sheet.json)。
 
@@ -32,17 +32,7 @@
 
 ## 修改与复现
 
-在仓库版 Host SolidWorks Python 环境中，需修改件 2、3 时先运行以下代码。`numbers` 可仅传要修改的件号。
-
-```python
-from pathlib import Path
-here = Path(r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\milling_fixture")
-scope = dict(globals(), HERE=here)
-exec(compile((here/'fixture.py').read_text('utf8'), 'fixture.py', 'exec'), scope)
-scope['build'](here, numbers=(2, 3))
-```
-
-在本目录用安装 CadQuery、NumPy 和 SciPy 的 Python 执行 `python jig.py` 建立整套零件及位姿表。局部修改时可执行 `python jig.py 4 7`，仅重建所列件，并复用未受影响的候选对求交结果。修改共用参数时列出全部受影响的件号。第二、三题可各自执行 `python complement/build.py`、`python puzzle/puzzle.py`。
+在本目录用安装 CadQuery、NumPy 和 SciPy 的 Python 执行 `python jig.py` 建立整套零件及位姿表，不需要 SolidWorks。局部修改时可执行 `python jig.py 4 7`，仅重建所列件，并复用未受影响的候选对求交结果。修改共用参数时列出全部受影响的件号。第二、三题可各自执行 `python complement/build.py`、`python puzzle/puzzle.py`。
 
 在 Host 的 SolidWorks Python 环境中运行以下批处理。导入阶段按 STEP 与原生件修改时间跳过已完成件，装配阶段用 `AddComponents3` 一次插入全部实例。只改工程图时可只调用 `drawing()`。
 

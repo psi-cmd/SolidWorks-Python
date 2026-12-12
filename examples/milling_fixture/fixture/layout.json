@@ -45,7 +45,7 @@
       "name": "压板",
       "material": "45",
       "standard": "",
-      "volume": 70342.499834,
+      "volume": 70342.610336,
       "poses": [
         [
           [
@@ -588,11 +588,9 @@
   },
   "interference_mm3": {},
   "generated": [
-    1,
-    4,
-    7,
-    20
+    2,
+    3
   ],
-  "build_seconds": 0.35684069991111755,
-  "check_seconds": 0.5447516000131145
+  "build_seconds": 0.3531454000622034,
+  "check_seconds": 0.13995530002284795
 }
