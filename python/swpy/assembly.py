@@ -309,6 +309,43 @@ def replace_component(model, component, path, *, all_instances=False, config="",
     return new
 
 
+def rename_component_file(model, component, name, *, save=True):
+    """Rename the file of a component (object or name) in its own folder, e.g. 'bracket_v2' (an
+    extension is kept), and update this assembly's reference. The rename happens when the assembly
+    is saved: save=True saves it with its references. Other assemblies and drawings that use the
+    old file are not updated. Returns the component."""
+    if not isinstance(name, str) or not name.strip() or any(ch in name for ch in '\\/:*?"<>|'):
+        raise ValueError(f"name must be a file name without folder, got {name!r}")
+    comp = _components(model, component)
+    if len(comp) != 1:
+        raise ValueError("rename_component_file takes one component")
+    comp = comp[0]
+    old = comp.GetPathName()
+    ext = os.path.splitext(old)[1]
+    stem = name[:-len(ext)] if name.lower().endswith(ext.lower()) else name
+    new = os.path.join(os.path.dirname(old), stem + ext)
+    if os.path.exists(new):
+        raise FileExistsError(new)
+    doc = model.doc
+    doc.ClearSelection2(True)
+    if not comp.Select4(False, None, False):
+        raise FeatureError(f"cannot select {comp.Name2}")
+    try:
+        code = doc.Extension.RenameDocument(stem)
+    finally:
+        doc.ClearSelection2(True)
+    if code:
+        raise FeatureError(f"renaming {os.path.basename(old)} failed: {_c.swRenameDocumentError_e.name(code)}")
+    if os.path.normcase(comp.GetPathName()) != os.path.normcase(new):
+        raise FeatureError(f"{comp.Name2} still refers to {comp.GetPathName()}")
+    if save:
+        from swpy import drawing
+        drawing.save(model, references=True)
+        if not os.path.isfile(new):
+            raise FeatureError(f"{new} was not written")
+    return comp
+
+
 def hide(model, components, hidden=True, *, display_state=None):
     """Hide components (objects, names or a list); hidden=False shows them. display_state: None (the
     active one), a name, a list of names, or 'all'. SetVisibility given display-state names changes

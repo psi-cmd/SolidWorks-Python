@@ -42,6 +42,12 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- `pack_and_go` (prefix, suffix, flatten, drawings; refuses to pack part of the set when SOLIDWORKS skips files
+  under the Windows temp folder), `rename_component_file`, `save(references=True)`, and
+  `save_imported(on_conflict="raise" | "rename" | "overwrite")` for same-named components and existing files.
+- Colours and appearances per display state (`display_state=`), `set_color(transparency=)` and
+  `transparency()`, `remove_appearance(on=)` for a part, component, body, face or feature. The latest of a
+  colour and an appearance shows (a colour recolours an appearance already there).
 - `remove_components`, `replace_component` (one instance or all, in place, mates reattached), `hide` / `show`
   (per display state), and `add_components` items as dicts with `config`, `anchor="center"`.
 - Display states: `display_states()`, `display_state` (property), `add_display_state`, `rename_display_state`,

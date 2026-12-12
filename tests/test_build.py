@@ -7362,7 +7362,7 @@ def test_import_structure_and_save_imported(r):
       "ias = Model.import_file(two_step, structure='assembly')\nopened.append(ias)\n"
       "tmp_paths = [c.GetPathName() for c in ias.components()]\n"
       "dest = os.path.join(out, 'imported'); os.makedirs(dest, exist_ok=True)\n"
-      "written = ias.save_imported(os.path.join(dest, 'ipab_imp.SLDASM'))\n"
+      "written = ias.save_imported(os.path.join(dest, 'ipab_imp.SLDASM'), on_conflict='overwrite')\n"
       "ias.close(); opened.remove(ias)\n"
       "back = Model.open(os.path.join(dest, 'ipab_imp.SLDASM'))\nopened.append(back)\n"
       "back_paths = sorted(os.path.basename(c.GetPathName()) for c in back.components())\n"
@@ -7489,3 +7489,124 @@ def test_display_states_and_hiding_in_one(r):
     assert r("states") == ["Explode view", r("first")]
     assert r("left") == [r("first")]
     assert "only display state" in r("last_err")
+
+
+# -- Batch 65: colours and appearances together
+
+PIXELS = ("import clr\nclr.AddReference('System.Drawing')\nfrom System.Drawing import Bitmap\n"
+          "def mean_rgb(m, name):\n"
+          "    p = m.export(os.path.join(out, name), options={'references': False, 'fit': True})\n"
+          "    b = Bitmap(p); px = []\n"
+          "    for x in range(b.Width // 3, 2 * b.Width // 3, 6):\n"
+          "        for y in range(b.Height // 3, 2 * b.Height // 3, 6):\n"
+          "            c = b.GetPixel(x, y); px.append((c.R, c.G, c.B))\n"
+          "    b.Dispose()\n"
+          "    return [sum(v[i] for v in px) / len(px) for i in range(3)]\n")
+
+
+def test_color_and_appearance_latest_wins(r):
+    """The latest call shows: blue then polished brass shows brass (the image's centre turns from
+    blue to yellow, color() reads brass), blue again shows blue - by recolouring the part's brass
+    appearance, which stays listed. Transparency is stored. remove_appearance on a face takes only
+    the face's appearance off; on the part, the rest."""
+    r(OFFSET_BLOCK + PIXELS +
+      "offb.set_color((0, 0, 1), transparency=.25)\nblue = mean_rgb(offb, 'c_blue.png')\ntr = offb.transparency()\n"
+      "offb.set_appearance('polished brass')\nbrass = mean_rgb(offb, 'c_brass.png')\nbrass_color = offb.color()\n"
+      "offb.set_color((0, 0, 1))\nblue2 = mean_rgb(offb, 'c_blue2.png')\n"
+      "face = offb.faces[0]\noffb.set_appearance('polished brass', on=face)\n"
+      "before = sorted((os.path.basename(a['file']), a['entities']) for a in offb.appearances())\n"
+      "offb.remove_appearance(on=face)\n"
+      "after_face = sorted((os.path.basename(a['file']), a['entities']) for a in offb.appearances())\n"
+      "offb.remove_appearance()\nafter_part = offb.appearances()\n")
+    blue, brass, blue2 = r("blue"), r("brass"), r("blue2")
+    assert blue[2] > blue[0] + 60 and blue2[2] > blue2[0] + 60
+    assert brass[0] > brass[2] + 40
+    assert r("tr") == pytest.approx(.25, abs=1 / 255)
+    assert r("brass_color")[0] > r("brass_color")[2]
+    # the part's brass appearance was recoloured blue by the second set_color, the face has its own
+    assert r("before") == [["polished brass.p2m", 1], ["polished brass.p2m", 1]]
+    assert r("after_face") == [["polished brass.p2m", 1]]
+    assert r("after_part") == []
+
+
+def test_component_colour_and_appearance_per_display_state(r):
+    """In an assembly a component colour or appearance set for a named display state shows only
+    there; removing it there leaves the component without one."""
+    r(LIFE_PARTS + "e1, e2 = la.add_components([(lb, (0, 0, 0)), (lc, (.1, 0, 0))])\n"
+      "first = la.display_state\nla.add_display_state('Alt', activate=False)\n"
+      "la.set_color((1, 0, 0), component=e1, display_state='Alt')\n"
+      "la.set_appearance('polished brass', on=e2.Name2, display_state='Alt')\n"
+      "here = (la.color(e1), len(la.appearances()))\n"
+      "la.display_state = 'Alt'\nthere = (la.color(e1), sorted(os.path.basename(a['file']) for a in la.appearances()))\n"
+      "la.display_state = first\n"
+      "la.remove_appearance(on=e1, display_state='Alt')\n"
+      "la.display_state = 'Alt'\nafter = la.color(e1)\nla.display_state = first\n")
+    assert r("here") == [None, 0]
+    assert r("there")[0] == pytest.approx([1, 0, 0], abs=1e-9)
+    assert sorted(r("there")[1]) == ["color.p2m", "polished brass.p2m"]
+    assert r("after") is None
+
+
+# -- Batch 66: delivering files
+
+def test_pack_and_go_and_rename_component_file(r):
+    """pack_and_go copies the assembly and its parts with a prefix, the copy referring to the copied
+    parts and the open assembly keeping its file; rename_component_file renames a part file and
+    the saved assembly refers to the new name (checked by reopening). SOLIDWORKS leaves files under
+    the Windows temp folder (pytest's tmp_path) out of Pack and Go: that raises, so the files are
+    copied to a folder under the home folder, removed afterwards."""
+    r(LIFE_PARTS + "la.add_components([(lb, (0, 0, 0)), (lc, (.1, 0, 0))])\n"
+      "lap = la.save(os.path.join(out, 'life_ab.SLDASM'))\n"
+      "try:\n    la.pack_and_go(os.path.join(out, 'packed')); temp_err = None\n"
+      "except Exception as e:\n    temp_err = str(e)\n"
+      "import shutil, tempfile\n"
+      "for m in reversed(list(opened)):\n    m.close(discard=True); opened.remove(m)\n"
+      "home =tempfile.mkdtemp(prefix='swpy_pack_', dir=os.path.expanduser('~'))\n"
+      "for n in ('life_a.SLDPRT', 'life_b.SLDPRT', 'life_ab.SLDASM'):\n"
+      "    shutil.copy(os.path.join(out, n), home)\n"
+      "la = Model.open(os.path.join(home, 'life_ab.SLDASM'))\nopened.append(la)\n"
+      "packed = la.pack_and_go(os.path.join(home, 'packed'), prefix='P_')\n"
+      "names = sorted(os.path.basename(n) for n in packed)\nstill = os.path.basename(la.doc.GetPathName())\n"
+      "try:\n    la.pack_and_go(os.path.join(home, 'packed'), prefix='P_'); again = None\n"
+      "except FileExistsError as e:\n    again = 'exists'\n"
+      "la.close()\nopened.remove(la)\n"
+      "pk = Model.open(packed[0])\nopened.append(pk)\n"
+      "pk_refs = sorted(os.path.relpath(c.GetPathName(), home) for c in pk.components())\n"
+      "pk.close()\nopened.remove(pk)\n"
+      "la = Model.open(os.path.join(home, 'life_ab.SLDASM'))\nopened.append(la)\n"
+      "comp = la.rename_component_file('life_b-1', 'life_b_renamed')\n"
+      "renamed = os.path.basename(comp.GetPathName())\n"
+      "on_disk = os.path.isfile(os.path.join(home, 'life_b_renamed.SLDPRT'))\n"
+      "la.close()\nopened.remove(la)\n"
+      "la = Model.open(os.path.join(home, 'life_ab.SLDASM'))\nopened.append(la)\n"
+      "refs = sorted(os.path.basename(c.GetPathName()) for c in la.components())\n"
+      "for m in reversed(list(opened)):\n    m.close(discard=True); opened.remove(m)\n"
+      "shutil.rmtree(home, ignore_errors=True)\n")
+    assert "temp folder" in r("temp_err")
+    assert r("names") == ["P_life_a.SLDPRT", "P_life_ab.SLDASM", "P_life_b.SLDPRT"]
+    assert r("still") == "life_ab.SLDASM"
+    assert r("again") == "exists"
+    assert r("pk_refs") == [os.path.join("packed", "P_life_a.SLDPRT"), os.path.join("packed", "P_life_b.SLDPRT")]
+    assert r("(renamed, on_disk)") == ["life_b_renamed.SLDPRT", True]
+    assert r("refs") == ["life_a.SLDPRT", "life_b_renamed.SLDPRT"]
+
+
+def test_save_imported_name_conflicts(r):
+    """Saving an imported assembly whose part files already exist raises by default (nothing
+    written), and with on_conflict='rename' writes name_2 files."""
+    r(TWO_PART_STEP + "ia = Model.import_file(two_step, structure='assembly')\nopened.append(ia)\n"
+      "dest = os.path.join(out, 'conflict')\nos.makedirs(dest, exist_ok=True)\n"
+      "first = ia.save_imported(os.path.join(dest, 'one.SLDASM'))\n"
+      "ia.close()\nopened.remove(ia)\n"
+      "ib = Model.import_file(two_step, structure='assembly')\nopened.append(ib)\n"
+      "before = sorted(os.listdir(dest))\n"
+      "try:\n    ib.save_imported(os.path.join(dest, 'two.SLDASM')); err = None\n"
+      "except FileExistsError as e:\n    err = 'exists'\n"
+      "unchanged = sorted(os.listdir(dest)) == before\n"
+      "second = ib.save_imported(os.path.join(dest, 'two.SLDASM'), on_conflict='rename')\n"
+      "second_names = sorted(os.path.basename(p) for p in second)\n"
+      "refs = sorted(os.path.basename(c.GetPathName()) for c in ib.components())\n")
+    assert r("(err, unchanged)") == ["exists", True]
+    names = r("second_names")
+    assert "two.SLDASM" in names and all(n == "two.SLDASM" or "_2." in n for n in names)
+    assert sorted(r("refs")) == sorted(n for n in names if n != "two.SLDASM")

@@ -360,12 +360,15 @@ def _zoom_to_bodies(model):
     doc.ClearSelection2(True)
 
 
-def save(model, path=None, *, on_warning="warn"):
+def save(model, path=None, *, on_warning="warn", references=False):
     """Save the document (to path: save as, the document then refers to that file). Returns the path.
+    references=True also saves the changed documents it references (an assembly's parts).
     Native warnings (e.g. RebuildError) are reported as for export()."""
     if on_warning not in _ON_WARNING:
         raise ValueError(f"on_warning must be one of {_ON_WARNING}")
     options = _c.swSaveAsOptions_e.swSaveAsOptions_Silent
+    if references:
+        options |= _c.swSaveAsOptions_e.swSaveAsOptions_SaveReferenced
     if path:
         path = os.path.abspath(path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -376,7 +379,9 @@ def save(model, path=None, *, on_warning="warn"):
         ok, errors, warnings = model.doc.Save3(options, 0, 0)
     if not ok:
         reasons = [k for k, v in _SAVE_ERRORS.items() if errors & v] or [str(errors)]
-        raise FeatureError(f"save failed: {', '.join(reasons)}")
+        hint = ("; a referenced document changed (e.g. a renamed component file): save it first or use "
+                "save(references=True)") if errors & _c.swFileSaveError_e.swFileSaveRequiresSavingReferences else ""
+        raise FeatureError(f"save failed: {', '.join(reasons)}{hint}")
     _warned(f"save of {model.doc.GetTitle()}", warnings, on_warning)
     return model.doc.GetPathName()
 

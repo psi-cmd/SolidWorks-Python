@@ -653,11 +653,12 @@ class Model:
         return documents.import_file(path, interconnect=interconnect, structure=structure, units=units,
                                      heal=heal)
 
-    def save_imported(self, path, *, folder=None) -> list:
+    def save_imported(self, path, *, folder=None, on_conflict="raise") -> list:
         """Save an imported assembly with the components that only exist in memory (into folder,
-        default the assembly's), or an imported part. Returns the paths written."""
+        default the assembly's), or an imported part; name clashes and existing files 'raise',
+        'rename' (name_2, ...) or 'overwrite'. Returns the paths written."""
         from swpy import documents
-        return documents.save_imported(self, path, folder=folder)
+        return documents.save_imported(self, path, folder=folder, on_conflict=on_conflict)
 
     def activate(self) -> "Model":
         """Make this document the active window."""
@@ -706,17 +707,30 @@ class Model:
         from swpy import documents
         return documents.color(self, component)
 
-    def set_color(self, rgb, *, component=None):
-        """Colour the part, or one assembly component (IComponent2 or name). rgb in 0..1; returns
-        the stored colour (8-bit channels)."""
+    def set_color(self, rgb, *, component=None, transparency=None, display_state=None):
+        """Colour the part, or one assembly component (IComponent2 or name); rgb and transparency in
+        0..1, in the active display state, a named one, a list or 'all'. Returns the stored colour
+        (8-bit channels)."""
         from swpy import documents
-        return documents.set_color(self, rgb, component=component)
+        return documents.set_color(self, rgb, component=component, transparency=transparency,
+                                   display_state=display_state)
 
-    def set_appearance(self, appearance, *, on=None) -> str:
-        """Apply a SOLIDWORKS appearance (library name such as 'polished brass', or a .p2m path) to
-        the part, or on= a component (name), body, face or feature. Returns the .p2m path."""
+    def transparency(self, component=None):
+        """Transparency (0..1) of the part or a component; None if not set."""
         from swpy import documents
-        return documents.set_appearance(self, appearance, on=on)
+        return documents.transparency(self, component)
+
+    def remove_appearance(self, *, on=None, display_state=None):
+        """Take appearances and colour off the part, a component (name), body, face or feature."""
+        from swpy import documents
+        documents.remove_appearance(self, on=on, display_state=display_state)
+
+    def set_appearance(self, appearance, *, on=None, display_state=None) -> str:
+        """Apply a SOLIDWORKS appearance (library name such as 'polished brass', or a .p2m path) to
+        the part, or on= a component (name), body, face or feature, in the active display state, a
+        named one, a list or 'all'. Returns the .p2m path."""
+        from swpy import documents
+        return documents.set_appearance(self, appearance, on=on, display_state=display_state)
 
     def appearances(self) -> list:
         """Applied appearances: [{'file', 'entities'}]."""
@@ -1897,8 +1911,24 @@ class Model:
         from swpy import drawing
         return drawing.export(self, path, all_sheets, sheets=sheets, options=options, on_warning=on_warning)
 
-    def save(self, path=None, *, on_warning="warn") -> str:
-        """Save (or save as path). Raises FeatureError with the reasons on failure; native warnings
-        go out as swpy.drawing.SaveWarning (on_warning="raise": FeatureError, "ignore")."""
+    def save(self, path=None, *, on_warning="warn", references=False) -> str:
+        """Save (or save as path); references=True also saves changed referenced documents. Raises
+        FeatureError with the reasons on failure; native warnings go out as swpy.drawing.SaveWarning
+        (on_warning="raise": FeatureError, "ignore")."""
         from swpy import drawing
-        return drawing.save(self, path, on_warning=on_warning)
+        return drawing.save(self, path, on_warning=on_warning, references=references)
+
+    def pack_and_go(self, folder, *, prefix="", suffix="", flatten=True, drawings=False,
+                    overwrite=False) -> list:
+        """Copy the document and every file it references into folder (Pack and Go), names with
+        prefix/suffix, references between the copies updated. The open document keeps its file.
+        Returns the paths written, the document's first."""
+        from swpy import documents
+        return documents.pack_and_go(self, folder, prefix=prefix, suffix=suffix, flatten=flatten,
+                                     drawings=drawings, overwrite=overwrite)
+
+    def rename_component_file(self, component, name, *, save=True):
+        """Rename a component's file (in its folder) and update this assembly's reference; saved
+        with the assembly unless save=False. Returns the component."""
+        from swpy import assembly
+        return assembly.rename_component_file(self, component, name, save=save)

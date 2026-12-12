@@ -143,18 +143,68 @@ def import_file(path, *, interconnect=False, structure=None, units=None, heal=No
     return model
 
 
-def save_imported(model, path, *, folder=None):
+def pack_and_go(model, folder, *, prefix="", suffix="", flatten=True, drawings=False, overwrite=False):
+    """Pack and Go: copy the document and every file it references into folder, names given prefix
+    and suffix, the copies referring to each other. flatten=False keeps the subfolders; drawings
+    adds drawings of the files found next to them. The open document keeps its own file. Existing
+    files raise FileExistsError unless overwrite=True. SOLIDWORKS leaves referenced files under the
+    Windows temp folder out of Pack and Go: that raises FeatureError rather than packing a part of
+    the set. Returns the paths written, the document's first."""
+    for label, text in (("prefix", prefix), ("suffix", suffix)):
+        if not isinstance(text, str) or any(ch in text for ch in '\\/:*?"<>|'):
+            raise ValueError(f"{label} must be text usable in a file name, got {text!r}")
+    folder = os.path.abspath(folder)
+    ext = model.doc.Extension
+    pack = ext.GetPackAndGo()
+    if pack is None:
+        raise FeatureError("Pack and Go is not available for this document (save it first)")
+    pack.IncludeDrawings = bool(drawings)
+    pack.FlattenToSingleFolder = bool(flatten)
+    if not pack.SetSaveToName(True, folder):
+        raise FeatureError(f"Pack and Go cannot save to {folder}")
+    pack.AddPrefix = prefix
+    pack.AddSuffix = suffix
+    listed = pack.GetDocumentNames()
+    listed = {os.path.normcase(str(n)) for n in (listed[1] if isinstance(listed, tuple) else listed) or []}
+    pairs = list(_sw().GetDocumentDependencies2(model.doc.GetPathName(), True, True, False) or [])
+    left_out = [str(n) for n in pairs[1::2] if os.path.normcase(str(n)) not in listed]
+    if left_out:     # seen live: referenced files under the Windows temp folder are not listed
+        raise FeatureError(f"Pack and Go leaves out {left_out} (files under the Windows temp folder are "
+                           "skipped): move them elsewhere first")
+    got = pack.GetDocumentSaveToNames()
+    targets = [str(n) for n in (got[1] if isinstance(got, tuple) else got) if n]
+    existing = [n for n in targets if os.path.exists(n)]
+    if existing and not overwrite:
+        raise FileExistsError(f"{existing}: pass overwrite=True")
+    os.makedirs(folder, exist_ok=True)
+    status = list(ext.SavePackAndGo(pack) or [])
+    failed = {n: _c.swPackAndGoSaveStatus_e.name(s) for n, s in zip(targets, status) if s}
+    missing = [n for n in targets if not os.path.isfile(n)]
+    if failed or missing:
+        raise FeatureError(f"Pack and Go failed: {failed or missing}")
+    return targets
+
+
+_CONFLICTS = ("raise", "rename", "overwrite")
+
+
+def save_imported(model, path, *, folder=None, on_conflict="raise"):
     """Save an imported document. An assembly's components only exist in memory after an import
     (their paths point into the SOLIDWORKS installation), and saving the assembly alone leaves them
     there: each one without a file on disk is saved first into `folder` (default: the assembly's
     folder) under its own name, deepest first, then the assembly as `path`. A part is just saved.
+    on_conflict - two components of different files with the same name, or a file already there:
+    'raise' (FileExistsError, nothing written), 'rename' (name_2, name_3, ...) or 'overwrite'.
     Returns the paths written, the document's last."""
+    if on_conflict not in _CONFLICTS:
+        raise ValueError(f"on_conflict must be one of {_CONFLICTS}")
     path = os.path.abspath(path)
     folder = os.path.abspath(folder) if folder else os.path.dirname(path)
-    written = []
+    if on_conflict == "raise" and os.path.exists(path):
+        raise FileExistsError(path)
+    plan = []
     if "IAssemblyDoc" in model.doc.interfaces:
         from swpy import assembly
-        from swpy.model import Model
         pending, seen = [], set()
         for comp in assembly.components(model, False):
             doc = comp.GetModelDoc2()
@@ -163,11 +213,29 @@ def save_imported(model, path, *, folder=None):
             seen.add(doc.GetTitle())
             pending.append((comp.Name2.count("/"), "IAssemblyDoc" in doc.interfaces, comp, doc))
         pending.sort(key=lambda item: (-item[0], item[1]))     # deepest first, parts before assemblies
-        os.makedirs(folder, exist_ok=True)
+        taken = {os.path.normcase(path)}
         for _, is_assembly, comp, doc in pending:
             name = os.path.splitext(os.path.basename(comp.GetPathName()) or doc.GetTitle())[0]
-            target = os.path.join(folder, name + (".SLDASM" if is_assembly else ".SLDPRT"))
-            written.append(Model(doc).save(target))
+            ext = ".SLDASM" if is_assembly else ".SLDPRT"
+            target = os.path.join(folder, name + ext)
+            clash = os.path.normcase(target) in taken or os.path.exists(target)
+            if clash and on_conflict == "raise":
+                raise FileExistsError(f"{target} (another component or an existing file); "
+                                      "pass on_conflict='rename' or 'overwrite'")
+            if clash and (on_conflict == "rename" or os.path.normcase(target) in taken):
+                n = 2
+                while (os.path.normcase(os.path.join(folder, f"{name}_{n}{ext}")) in taken
+                       or os.path.exists(os.path.join(folder, f"{name}_{n}{ext}"))):
+                    n += 1
+                target = os.path.join(folder, f"{name}_{n}{ext}")
+            taken.add(os.path.normcase(target))
+            plan.append((doc, target))
+    from swpy.model import Model
+    written = []
+    if plan:
+        os.makedirs(folder, exist_ok=True)
+    for doc, target in plan:
+        written.append(Model(doc).save(target))
     written.append(model.save(path))
     return written
 
@@ -189,28 +257,82 @@ def _color_target(model, component):
     return component
 
 
+def _values(target):
+    """Colour values of a part document or a component in the active display state."""
+    if "IComponent2" in target.interfaces:
+        return list(target.GetMaterialPropertyValues2(_c.swDisplayStateOpts_e.swThisDisplayState, None) or [])
+    return list(target.MaterialPropertyValues or [])
+
+
 def color(model, component=None):
-    """(r, g, b) in 0..1 of a part, or of an assembly component's own colour; None if not set."""
-    values = list(_color_target(model, component).MaterialPropertyValues or [])
+    """(r, g, b) in 0..1 of a part, or of an assembly component's own colour, in the active display
+    state; None if a component has none of its own."""
+    values = _values(_color_target(model, component))
     return tuple(values[:3]) if len(values) >= 3 and min(values[:3]) >= 0 else None
 
 
-def set_color(model, rgb, *, component=None):
+def transparency(model, component=None):
+    """Transparency in 0..1 of a part or a component (active display state); None if not set."""
+    values = _values(_color_target(model, component))
+    return values[7] if len(values) >= 9 and values[7] >= 0 else None
+
+
+def set_color(model, rgb, *, component=None, transparency=None, display_state=None):
     """Colour a part (the document's colour) or, with component= (IComponent2 or name), one
-    component in an assembly without touching its part. rgb: three numbers in 0..1. The lighting
-    values already there are kept. SOLIDWORKS truncates each channel to 8 bits: returns the colour read back."""
+    component in an assembly without touching its part. rgb: three numbers in 0..1; transparency
+    0..1 (None keeps it). display_state: None (active), a name, a list or 'all'. SOLIDWORKS keeps a
+    colour as a 'color' appearance: the latest of set_color and set_appearance on the same entity
+    shows, and remove_appearance takes either off. The lighting values already there are kept.
+    Channels are truncated to 8 bits: returns the colour read back (in the active display state)."""
     rgb = [float(v) for v in rgb]
     if len(rgb) != 3 or not all(0.0 <= v <= 1.0 for v in rgb):
         raise ValueError(f"rgb needs three numbers in 0..1, got {rgb!r}")
+    if transparency is not None and not 0.0 <= float(transparency) <= 1.0:
+        raise ValueError(f"transparency must be in 0..1, got {transparency!r}")
+    _state_names(display_state)
     from System import Array, Double
     target = _color_target(model, component)
-    values = list(target.MaterialPropertyValues or [])
-    lighting = values[3:9] if len(values) >= 9 else list(_LIGHTING)
-    target.MaterialPropertyValues = Array[Double](rgb + lighting)
-    got = color(model, component)
-    if got is None or max(abs(g - v) for g, v in zip(got, rgb)) > 1 / 255 + 1e-9:   # channels are truncated to 8 bits
-        raise FeatureError(f"colour {rgb} not taken (read back {got})")
-    return got
+    is_component = "IComponent2" in target.interfaces
+    this = _c.swDisplayStateOpts_e.swThisDisplayState
+    with _visiting(model) as visit:
+        for name in _each_state(model, display_state):
+            visit(name)
+            values = _values(target)
+            lighting = values[3:9] if len(values) >= 9 and min(values[3:9]) >= 0 else list(_LIGHTING)
+            if transparency is not None:
+                lighting[4] = float(transparency)
+            data = Array[Double](rgb + lighting)
+            if is_component:
+                target.SetMaterialPropertyValues2(data, this, None)
+            else:
+                target.MaterialPropertyValues = data
+            got = _values(target)
+            if (len(got) < 9 or max(abs(g - v) for g, v in zip(got[:3], rgb)) > 1 / 255 + 1e-9   # 8-bit channels
+                    or (transparency is not None and abs(got[7] - float(transparency)) > 1 / 255 + 1e-9)):
+                raise FeatureError(f"colour {rgb} not taken in {name!r} (read back {got[:3]})")
+    return color(model, component)
+
+
+def remove_appearance(model, *, on=None, display_state=None):
+    """Take the appearances and colour off the part (on=None), a component (object or name), a body,
+    face or feature, in the active display state, a named one, a list or 'all'. Appearances of
+    other entities stay (a part's face keeps its own)."""
+    _state_names(display_state)
+    doc = model.doc
+    if on is None:
+        if "IPartDoc" not in doc.interfaces:
+            raise TypeError("an assembly needs on= (a component or its name)")
+        remove = lambda: doc.Extension.RemoveMaterialProperty(_c.swDisplayStateOpts_e.swThisDisplayState, None)
+    else:
+        target = _color_target(model, on) if isinstance(on, str) else on
+        method = getattr(target, "RemoveMaterialProperty2", None) if "IBody2" not in target.interfaces else None
+        method = method or target.RemoveMaterialProperty
+        remove = lambda: method(_c.swDisplayStateOpts_e.swThisDisplayState, None)
+    with _visiting(model) as visit:
+        for name in _each_state(model, display_state):
+            visit(name)
+            if not remove():
+                raise FeatureError(f"removing the appearance in {name!r} failed")
 
 
 def _appearance_root():
@@ -251,10 +373,13 @@ def _appearance_file(appearance):
     raise ValueError(f"unknown appearance {appearance!r}" + (f"; similar: {close}" if close else ""))
 
 
-def set_appearance(model, appearance, *, on=None):
+def set_appearance(model, appearance, *, on=None, display_state=None):
     """Apply an appearance: a library name ('polished brass', or 'metal/brass/polished brass' when a
     short name is ambiguous) or a .p2m path. on: None (the whole part), a component or its name (in
-    an assembly, the part file is untouched), or a body, face or feature. Returns the .p2m path."""
+    an assembly, the part file is untouched), or a body, face or feature. display_state: None
+    (active), a name, a list or 'all'. The latest of set_color and set_appearance on an entity
+    shows. Returns the .p2m path."""
+    _state_names(display_state)
     file = _appearance_file(appearance)
     doc = model.doc
     if on is None:
@@ -268,15 +393,18 @@ def set_appearance(model, appearance, *, on=None):
             raise FeatureError(f"no component {on!r}")
         on = found
     ext = doc.Extension
-    material = ext.CreateRenderMaterial(file)
-    if material is None:
-        raise FeatureError(f"SOLIDWORKS cannot read the appearance {file}")
-    if not material.AddEntity(on):
-        raise FeatureError(f"the appearance cannot go on {on!r}")
     state = _c.swDisplayStateOpts_e.swThisDisplayState
-    ok = ext.AddDisplayStateSpecificRenderMaterial(material, state, None)
-    if not (ok[0] if isinstance(ok, tuple) else ok):
-        raise FeatureError(f"adding the appearance {os.path.basename(file)} failed")
+    with _visiting(model) as visit:
+        for name in _each_state(model, display_state):
+            visit(name)
+            material = ext.CreateRenderMaterial(file)
+            if material is None:
+                raise FeatureError(f"SOLIDWORKS cannot read the appearance {file}")
+            if not material.AddEntity(on):
+                raise FeatureError(f"the appearance cannot go on {on!r}")
+            ok = ext.AddDisplayStateSpecificRenderMaterial(material, state, None)
+            if not (ok[0] if isinstance(ok, tuple) else ok):
+                raise FeatureError(f"adding the appearance {os.path.basename(file)} in {name!r} failed")
     return file
 
 
@@ -394,6 +522,8 @@ def _state_names(display_state):
     """Validate the display_state argument offline: None, 'all', a name or a list of names."""
     if display_state is None or display_state == "all":
         return display_state
+    if not isinstance(display_state, (str, list, tuple)):
+        raise ValueError(f"display_state must be None, 'all', a name or a list of names: {display_state!r}")
     names = [display_state] if isinstance(display_state, str) else list(display_state)
     if not names or not all(isinstance(n, str) and n for n in names):
         raise ValueError(f"display_state must be None, 'all', a name or a list of names: {display_state!r}")

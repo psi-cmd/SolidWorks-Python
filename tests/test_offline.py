@@ -693,6 +693,13 @@ _U = Untouchable()
     lambda: documents._state_names([]),
     lambda: documents._state_names(["ok", ""]),
     lambda: documents.add_display_state(_U, ""),
+    lambda: documents.set_color(_U, (1, 0, 0), transparency=2),
+    lambda: documents.set_color(_U, (1, 0, 0), display_state=[]),
+    lambda: documents.remove_appearance(_U, display_state=5),
+    lambda: documents.pack_and_go(_U, "out", prefix="a/b"),
+    lambda: documents.save_imported(_U, "x.SLDASM", on_conflict="skip"),
+    lambda: __import__("swpy.assembly").assembly.rename_component_file(_U, _U, ""),
+    lambda: __import__("swpy.assembly").assembly.rename_component_file(_U, _U, "a:b"),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])
