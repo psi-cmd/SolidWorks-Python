@@ -714,6 +714,8 @@ _U = Untouchable()
     lambda: __import__("swpy.assembly").assembly.explode_step(_U, _U, .01, "y", axis="xy"),
     lambda: __import__("swpy.assembly").assembly.explode_step(_U, _U, -.01, "y"),
     lambda: __import__("swpy.assembly").assembly.explode_step(_U, _U, 0, "y"),
+    lambda: documents.set_decal(_U, "missing.png", _U),
+    lambda: documents.set_decal(_U, __file__, _U),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])

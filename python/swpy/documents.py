@@ -6,6 +6,7 @@
     other.close()                             # refuses unsaved changes (save=True or discard=True)
 """
 import difflib as _difflib
+import math
 import os
 import xml.etree.ElementTree as _ET
 
@@ -413,6 +414,101 @@ def appearances(model):
     state = _c.swDisplayStateOpts_e.swThisDisplayState
     return [{"file": m.FileName, "entities": m.GetEntitiesCount()}
             for m in model.doc.Extension.GetRenderMaterials2(state, None) or []]
+
+
+# ---------------------------------------------------------------- decals
+
+_IMAGES = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif")
+
+
+def _decal_info(decal):
+    from swpy._interop import sldworks
+    material = sldworks.IRenderMaterial(decal)
+    return {"id": decal.DecalID, "image": material.TextureFilename, "width": material.Width,
+            "height": material.Height, "position": (material.XPosition, material.YPosition),
+            "angle": math.degrees(material.RotationAngle), "hidden": bool(decal.Hidden),
+            "entities": material.GetEntitiesCount()}
+
+
+def decals(model):
+    """Decals of the document: [{'id', 'image', 'width', 'height' (m), 'position' (x, y m),
+    'angle' (deg), 'hidden', 'entities'}]."""
+    return [_decal_info(d) for d in (model.doc.Extension.GetDecals() or [])]
+
+
+def set_decal(model, image, on, *, width=None, height=None, position=(0.0, 0.0), angle=0.0):
+    """Put an image (png, jpg, bmp, tif) on faces, a body, feature, the part (on=None is not
+    allowed: name the faces) or a component. width/height in m (one of them keeps the image's
+    aspect ratio; neither: SOLIDWORKS' 1 m, usually the whole face), position shifts it in the
+    projection plane, angle turns it (deg). Returns the decal as decals() describes it."""
+    image = os.path.abspath(image)
+    if not os.path.isfile(image) or not image.lower().endswith(_IMAGES):
+        raise ValueError(f"decal image must be an existing {'/'.join(_IMAGES)} file: {image}")
+    for label, value in (("width", width), ("height", height)):
+        if value is not None and float(value) <= 0:
+            raise ValueError(f"{label} must be > 0")
+    try:
+        x, y = (float(v) for v in position)
+    except (TypeError, ValueError):
+        raise ValueError(f"position must be (x, y) in m, got {position!r}") from None
+    if on is None:
+        raise ValueError("on= the faces, body, feature or component that gets the decal")
+    from swpy._interop import sldworks
+    ext = model.doc.Extension
+    count = ext.GetDecalsCount()
+    decal = ext.CreateDecal()
+    if decal is None:
+        raise FeatureError("CreateDecal returned nothing")
+    material = sldworks.IRenderMaterial(decal)
+    material.TextureFilename = image
+    targets = on if isinstance(on, (list, tuple)) else [on]
+    for target in targets:
+        if not material.AddEntity(target):
+            raise FeatureError(f"the decal cannot go on {target!r}")
+    material.FixedAspectRatio = not (width is not None and height is not None)
+    if width is not None:
+        material.Width = float(width)
+    if height is not None:
+        material.Height = float(height)
+    material.XPosition, material.YPosition = x, y
+    material.RotationAngle = math.radians(float(angle))
+    got = ext.AddDecal(decal, 0)
+    ok, ident = got if isinstance(got, tuple) else (got, None)
+    if not ok or ext.GetDecalsCount() != count + 1:
+        raise FeatureError(f"adding the decal {os.path.basename(image)} failed")
+    info = _decal_info(ext.GetDecal(ident, "") if ident is not None else decal)
+    for label, want in (("width", width), ("height", height)):
+        if want is not None and abs(info[label] - float(want)) > 1e-9:
+            raise FeatureError(f"decal {label} reads {info[label]}, not {want}")
+    if os.path.normcase(info["image"]) != os.path.normcase(image):
+        raise FeatureError(f"decal image reads {info['image']}")
+    return info
+
+
+def _decal_id(model, decal):
+    ident = decal["id"] if isinstance(decal, dict) else decal
+    if ident not in [d["id"] for d in decals(model)]:
+        raise ValueError(f"no decal {ident!r}; decals: {[d['id'] for d in decals(model)]}")
+    return ident
+
+
+def hide_decal(model, decal, hidden=True):
+    """Hide (or show) a decal given by id or by the dict set_decal returned."""
+    ident = _decal_id(model, decal)
+    if not model.doc.Extension.HideDecal(ident, bool(hidden)):
+        raise FeatureError(f"hiding decal {ident} failed")
+
+
+def remove_decal(model, decal=None):
+    """Delete a decal (id or dict), or every decal with decal=None."""
+    ext = model.doc.Extension
+    if decal is None:
+        if ext.GetDecalsCount() and not ext.DeleteAllDecals():
+            raise FeatureError("deleting the decals failed")
+        return
+    ident = _decal_id(model, decal)
+    if not ext.DeleteDecal(ident, False) or ident in [d["id"] for d in decals(model)]:
+        raise FeatureError(f"deleting decal {ident} failed")
 
 
 _FAULTS = {v: k[2:] for k, v in _c.swFaultEntityErrorCode_e.items().items()}

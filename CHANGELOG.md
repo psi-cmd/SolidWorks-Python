@@ -42,6 +42,8 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- Decals: `set_decal` (image on faces, bodies or components; size, position, angle), `decals`, `hide_decal`,
+  `remove_decal`.
 - Exploded views: `add_exploded_view`, `explode_step` (move along an axis, turn about one), `explode_steps`,
   `delete_explode_step`, `show_exploded` (assembly or drawing view).
 - `swpy.simulation` / `Model.static_study`: SOLIDWORKS Simulation linear static studies (material, fixed

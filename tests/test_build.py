@@ -7690,3 +7690,35 @@ def test_explode_steps_views_and_drawing(r):
     assert r("left") == [r("s1['name']"), r("s2['name']")]
     assert r("[v for b in back for v in b]") == pytest.approx([v for b in r("home") for v in b], abs=1e-9)
     assert r("(view_exploded, view_back)") == [True, False]
+
+
+# -- Batch 69: decals
+
+def test_decal_on_face_shows_hides_and_goes(r):
+    """A red decal on a plate's top face: seen from the top the face is red; hidden or removed it
+    is not; width, image and position read back. This session draws decals as their mean colour
+    (a red/blue image shows purple everywhere, decal display on or off), so their size and
+    position are checked by readback only."""
+    r("import clr\nclr.AddReference('System.Drawing')\nfrom System.Drawing import Bitmap, Color\n"
+      "img = os.path.join(out, 'red.png')\nbm = Bitmap(32, 32)\n"
+      "for x in range(32):\n    for y in range(32):\n        bm.SetPixel(x, y, Color.FromArgb(255, 220, 20, 20))\n"
+      "bm.Save(img)\nbm.Dispose()\n"
+      "plate = Model.new_part(units='mm')\nopened.append(plate)\n"
+      "with plate.sketch(plate.planes.top) as s:\n    s.rect((0, 0), .05, .05)\n"
+      "plate.extrude(s, .005)\nplate.save(os.path.join(out, 'decal_plate.SLDPRT'))\n"
+      "top = next(f for f in plate.faces if abs(f.Normal[1] - 1) < 1e-6)\n"
+      "plate.doc.ShowNamedView2('*Top', 5)\n"
+      "def centre(name):\n"
+      "    pic = plate.export(os.path.join(out, name), options={'references': False, 'fit': True})\n"
+      "    b = Bitmap(pic); c = b.GetPixel(b.Width // 2, b.Height // 2); b.Dispose()\n"
+      "    return (c.R, c.G, c.B)\n"
+      "d = plate.set_decal(img, top, width=.02, position=(.005, -.004), angle=30)\n"
+      "shown = centre('decal_on.png')\nlisted = plate.decals()\n"
+      "plate.hide_decal(d)\nhidden = plate.decals()[0]['hidden']\nhidden_px = centre('decal_hidden.png')\n"
+      "plate.remove_decal(d)\nleft = plate.decals()\ngone_px = centre('decal_gone.png')\n")
+    assert r("[d['width'], d['angle']]") == [pytest.approx(.02), pytest.approx(30)]
+    assert r("d['position']") == pytest.approx([.005, -.004])
+    assert r("os.path.basename(d['image'])") == "red.png"
+    red = lambda c: c[0] > 150 and c[1] < 90 and c[2] < 90
+    assert red(r("shown")) and not red(r("hidden_px")) and not red(r("gone_px"))
+    assert len(r("listed")) == 1 and r("hidden") is True and r("left") == []

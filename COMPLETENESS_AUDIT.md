@@ -1132,6 +1132,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | A exploded views | IAssemblyDoc.CreateExplodedView (it starts with an empty step: distance 0, every component - removed), GetExplodedViewNames2, ShowExploded2, IConfiguration.AddExplodeStep2 / GetExplodeStep / DeleteExplodeStep, IExplodeStep readback, IView.ShowExploded. Native traps: components selected with mark 0 gave NoComponents (3), mark 1 works; the rotation axis index is not the direction index (0 turns about z, 1 about x, 2 about y). Live: 50 mm along y and 30 mm along -x measured by box centres, 90 deg about x (a 10 x 10 x 30 block's box becomes 10 x 30 x 10, transform rows checked), list, delete, collapse back to the original boxes, drawing view exploded and collapsed. | Radial steps (need an axis selection), directions along edges / faces, sub-assembly steps, explode lines, part (multibody) exploded views, animation. |
 
+### Batch 69 — decals
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| X03 decals | IModelDocExtension.CreateDecal, the decal as IRenderMaterial (TextureFilename, AddEntity, Width / Height / FixedAspectRatio, XPosition / YPosition, RotationAngle), AddDecal (returns (True, id)), GetDecal / GetDecals, HideDecal, DeleteDecal / DeleteAllDecals. Live: red decal on a plate's top face shows red in a top-view image, not when hidden or removed; width 20 mm, position (5, -4) mm, angle 30 deg, image path read back. This session draws every decal as its mean colour (a red/blue image showed purple over the whole face at 1 m and at 20 mm; swDisplayDecals was off and turning it on changed nothing - restored), so size and position are verified by readback only. | Masks (MaskType / MaskFilename), mapping types other than projection, decals on assembly components tested live, visual size check on a machine that renders textures. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1144,7 +1150,7 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67 and exploded views B68 since): decals, PhotoView / cameras / scenes, SpeedPak,
+still reaches them; Simulation static studies B67, exploded views B68 and decals B69 since): PhotoView / cameras / scenes, SpeedPak,
 envelopes and flexible subassemblies, SmartMates and Smart Fasteners, Routing, PDM,
 FeatureWorks, dome and deform features, weld symbols, general and bend tables, draft /
 zebra / undercut analysis, collision detection.

@@ -1918,6 +1918,25 @@ class Model:
         from swpy import drawing
         return drawing.save(self, path, on_warning=on_warning, references=references)
 
+    def set_decal(self, image, on, *, width=None, height=None, position=(0.0, 0.0), angle=0.0) -> dict:
+        """Put an image on faces, a body, feature or component; width/height m, position (x, y) m,
+        angle deg. Returns {'id', 'image', 'width', 'height', ...}."""
+        from swpy import documents
+        return documents.set_decal(self, image, on, width=width, height=height, position=position, angle=angle)
+
+    def decals(self) -> list:
+        from swpy import documents
+        return documents.decals(self)
+
+    def hide_decal(self, decal, hidden=True):
+        from swpy import documents
+        documents.hide_decal(self, decal, hidden)
+
+    def remove_decal(self, decal=None):
+        """Delete one decal (id or dict) or all of them."""
+        from swpy import documents
+        documents.remove_decal(self, decal)
+
     def add_exploded_view(self) -> str:
         """Create an exploded view in the active configuration (assembly); returns its name."""
         from swpy import assembly
