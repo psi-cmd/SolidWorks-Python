@@ -1918,6 +1918,21 @@ class Model:
         from swpy import drawing
         return drawing.save(self, path, on_warning=on_warning, references=references)
 
+    def static_study(self, name="Static 1"):
+        """A new SOLIDWORKS Simulation linear static study (swpy.simulation.Study): material, fix,
+        force, pressure, gravity, mesh, run. The document must be saved."""
+        from swpy import simulation
+        return simulation.static_study(self, name)
+
+    def studies(self) -> list:
+        """Names of the document's Simulation studies."""
+        from swpy import simulation
+        return simulation.studies(self)
+
+    def delete_study(self, name):
+        from swpy import simulation
+        simulation.delete_study(self, name)
+
     def pack_and_go(self, folder, *, prefix="", suffix="", flatten=True, drawings=False,
                     overwrite=False) -> list:
         """Copy the document and every file it references into folder (Pack and Go), names with

@@ -7610,3 +7610,53 @@ def test_save_imported_name_conflicts(r):
     names = r("second_names")
     assert "two.SLDASM" in names and all(n == "two.SLDASM" or "_2." in n for n in names)
     assert sorted(r("refs")) == sorted(n for n in names if n != "two.SLDASM")
+
+
+# -- Batch 67: Simulation (linear static)
+
+BEAM = ("beam = Model.new_part(units='mm')\nopened.append(beam)\n"
+        "with beam.sketch(beam.planes.front) as s:\n    s.corner_rect((0, 0), (.1, .01))\n"
+        "beam.extrude(s, .01)\nbeam.save(os.path.join(out, 'sim_beam.SLDPRT'))\n"
+        "def at(n):\n    return next(f for f in beam.faces if all(abs(a - b) < 1e-6 for a, b in zip(f.Normal, n)))\n"
+        "root, tip, top = at((-1, 0, 0)), at((1, 0, 0)), at((0, 1, 0))\n")
+
+
+def test_static_study_cantilever(r):
+    """A 100 x 10 x 10 mm Alloy Steel cantilever (E 210 GPa, I = 833.3 mm4) with 100 N down at
+    the tip deflects FL3/3EI = 0.1905 mm; the reactions balance the load. A (30, 0, 40) N load
+    bends it 40 N worth along +Z (0.0762 mm), the reaction is (-30, 0, -40). The safety factor is
+    the yield strength over the largest von Mises stress."""
+    r(BEAM + "st = beam.static_study('down')\n"
+      "st.material('Alloy Steel').fix(root).force(tip, (0, -100, 0))\n"
+      "nodes = st.mesh(.002)\ndown = st.run()\nuy = st.displacement('uy')\n"
+      "mat = st.materials()[0]\n"
+      "st2 = beam.static_study('xz').material('Alloy Steel').fix(root).force(tip, (30, 0, 40))\n"
+      "xz = st2.run()\nuz = st2.displacement('uz')\nstudies = beam.studies()\n"
+      "beam.delete_study('xz')\nafter = beam.studies()\n")
+    assert r("mat")[:2] == ["Alloy Steel", pytest.approx(2.1e11, rel=1e-6)]
+    assert r("uy")[0] == pytest.approx(-100 * .1 ** 3 / (3 * 2.1e11 * .01 ** 4 / 12), rel=.02)
+    assert r("down['reaction']") == pytest.approx([0, 100, 0], abs=.5)
+    assert r("down['safety_factor']") == pytest.approx(r("mat")[2] / r("down['stress']"), rel=1e-9)
+    assert 60e6 < r("down['stress']") < 80e6
+    assert r("uz")[1] == pytest.approx(40 * .1 ** 3 / (3 * 2.1e11 * .01 ** 4 / 12), rel=.02)
+    assert r("xz['reaction']") == pytest.approx([-30, 0, -40], abs=.5)
+    assert r("(studies, after)") == [["down", "xz"], ["down"]]
+
+
+def test_static_study_pressure_gravity_normal_and_refusals(r):
+    """1 MPa on the 100 x 10 mm top face is 1000 N down; gravity's reaction is the weight
+    (mass x 9.81); a normal force of 100 N on the tip pushes along -X. A study without fixture,
+    load or material is refused before the solver runs (it would otherwise ask in a dialog)."""
+    r(BEAM + "beam.set_material('Alloy Steel')\nmass = beam.mass['mass']\n"
+      "p = beam.static_study('p').fix(root).pressure(top, 1e6).run()['reaction']\n"
+      "g = beam.static_study('g').fix(root).gravity().run()['reaction']\n"
+      "n = beam.static_study('n').fix(root).force(tip, normal=100).run()['reaction']\n"
+      "errs = []\n"
+      "for build in (lambda s: s.force(tip, (0, -1, 0)), lambda s: s.fix(root)):\n"
+      "    try:\n        build(beam.static_study('bad%d' % len(errs))).run(); errs.append(None)\n"
+      "    except Exception as e:\n        errs.append(str(e))\n")
+    assert r("p") == pytest.approx([0, 1000, 0], abs=2)
+    assert r("g") == pytest.approx([0, r("mass") * 9.81, 0], rel=.01, abs=1e-3)
+    assert r("n") == pytest.approx([100, 0, 0], abs=.5)
+    errs = r("errs")
+    assert "no fixture" in errs[0] and "no load" in errs[1]
