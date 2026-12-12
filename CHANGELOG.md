@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `view_edges(view, component)` finds a component's edges in a section view (it shows its own copies
+  of the components, and the assembly's component gave none); a component name works too.
+- Image export options `references` (hide planes, axes, sketches) and `fit` (zoom to the bodies; zoom
+  to fit counted hidden planes and left small parts in a corner).
+- New `axis_line(view, a, b)`: an axis in a view that dimensions measure from (`dimension` takes view
+  sketch lines); dimensions to a native centre line read wrongly on a 1:1.5 sheet.
 - `frame` and `view_arrow` draw at true size on sheets not at 1:1: the sheet sketch multiplies its
   coordinates by the sheet scale, and a 1:1.5 sheet got a frame two thirds of the sheet.
 - `set_material(name)` without a database uses the database that has the name: names from 'SolidWorks DIN

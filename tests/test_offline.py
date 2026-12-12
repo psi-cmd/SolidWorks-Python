@@ -669,6 +669,8 @@ _U = Untouchable()
     lambda: drawing.frame(_U, margin=0.),
     lambda: drawing.view_arrow(_U, (0, 0), "B", direction=(0, 0)),
     lambda: drawing.view_arrow(_U, (0, 0), " "),
+    lambda: drawing.axis_line(_U, _U, (.1, .1), (.1, .1)),
+    lambda: drawing.export(_U, "x.jpg", options={"zoom": 2}),
     lambda: build.curve_sketch(_U, []),
     lambda: build.curve_sketch(_U, [object()]),
     lambda: drawing.add_view(_U, "x.SLDASM", scale=0),

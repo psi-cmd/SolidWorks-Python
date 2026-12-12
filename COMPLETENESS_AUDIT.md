@@ -1060,6 +1060,14 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | N02 frame / view_arrow | Regenerating the indexing head drawing on a 1:1.5 A1 sheet: the frame came out at two thirds of the sheet (the gearbox sheet was 1:1). Sheet-sketch coordinates are multiplied by the sheet scale; `frame` and `view_arrow` now divide by it (`_sheet_lines`). Live: on the 1:1.5 test sheet the frame's sketch span times the scale is the sheet width 0.42 m (0.28 m before); the regenerated A1 PDF has the frame at the sheet edge, 1:1.5 views unlabelled (sheet scale), auto-hatched sections, fasteners uncut. | Other sheet-sketch drawing (none in swpy besides these). |
 
+### Batch 61 — assembly drawing dimensions, clean screenshots (competition 13)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| N03 view_edges in section views | A section view holds its own component copies (`Draw24-SectionAssembly-1-1/indexing_head-1/06-1`); the assembly's component gave no edges. A component or its name now maps to the view's copy. Live: block found by name and by component in a section, an unknown name gives none. | — |
+| N04 axis_line | Dimensions to an `InsertCenterLine2` centre line read 498.75 for 140 mm on a 1:1.5 sheet. `axis_line` draws a fixed dash-dot sketch line in the view; `dimension` selects sketch lines. Live: two pin axes dimension to 20 mm on the 1:1.5 sheet; on the indexing head 140 centre height and 57 worm centre distance. | Native centre-line dimensions on scaled sheets stay wrong. |
+| N05 image export references / fit | Zoom to fit counted hidden planes and sketches (part 13 at 30 % of the image, part 12 showed its helix). `references=False` hides all reference types for the image, `fit=True` zooms to the bodies / components. Live: 20 mm block with a sketch 0.5 m away fills > 5x the dark area; the setting is back afterwards. Regenerated 28 part views 47-78 % of the frame. | — |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),

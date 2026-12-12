@@ -1671,6 +1671,11 @@ class Model:
         from swpy import drawing
         return drawing.center_line(self, view, a, b)
 
+    def axis_line(self, view, a, b, *, width=0.00025) -> "ISketchSegment":
+        """Drawing: axis (thin dash-dot) in a view between sheet positions; dimensionable."""
+        from swpy import drawing
+        return drawing.axis_line(self, view, a, b, width=width)
+
     def bom_table(self, view, at, *, kind="top", template=None, config=None) -> "ITableAnnotation":
         """Drawing: bill-of-materials table of the assembly in `view`, top-left at `at`."""
         from swpy import drawing

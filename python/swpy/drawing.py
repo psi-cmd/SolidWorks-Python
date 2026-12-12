@@ -74,7 +74,7 @@ def _export_preferences(path, options):
             integer(I.swSTLQuality, _STL_QUALITY[options.pop("quality")])
     if options:
         raise ValueError(f"export options {sorted(options)} are not supported for {ext or 'this format'} "
-                         "(STEP: ap; STL: binary, units, quality)")
+                         "(STEP: ap; STL: binary, units, quality; images: references, fit)")
     return prefs
 
 
@@ -274,10 +274,17 @@ def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warnin
     with rebuild errors exports its last good geometry) go out as SaveWarning; on_warning="raise"
     makes them a FeatureError, "ignore" drops them. Images (.jpg .png .bmp .tif) are the document's
     window as it is shown: the document is brought to the front and redrawn first (one behind another
-    document saved as an empty background), the previously active document comes back afterwards."""
+    document saved as an empty background), the previously active document comes back afterwards.
+    Image options: {"references": False} hides planes, axes, sketches, curves and the like for the image
+    (the document's own setting comes back afterwards); {"fit": True} zooms to the solid and surface
+    bodies (the components of an assembly) first - zoom to fit counts hidden planes and sketches too and
+    left a small part in a corner of the image (competition 13)."""
     if on_warning not in _ON_WARNING:
         raise ValueError(f"on_warning must be one of {_ON_WARNING}")
     path = os.path.abspath(path)
+    image = os.path.splitext(path)[1].lower() in _IMAGES
+    options = dict(options or {})
+    shown = {k: options.pop(k) for k in ("references", "fit") if image and k in options}
     prefs = _export_preferences(path, options)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = None
@@ -299,8 +306,8 @@ def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warnin
             raise FeatureError("PDF sheet selection failed")
     flags = _c.swSaveAsOptions_e.swSaveAsOptions_Silent | _c.swSaveAsOptions_e.swSaveAsOptions_Copy
     previous = [get() for get, _, _ in prefs]
-    restore = None
-    if os.path.splitext(path)[1].lower() in _IMAGES:
+    restore = hide = None
+    if image:
         # An image is the document's window: a document behind another one saved as background only
         # (competition 13 batch screenshots). Bring it to the front and draw it first.
         sw = _sw()
@@ -309,6 +316,11 @@ def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warnin
             restore = active
             model.doc.Visible = True
             sw.ActivateDoc3(model.doc.GetTitle(), False, 0, 0)
+        if shown.get("references", True) is False:
+            hide = model.doc.GetUserPreferenceToggle(_c.swUserPreferenceToggle_e.swViewDisplayHideAllTypes)
+            model.doc.SetUserPreferenceToggle(_c.swUserPreferenceToggle_e.swViewDisplayHideAllTypes, True)
+        if shown.get("fit"):
+            _zoom_to_bodies(model)
         model.doc.GraphicsRedraw2()
     try:
         for _, set_, value in prefs:
@@ -318,6 +330,8 @@ def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warnin
     finally:
         for (_, set_, _), value in zip(prefs, previous):
             set_(value)
+        if hide is not None:
+            model.doc.SetUserPreferenceToggle(_c.swUserPreferenceToggle_e.swViewDisplayHideAllTypes, hide)
         if restore is not None:
             _sw().ActivateDoc3(restore.GetTitle(), False, 0, 0)
     if not ok:
@@ -325,6 +339,25 @@ def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warnin
         raise FeatureError(f"export to {os.path.basename(path)} failed: {', '.join(reasons)}")
     _warned(f"export to {os.path.basename(path)}", warnings, on_warning)
     return path
+
+
+def _zoom_to_bodies(model):
+    """Zoom to the bodies of a part, the shown components of an assembly; anything else to fit."""
+    doc = model.doc
+    doc.ViewZoomtofit2()
+    doc.ClearSelection2(True)
+    if "IAssemblyDoc" in doc.interfaces:
+        items = [c for c in (doc.as_("IAssemblyDoc").GetComponents(True) or [])
+                 if not c.IsSuppressed() and not c.IsHidden(True)]
+        picked = [c.Select4(i > 0, None, False) for i, c in enumerate(items)]
+    elif "IPartDoc" in doc.interfaces:
+        items = list(doc.as_("IPartDoc").GetBodies2(_c.swBodyType_e.swAllBodies, True) or [])
+        picked = [b.Select2(i > 0, None) for i, b in enumerate(items)]
+    else:
+        items = picked = []
+    if items and all(picked):
+        doc.ViewZoomToSelection()
+    doc.ClearSelection2(True)
 
 
 def save(model, path=None, *, on_warning="warn"):
@@ -399,6 +432,22 @@ def _sketch_in_view(model, view, make):
     seg = make(model.doc.SketchManager)
     if seg is None or not seg.Select4(False, None):
         raise FeatureError(f"sketching in view {view.Name!r} failed")
+    return seg
+
+
+def axis_line(model, view, a, b, *, width=0.00025):
+    """Axis (centre line, GB/T 4457.4 thin dash-dot) in `view` from sheet position `a` to `b`, drawn in
+    the view's sketch so it moves with the view and can be dimensioned: `dimension(model, view, axis,
+    edge)` measures from the axis, at model size. Returns the sketch segment."""
+    if math.dist(a, b) < 1e-6:
+        raise ValueError("an axis needs two different points")
+    p, q = _view_sketch(view, *a), _view_sketch(view, *b)
+    seg = _sketch_in_view(model, view, lambda sm: sm.CreateLine(p[0], p[1], 0, q[0], q[1], 0))
+    doc = model.doc
+    doc.SetLineStyle("CENTER")
+    doc.SetLineWidthCustom(float(width))
+    doc.SketchAddConstraints("sgFIXED")
+    doc.ClearSelection2(True)
     return seg
 
 
@@ -525,7 +574,14 @@ def entity_component(entity):
 
 
 def _entity_point(view, entity):
-    """Sheet position of an edge's midpoint (circle: its centre) or a vertex."""
+    """Sheet position of an edge's midpoint (circle: its centre), a vertex or a view-sketch line."""
+    if "ISketchSegment" in getattr(entity, "interfaces", ()):
+        p, q = entity.GetStartPoint2(), entity.GetEndPoint2()
+        x, y = (p.X + q.X) / 2, (p.Y + q.Y) / 2
+        ox, oy, scale = view.GetXform()[:3]
+        a = view.Angle or 0.0
+        return (ox + scale * (x * math.cos(a) - y * math.sin(a)),
+                oy + scale * (x * math.sin(a) + y * math.cos(a)))
     comp = entity_component(entity)
     if hasattr(entity, "GetPoint"):
         return to_sheet(view, entity.GetPoint(), comp)
@@ -546,7 +602,7 @@ def _dimension_place(view, entities, kind):
     x0, y0, x1, y1 = _outline(view)
     mx, my = (x0 + x1) / 2, (y0 + y1) / 2
     e = entities[0]
-    if len(entities) == 1 and not hasattr(e, "GetPoint") and e.GetCurve().IsCircle():
+    if len(entities) == 1 and not hasattr(e, "GetPoint") and "ISketchSegment" not in getattr(e, "interfaces", ())             and e.GetCurve().IsCircle():
         cx, cy = _entity_point(view, e)
         r = e.GetCurve().CircleParams[6] * view.ScaleDecimal + _GAP
         sx, sy = (1 if cx >= mx else -1), (1 if cy >= my else -1)
@@ -630,7 +686,8 @@ def dimension(model, view, *entities, at=None, kind="smart"):
     drw.ActivateView(view.Name)
     model.doc.ClearSelection2(True)
     for i, e in enumerate(entities):
-        if not view.SelectEntity(e, i > 0):
+        sketched = "ISketchSegment" in getattr(e, "interfaces", ())
+        if not (e.Select4(i > 0, None) if sketched else view.SelectEntity(e, i > 0)):
             raise FeatureError(f"entity {i + 1} is not shown in view {view.Name!r}")
     if kind == "chamfer":
         dd = model.doc.Extension.AddSpecificDimension(at[0], at[1], 0, _c.swDimensionType_e.swChamferDimension, 0)
@@ -695,10 +752,22 @@ def dimension_value(display_dimension):
 def view_edges(view, component=None):
     """Edges visible in a drawing view, as an `Edges` query. In an assembly view: of every visible
     component, or of `component` only (the native call with no component misses most of them); their
-    geometry is in part space - map points with `to_sheet(view, p, entity_component(edge))`."""
+    geometry is in part space - map points with `to_sheet(view, p, entity_component(edge))`.
+    component: an assembly component or its name ('06-1'). A section view shows its own copies of the
+    components ('Draw2-SectionAssembly-1-1/asm-1/06-1'): the assembly's component gave it no edges
+    (competition 13), the copy of that name is used."""
     from swpy.model import Edges
     kind = _c.swViewEntityType_e.swViewEntityType_Edge
-    comps = [component] if component is not None else list(view.GetVisibleComponents() or [])
+    shown = list(view.GetVisibleComponents() or [])
+    if component is None:
+        comps = shown
+    else:
+        name = component if isinstance(component, str) else component.Name2
+        comps = [c for c in shown if c.Name2 == name or c.Name2.endswith("/" + name)]
+        if not comps:
+            comps = [] if isinstance(component, str) else [component]
+        if not comps:
+            return Edges([])
     if not comps:
         return Edges(view.GetVisibleEntities2(None, kind) or [])
     return Edges([e for c in comps for e in (view.GetVisibleEntities2(c, kind) or [])])
@@ -821,7 +890,8 @@ def center_marks(model, view, *, holes=True, fillets=False, slots=False):
 
 def center_line(model, view, a, b=None):
     """Centre line of a cylindrical face `a`, or between two edges `a` and `b`, in `view`.
-    Returns the ICenterLine."""
+    Returns the ICenterLine. Dimensions to it measure wrongly on a sheet not at 1:1 (140 mm read
+    498.75 on a 1:1.5 sheet): dimension to an `axis_line` instead."""
     _activate(model)
     _drawing(model).ActivateView(view.Name)
     model.doc.ClearSelection2(True)

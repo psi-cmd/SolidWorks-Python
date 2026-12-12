@@ -2371,6 +2371,29 @@ def test_image_export_of_a_document_behind_another(r):
     assert r("dark") > .05
 
 
+def test_image_export_without_references_fitted(r):
+    """The 20 mm block with a sketch line 0.5 m away, sketches shown: zoom to fit takes in the line, so
+    the block is a speck (competition 13: hidden planes did the same to small parts). references=False
+    hides the line for the image and fit=True zooms after hiding: the block fills far more of the
+    image, and the document's hide-all-types setting is back afterwards."""
+    r(OFFSET_BLOCK + "offr = offb\nsk = offr.doc.SketchManager\n"
+      "offr.planes.top.Select2(False, 0)\nsk.InsertSketch(True)\nsk.CreateLine(.5, .5, 0, .6, .5, 0)\n"
+      "sk.InsertSketch(True)\noffr.doc.ClearSelection2(True)\n"
+      "offr.doc.SetUserPreferenceToggle(swconst.swUserPreferenceToggle_e.swDisplaySketches, True)\n"
+      "offr.doc.ShowNamedView2('*Isometric', 7)\noffr.doc.ViewZoomtofit2()\n"
+      "import clr\nclr.AddReference('System.Drawing')\nfrom System.Drawing import Bitmap\n"
+      "def dark_share(p):\n"
+      "    b = Bitmap(p)\n"
+      "    v = [b.GetPixel(x, y).GetBrightness() for x in range(0, b.Width, 8) for y in range(0, b.Height, 8)]\n"
+      "    b.Dispose()\n"
+      "    return sum(x < .75 for x in v) / len(v)\n"
+      "plain = dark_share(offr.export(os.path.join(out, 'refs.jpg')))\n"
+      "clean = dark_share(offr.export(os.path.join(out, 'clean.jpg'), options={'references': False, 'fit': True}))\n"
+      "hidden_after = offr.doc.GetUserPreferenceToggle(swconst.swUserPreferenceToggle_e.swViewDisplayHideAllTypes)\n")
+    assert r("clean") > 5 * r("plain")
+    assert r("hidden_after") is False
+
+
 def test_add_component_origin_anchor(r):
     """A block whose origin is a corner (centre at 20, 10, 5 mm): SOLIDWORKS puts the box centre at the
     insertion point (origin at -20, -10, -5 mm); anchor='origin' puts the origin there, also for the
@@ -2721,7 +2744,9 @@ def test_drawing_assembly_section_balloons_sheet(r):
     table takes column widths, row height and FangSong for Chinese text; a title-block table merged
     cells and a thick border. The GB frame is 25 / 10 mm in, and as wide as the sheet at 1:1.5 (the
     sheet sketch scales its coordinates: drawn unscaled, the frame came out two thirds of the sheet); a section view moves off its parent's
-    line; a view arrow carries its letter."""
+    line; a view arrow carries its letter. view_edges finds the block in the section view by name or by
+    the assembly's component (the section holds its own copies, which gave nothing); axes drawn
+    through the pins (sketch lines in the view) dimension to 20 mm apart, at model size."""
     r(DRAWN_BLOCK + NEW_PART.format(name="spin") + """opened.append(spin)
 with spin.sketch(spin.planes.top) as s:
     s.circle((0, 0), .004)
@@ -2783,6 +2808,12 @@ tb = sd.table([['名称', '', '比例'], ['', '', '1:1']], (.25, .06), widths=[.
 merged = [tb.IsCellMerged(1, 1) if hasattr(tb, 'IsCellMerged') else None, tb.BorderLineWeight]
 moved = list(sd.place_view(s2, (.33, .08)).Position)
 arrow = sd.view_arrow((.3, .2), 'B').GetText()
+in_section = [len(D.view_edges(s1, 'dblk-1')), len(D.view_edges(s1, sasm.component('dblk-1'))),
+              len(D.view_edges(s1, 'nothing-1'))]
+copies = sorted({D.entity_component(e).Name2.rsplit('/', 1)[-1] for e in D.view_edges(s1, 'dblk-1')})
+pin_axis = sd.axis_line(front, (c1[0], c1[1] - .02), (c1[0], c1[1] + .005))
+pin_axis2 = sd.axis_line(front, (c2[0], c2[1] - .02), (c2[0], c2[1] + .005))
+pitch = D.dimension_value(sd.dimension(front, pin_axis, pin_axis2))
 """)
     assert r("sheet_scale") == [1.0, 1.5] and r("sd.sheets()") == ["S"]
     assert r("front.ScaleDecimal") == pytest.approx(2 / 3)
@@ -2804,6 +2835,10 @@ arrow = sd.view_arrow((.3, .2), 'B').GetText()
     assert r("frame_span") == pytest.approx(.42)       # the sheet sketch is at sheet scale (B60)
     assert r("merged")[1] == swconst_value(r, "swLineWeights_e.swLW_THICK") and r("merged")[0][0] is True   # (merged, first row, first column)
     assert r("moved") == pytest.approx([.33, .08]) and r("arrow") == "B"
+    # a section view shows its own copies of the components: by name or by the assembly's component
+    sec, by_comp, none = r("in_section")
+    assert sec > 0 and by_comp == sec and none == 0 and r("copies") == ["dblk-1"]
+    assert r("pitch") == pytest.approx(.02, abs=1e-9)   # axis to axis at model size on the 1:1.5 sheet
 
 
 # -- Batch 29: Hole Wizard holes and cosmetic threads from the native standard tables
