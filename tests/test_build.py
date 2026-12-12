@@ -7840,3 +7840,32 @@ def test_mate_references_and_smart_mate(r):
         assert (box[i] + box[i + 3]) / 2 == pytest.approx((hole[i] + hole[i + 3]) / 2 + shift[i], abs=1e-6)
     assert box[1] == pytest.approx(r("top_y") + shift[1], abs=1e-6)    # pin end on the plate's top
 
+
+def test_speedpak_configurations(r):
+    """A geometry SpeedPak and a graphics one under two configurations of a subassembly, listed
+    with their parents, the active configuration kept; in a top assembly the subassembly switches
+    to its SpeedPak and back."""
+    r("def blk(name, w):\n"
+      "    m = Model.new_part(units='mm')\n"
+      "    with m.sketch(m.planes.top) as s:\n        s.rect((0, 0), w, w)\n"
+      "    m.extrude(s, w)\n    p = m.save(os.path.join(out, name + '.SLDPRT'))\n    m.close()\n    return p\n"
+      "pa, pb = blk('sp_a', .02), blk('sp_b', .01)\n"
+      "sub = Model.new_assembly()\nopened.append(sub)\n"
+      "sub.add_component(pa)\nsub.add_component(pb, at=(.05, 0, 0))\n"
+      "subp = sub.save(os.path.join(out, 'sp_sub.SLDASM'))\n"
+      "geo = sub.add_speedpak('geometry', .5)\n"
+      "kept = sub.doc.GetActiveConfiguration().Name\n"
+      "sub.doc.ConfigurationManager.AddConfiguration2('Alt', '', '', 0, '', '', True)\n"
+      "gfx = sub.add_speedpak('graphics')\n"
+      "listed = sub.speedpaks()\n"
+      "sub.doc.ShowConfiguration2('Default')\nsub.save()\nsub.close()\nopened.remove(sub)\n"
+      "top = Model.new_assembly()\nopened.append(top)\n"
+      "cs = top.add_component(subp)\ntop.save(os.path.join(out, 'sp_top.SLDASM'))\n"
+      "start = [cs.ReferencedConfiguration, cs.IsSpeedPak]\n"
+      "top.use_speedpak(cs)\non = [cs.ReferencedConfiguration, cs.IsSpeedPak]\n"
+      "top.use_speedpak(cs, False)\noff = [cs.ReferencedConfiguration, cs.IsSpeedPak]\n")
+    assert r("geo") == "Default_speedpak" and r("kept") == "Default"
+    assert r("listed") == {"Default_speedpak": "Default", r("gfx"): "Alt"}
+    assert r("start") == ["Default", False]
+    assert r("on") == ["Default_speedpak", True] and r("off") == ["Default", False]
+

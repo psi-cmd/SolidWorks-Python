@@ -1942,6 +1942,21 @@ class Model:
         from swpy import assembly
         return assembly.set_flexible(self, components, flexible)
 
+    def add_speedpak(self, kind="geometry", threshold=0.5, *, activate=False) -> str:
+        """SpeedPak configuration under the active one ('geometry' or 'graphics'); returns its name."""
+        from swpy import assembly
+        return assembly.add_speedpak(self, kind, threshold, activate=activate)
+
+    def speedpaks(self) -> dict:
+        """{SpeedPak configuration: parent configuration}."""
+        from swpy import assembly
+        return assembly.speedpaks(self)
+
+    def use_speedpak(self, components, used=True) -> list:
+        """Subassembly components show their SpeedPak (or, used=False, the full configuration)."""
+        from swpy import assembly
+        return assembly.use_speedpak(self, components, used)
+
     def add_envelope(self, path, at=(0.0, 0.0, 0.0), config="", *, anchor="center") -> "IComponent2":
         """Insert a file as an envelope component (box centre, or origin with anchor="origin", at `at`, m)."""
         from swpy import assembly

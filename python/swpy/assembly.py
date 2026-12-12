@@ -291,6 +291,82 @@ def set_flexible(model, components, flexible=True):
     return found
 
 
+SPEEDPAK_KINDS = {"geometry": 1, "graphics": 2}
+
+
+def speedpaks(model):
+    """SpeedPak configurations of an assembly: {name: parent configuration}."""
+    doc = model.doc
+    out = {}
+    for name in doc.GetConfigurationNames() or []:
+        cfg = doc.GetConfigurationByName(name)
+        if cfg is not None and cfg.IsSpeedPak():
+            parent = cfg.GetParent()
+            out[name] = parent.Name if parent is not None else None
+    return out
+
+
+def add_speedpak(model, kind="geometry", threshold=0.5, *, activate=False):
+    """Add a SpeedPak configuration under the active configuration of this assembly: kind
+    'geometry' (faces and the bodies the threshold picks: 0 every body, 1 none) or 'graphics'
+    (graphics only). The type values are 1 and 2 - 0 crashed SOLIDWORKS 2026. SOLIDWORKS activates
+    the new configuration; it is switched back unless activate=True. Returns its name."""
+    if kind not in SPEEDPAK_KINDS:
+        raise ValueError(f"kind must be one of {sorted(SPEEDPAK_KINDS)}")
+    try:
+        threshold = float(threshold)
+    except (TypeError, ValueError):
+        raise ValueError(f"threshold must be a number in 0..1, got {threshold!r}") from None
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"threshold must be in 0..1, got {threshold}")
+    _assembly(model)
+    doc = model.doc
+    parent = doc.GetActiveConfiguration().Name
+    if doc.GetConfigurationByName(parent).IsSpeedPak():
+        raise ValueError(f"the active configuration {parent!r} is a SpeedPak; activate its parent")
+    before = set(speedpaks(model))
+    doc.ConfigurationManager.AddSpeedPak2(SPEEDPAK_KINDS[kind], threshold)   # returns None even on success
+    doc.ForceRebuild3(False)
+    new = [n for n, p in speedpaks(model).items() if n not in before and p == parent]
+    if len(new) != 1:
+        raise FeatureError(f"no SpeedPak configuration appeared under {parent!r} "
+                           f"(SpeedPaks now: {speedpaks(model)})")
+    if not activate and doc.GetActiveConfiguration().Name != parent:
+        doc.ShowConfiguration2(parent)
+        if doc.GetActiveConfiguration().Name != parent:
+            raise FeatureError(f"cannot switch back to {parent!r}")
+    return new[0]
+
+
+def use_speedpak(model, components, used=True):
+    """Make subassemblies (objects, names or a list) use the SpeedPak of the configuration they
+    show (used=False: back to that configuration). Returns the components."""
+    found = _components(model, components)
+    for comp in found:
+        sub = comp.GetModelDoc2()
+        if sub is None or not str(comp.GetPathName()).lower().endswith(".sldasm"):
+            raise ValueError(f"{comp.Name2} is not a resolved subassembly")
+        current = comp.ReferencedConfiguration
+        packs = speedpaks(type("Doc", (), {"doc": sub})())
+        if used:
+            if current in packs:
+                continue
+            target = next((n for n, p in packs.items() if p == current), None)
+            if target is None:
+                raise FeatureError(f"{comp.Name2}: configuration {current!r} has no SpeedPak "
+                                   f"(add one in the subassembly with add_speedpak)")
+        else:
+            if current not in packs:
+                continue
+            target = packs[current]
+        comp.ReferencedConfiguration = target
+    model.doc.EditRebuild3()
+    wrong = [c.Name2 for c in found if bool(c.IsSpeedPak) != bool(used)]
+    if wrong:
+        raise FeatureError(f"{'using' if used else 'leaving'} SpeedPak failed for {wrong}")
+    return found
+
+
 def envelopes(model):
     """Names of the envelope components (reference geometry, left out of BOMs and mass)."""
     return [c.Name2 for c in components(model, False) if c.IsEnvelope()]
