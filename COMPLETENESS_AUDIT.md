@@ -1156,6 +1156,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | SmartMates | IFeatureManager.InsertMateReference2, IMateReference readback (Name, ReferenceEntityCount, ReferenceType / Alignment / Entity per index; the features are 'PosGroupFolder' under 'MateReferences', named 'pin-<1>' for a reference 'pin'), IComponent2.GetCorrespondingEntity, mates through assembly.mate. Native fact: AddComponent does not apply SmartMates (no mate after inserting a part whose mate reference matches one in the assembly), so smart_mate matches references by name itself. Live: plate (hole + top face) and pin (side + end) with references 'pin'; smart_mate added a concentric and a coincident mate; the pin's axis lands on the hole's (face boxes read in part coordinates, shifted by the plate's transform) and its end on the plate's top. | Geometry-based SmartMates without references (edge-to-hole, peg-in-hole guessing), mate references in assemblies used one level up, Smart Fasteners (no API: an interactive Toolbox command), Smart Components. |
 
+### Batch 73 — SpeedPak
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| SpeedPak | IConfigurationManager.AddSpeedPak2 (type 1 geometry / 2 graphics per the installed sldworksapi.chm - the 0 tried in B71 is invalid and crashed SOLIDWORKS; returns None even when it works, and activates the new configuration), IConfiguration.IsSpeedPak / GetParent, IComponent2.ReferencedConfiguration / IsSpeedPak. Live: a geometry SpeedPak 'Default_speedpak' under Default with Default kept active, a graphics one under a second configuration, both listed with their parents; in a top assembly the subassembly switched to its SpeedPak (IsSpeedPak true) and back. | IAssemblyDoc.CreateSpeedPak on selected subassemblies, SetSpeedPakToParent / UpdateSpeedPak, SpeedPak face / body picks. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1168,7 +1174,7 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71 and mate references / SmartMates B72 since): PhotoView rendering (absent from SOLIDWORKS 2026), SpeedPak (crashed, B71),
+still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72 and SpeedPak B73 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
 Smart Fasteners (no API), Routing, PDM,
 FeatureWorks, dome and deform features, weld symbols, general and bend tables, draft /
 zebra / undercut analysis, collision detection.
