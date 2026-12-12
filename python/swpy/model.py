@@ -1985,6 +1985,43 @@ class Model:
         from swpy import simulation
         simulation.delete_study(self, name)
 
+    def add_camera(self, position, target=(0.0, 0.0, 0.0), *, name=None) -> str:
+        """A camera at position aimed at target (m); the view looks through it. Returns its name."""
+        from swpy import render
+        return render.add_camera(self, position, target, name=name)
+
+    def cameras(self) -> list:
+        from swpy import render
+        return render.cameras(self)
+
+    def view_camera(self, name) -> dict:
+        """Look through a camera; returns {'position', 'direction'}."""
+        from swpy import render
+        return render.view_camera(self, name)
+
+    def scene(self) -> dict:
+        from swpy import render
+        return render.scene(self)
+
+    def set_scene(self, file=None, *, background=None, gradient=None, floor_shadows=None) -> dict:
+        """Scene file (.p2s path or shipped name) and/or plain background / gradient colours."""
+        from swpy import render
+        return render.set_scene(self, file, background=background, gradient=gradient,
+                                floor_shadows=floor_shadows)
+
+    def reset_scene(self) -> dict:
+        from swpy import render
+        return render.reset_scene(self)
+
+    def lights(self) -> list:
+        from swpy import render
+        return render.lights(self)
+
+    def render(self, path, *, width=1920, height=1080, quality="good") -> str:
+        """PhotoView 360 render of the view (raises where SOLIDWORKS has no PhotoView 360)."""
+        from swpy import render
+        return render.render(self, path, width=width, height=height, quality=quality)
+
     def pack_and_go(self, folder, *, prefix="", suffix="", flatten=True, drawings=False,
                     overwrite=False) -> list:
         """Copy the document and every file it references into folder (Pack and Go), names with

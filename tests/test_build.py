@@ -7722,3 +7722,39 @@ def test_decal_on_face_shows_hides_and_goes(r):
     red = lambda c: c[0] > 150 and c[1] < 90 and c[2] < 90
     assert red(r("shown")) and not red(r("hidden_px")) and not red(r("gone_px"))
     assert len(r("listed")) == 1 and r("hidden") is True and r("left") == []
+
+
+
+# -- Batch 70: cameras, scenes, lights
+
+def test_cameras_scenes_and_lights(r):
+    """Cameras looked through give the asked position and direction; a plain and a gradient scene
+    background show in an exported image; a shipped scene loads by name; reset goes back."""
+    r("import clr\nclr.AddReference('System.Drawing')\nfrom System.Drawing import Bitmap\n"
+      "blk = Model.new_part(units='mm')\nopened.append(blk)\n"
+      "with blk.sketch(blk.planes.top) as s:\n    s.rect((0, 0), .05, .03)\n"
+      "blk.extrude(s, .01)\nblk.save(os.path.join(out, 'camera_block.SLDPRT'))\n"
+      "front = blk.add_camera((0, .005, .3), (0, .005, 0), name='Front cam')\n"
+      "high = blk.add_camera((.2, .2, .2))\n"
+      "seen_front = blk.view_camera('Front cam')\nseen_high = blk.view_camera(high)\n"
+      "def corner(name):\n"
+      "    pic = blk.export(os.path.join(out, name), options={'references': False})\n"
+      "    b = Bitmap(pic); c = b.GetPixel(3, 3); d = b.GetPixel(3, b.Height - 4); b.Dispose()\n"
+      "    return [c.R, c.G, c.B], [d.R, d.G, d.B]\n"
+      "default_file = blk.scene()['file']\n"
+      "plain = blk.set_scene(background=(1, 0, 0))\nplain_px = corner('scene_plain.png')\n"
+      "grad = blk.set_scene(gradient=((0, 0, 1), (0, 1, 0)))\ngrad_px = corner('scene_grad.png')\n"
+      "white = blk.set_scene('Plain White')\n"
+      "back = blk.reset_scene()\nlit = blk.lights()\n")
+    assert r("front") == "Front cam" and r("blk.cameras()") == ["Front cam", r("high")]
+    assert r("seen_front['position']") == pytest.approx([0, .005, .3], abs=1e-6)
+    assert r("seen_front['direction']") == pytest.approx([0, 0, -1], abs=1e-3)
+    k = -1 / 3 ** .5
+    assert r("seen_high['direction']") == pytest.approx([k, k, k], abs=1e-3)
+    assert r("plain['background']") == "plain" and r("plain['top']") == pytest.approx([1, 0, 0])
+    assert r("plain_px[0]") == [255, 0, 0]
+    top, bottom = r("grad_px")
+    assert top[2] > 200 and top[0] < 40 and bottom[1] > 200 and bottom[0] < 40
+    assert r("os.path.basename(white['file'])") == "Plain White.p2s"
+    assert r("back['file']") == r("default_file")
+    assert any("Ambient" in l["name"] for l in r("lit"))

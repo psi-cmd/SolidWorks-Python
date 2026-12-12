@@ -1138,6 +1138,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | X03 decals | IModelDocExtension.CreateDecal, the decal as IRenderMaterial (TextureFilename, AddEntity, Width / Height / FixedAspectRatio, XPosition / YPosition, RotationAngle), AddDecal (returns (True, id)), GetDecal / GetDecals, HideDecal, DeleteDecal / DeleteAllDecals. Live: red decal on a plate's top face shows red in a top-view image, not when hidden or removed; width 20 mm, position (5, -4) mm, angle 30 deg, image path read back. This session draws every decal as its mean colour (a red/blue image showed purple over the whole face at 1 m and at 20 mm; swDisplayDecals was off and turning it on changed nothing - restored), so size and position are verified by readback only. | Masks (MaskType / MaskFilename), mapping types other than projection, decals on assembly components tested live, visual size check on a machine that renders textures. |
 
+### Batch 70 — cameras, scenes, lights, rendering
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| rendering | IModelDocExtension.InsertCamera / GetCameraCount, ICamera (Type aimed at target, TargetPointPosition, PositionType, SetPositionCartesian), IModelView.SetCameraByName / Camera / Orientation3, IConfiguration.GetScene -> ISwScene (BackgroundType, top / bottom colours as 0xBBGGRR, FloorShadows, Modify, GetP2SFileName), InsertScene, DeleteScene, light source names. Native traps: InsertCamera ignores the GetCameraDefinition object; a camera's own getters keep their first values, the view's Camera reads correctly; FieldOfViewAngle setter throws NotImplemented; Orientation3's third column points at the eye. Live: front camera at (0, 5, 300) mm looks along -z, an iso camera along -(1, 1, 1)/sqrt 3; plain red background gives a red image corner, a blue-to-green gradient a blue top and green bottom; 'Plain White' loads by name; reset restores the default scene file. PhotoView 360 is gone in SOLIDWORKS 2026 (GetRayTraceRenderer returns None, no add-in): `render` raises there, untested. | Rendering (needs PhotoView 360 or Visualize), field of view, camera on a sketch point / path, scene floor and environment image, light creation and editing, walk-throughs. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1150,7 +1156,7 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67, exploded views B68 and decals B69 since): PhotoView / cameras / scenes, SpeedPak,
+still reaches them; Simulation static studies B67, exploded views B68, decals B69 and cameras / scenes B70 since): PhotoView rendering (absent from SOLIDWORKS 2026), SpeedPak,
 envelopes and flexible subassemblies, SmartMates and Smart Fasteners, Routing, PDM,
 FeatureWorks, dome and deform features, weld symbols, general and bend tables, draft /
 zebra / undercut analysis, collision detection.
