@@ -1955,6 +1955,25 @@ class Model:
         from swpy import assembly
         return assembly.envelopes(self)
 
+    def add_mate_reference(self, name, primary, kind="default", align="any", *, secondary=None,
+                           secondary_kind="default", secondary_align="any", tertiary=None,
+                           tertiary_kind="default", tertiary_align="any") -> dict:
+        """Mate reference (for SmartMates): up to three entities with kinds and alignments."""
+        from swpy import assembly
+        return assembly.add_mate_reference(self, name, primary, kind, align, secondary=secondary,
+                                           secondary_kind=secondary_kind, secondary_align=secondary_align,
+                                           tertiary=tertiary, tertiary_kind=tertiary_kind,
+                                           tertiary_align=tertiary_align)
+
+    def mate_references(self) -> list:
+        from swpy import assembly
+        return assembly.mate_references(self)
+
+    def smart_mate(self, component, others=None) -> list:
+        """Mate a component to others by same-named mate references (SmartMates)."""
+        from swpy import assembly
+        return assembly.smart_mate(self, component, others)
+
     def add_exploded_view(self) -> str:
         """Create an exploded view in the active configuration (assembly); returns its name."""
         from swpy import assembly

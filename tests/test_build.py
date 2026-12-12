@@ -7795,3 +7795,48 @@ def test_flexible_subassembly_and_envelopes(r):
     assert r("env_state") == [True, True] and r("listed") == [r("env.Name2"), r("env2.Name2")]
     assert r("unmade") == [False, [r("env2.Name2")]]
 
+
+# -- Batch 72: mate references, SmartMates
+
+def test_mate_references_and_smart_mate(r):
+    """A plate's hole and a pin's side both carry a mate reference 'pin' (default kind), with the
+    plate's top face and the pin's end as secondary coincident references. Read back; inserted
+    apart, smart_mate makes a concentric and a coincident mate and the pin's axis then sits on the
+    hole's axis with its end on the plate's top."""
+    r("plate = Model.new_part(units='mm')\nopened.append(plate)\n"
+      "with plate.sketch(plate.planes.top) as s:\n    s.rect((0, 0), .05, .05)\n"
+      "plate.extrude(s, .01)\n"
+      "with plate.sketch(plate.planes.top) as s:\n    s.circle((.01, .005), .005)\n"
+      "plate.cut(s, .01, reverse=True)\n"
+      "hole = next(f for f in plate.faces if f.GetSurface().IsCylinder())\n"
+      "ptop = next(f for f in plate.faces if abs(f.Normal[1] - 1) < 1e-9)\n"
+      "pref = plate.add_mate_reference('pin', hole, secondary=ptop, secondary_kind='coincident')\n"
+      "plate_refs = [(m['name'], [(x['kind'], x['align']) for x in m['references']]) for m in plate.mate_references()]\n"
+      "pp = plate.save(os.path.join(out, 'smart_plate.SLDPRT'))\n"
+      "pin = Model.new_part(units='mm')\nopened.append(pin)\n"
+      "with pin.sketch(pin.planes.top) as s:\n    s.circle((0, 0), .005)\n"
+      "pin.extrude(s, .03)\n"
+      "side = next(f for f in pin.faces if f.GetSurface().IsCylinder())\n"
+      "end = next(f for f in pin.faces if abs(f.Normal[1] + 1) < 1e-9)\n"
+      "pin.add_mate_reference('pin', side, secondary=end, secondary_kind='coincident', secondary_align='anti_aligned')\n"
+      "pinp = pin.save(os.path.join(out, 'smart_pin.SLDPRT'))\n"
+      "asm = Model.new_assembly()\nopened.append(asm)\n"
+      "asm.add_component(pp)\nc = asm.add_component(pinp, at=(.1, .05, .02))\n"
+      "asm.save(os.path.join(out, 'smart_asm.SLDASM'))\n"
+      "before = len(asm.mates())\n"
+      "made = asm.smart_mate(c)\n"
+      "after = len(asm.mates())\n"
+      "box = list(c.GetBox(False, False))\n"
+      "pc = next(k for k in asm.doc.GetComponents(True) if k.Name2.startswith('smart_plate'))\n"
+      "hole_box = list(pc.GetCorrespondingEntity(hole).GetBox())\n"
+      "top_y = list(pc.GetCorrespondingEntity(ptop).GetBox())[1]\n")
+    assert r("plate_refs") == [["pin", [["default", "any"], ["coincident", "any"]]]]
+    assert [m[:2] for m in r("made")] == [["pin", "concentric"], ["pin", "coincident"]]
+    assert r("after") - r("before") == 2
+    box, hole = r("box"), r("hole_box")    # face boxes come in part coordinates: add the plate's shift
+    shift = r("list(pc.Transform2.ArrayData)[9:12]")
+    assert r("list(pc.Transform2.ArrayData)[:9]") == pytest.approx([1, 0, 0, 0, 1, 0, 0, 0, 1])
+    for i in (0, 2):                       # pin axis on the hole axis
+        assert (box[i] + box[i + 3]) / 2 == pytest.approx((hole[i] + hole[i + 3]) / 2 + shift[i], abs=1e-6)
+    assert box[1] == pytest.approx(r("top_y") + shift[1], abs=1e-6)    # pin end on the plate's top
+

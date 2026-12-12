@@ -342,6 +342,138 @@ def add_envelope(model, path, at=(0.0, 0.0, 0.0), config="", *, anchor="center")
     return comp
 
 
+# ---------------------------------------------------------------- mate references (SmartMates)
+
+MATE_REFERENCE_KINDS = {"default": 0, "tangent": 1, "coincident": 2, "concentric": 3, "parallel": 4}
+MATE_REFERENCE_ALIGN = {"any": 0, "aligned": 1, "anti_aligned": 2, "closest": 3}
+_REFERENCE_KIND = {v: k for k, v in MATE_REFERENCE_KINDS.items()}
+_REFERENCE_ALIGN = {v: k for k, v in MATE_REFERENCE_ALIGN.items()}
+
+
+def _reference_slot(entity, kind, align, label):
+    if kind not in MATE_REFERENCE_KINDS:
+        raise ValueError(f"{label} kind must be one of {sorted(MATE_REFERENCE_KINDS)}")
+    if align not in MATE_REFERENCE_ALIGN:
+        raise ValueError(f"{label} align must be one of {sorted(MATE_REFERENCE_ALIGN)}")
+    return entity, MATE_REFERENCE_KINDS[kind], MATE_REFERENCE_ALIGN[align]
+
+
+def mate_references(model):
+    """Mate references of a part or assembly document: [{'name', 'feature', 'references':
+    [{'kind', 'align', 'entity'}]}] - primary first. They are 'PosGroupFolder' features."""
+    from swpy._interop import sldworks
+    out = []
+    for f in model.doc.FeatureManager.GetFeatures(True) or []:
+        if f.GetTypeName2() != "PosGroupFolder":
+            continue
+        ref = sldworks.IMateReference(f.GetSpecificFeature2())
+        out.append({"name": ref.Name, "feature": f.Name, "references": [
+            {"kind": _REFERENCE_KIND.get(ref.get_ReferenceType(i), ref.get_ReferenceType(i)),
+             "align": _REFERENCE_ALIGN.get(ref.get_ReferenceAlignment(i), ref.get_ReferenceAlignment(i)),
+             "entity": ref.get_ReferenceEntity(i)} for i in range(ref.ReferenceEntityCount)]})
+    return out
+
+
+def add_mate_reference(model, name, primary, kind="default", align="any", *, secondary=None,
+                       secondary_kind="default", secondary_align="any", tertiary=None,
+                       tertiary_kind="default", tertiary_align="any"):
+    """Add a mate reference (what SmartMates match by name when a component is dropped in): up to
+    three entities (faces, edges, planes, axes, vertices) of this document, each with a mate kind
+    ('default', 'concentric', 'coincident', 'tangent', 'parallel') and an alignment ('any',
+    'aligned', 'anti_aligned', 'closest'). Returns mate_references()' entry for it."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("a mate reference needs a name")
+    slots = [_reference_slot(primary, kind, align, "primary")]
+    if tertiary is not None and secondary is None:
+        raise ValueError("give secondary= before tertiary=")
+    if secondary is not None:
+        slots.append(_reference_slot(secondary, secondary_kind, secondary_align, "secondary"))
+    if tertiary is not None:
+        slots.append(_reference_slot(tertiary, tertiary_kind, tertiary_align, "tertiary"))
+    if primary is None:
+        raise ValueError("primary entity is required")
+    if name in [r["name"] for r in mate_references(model)]:
+        raise ValueError(f"a mate reference {name!r} exists")
+    while len(slots) < 3:
+        slots.append((None, 0, 0))
+    (e1, k1, a1), (e2, k2, a2), (e3, k3, a3) = slots
+    feature = model.doc.FeatureManager.InsertMateReference2(name, e1, k1, a1, False, e2, k2, a2, False,
+                                                            e3, k3, a3)
+    if feature is None:
+        raise FeatureError(f"InsertMateReference2 refused mate reference {name!r}")
+    found = next((r for r in mate_references(model) if r["feature"] == feature.Name), None)
+    count = sum(1 for e, _, _ in slots if e is not None)
+    if found is None or found["name"] != name or len(found["references"]) != count:
+        raise FeatureError(f"mate reference {name!r} reads back as {found}")
+    wanted = [(_REFERENCE_KIND[k], _REFERENCE_ALIGN[a]) for e, k, a in slots if e is not None]
+    got = [(r["kind"], r["align"]) for r in found["references"]]
+    if got != wanted:
+        raise FeatureError(f"mate reference {name!r} reads back {got}, not {wanted}")
+    return found
+
+
+def _smart_kind(kind, a, b):
+    if kind != "default":
+        return kind
+    from swpy._interop import sldworks
+    faces = []
+    for entity in (a, b):
+        try:
+            surface = sldworks.IFace2(entity).GetSurface()
+        except Exception:
+            surface = None
+        faces.append(surface)
+    if all(s is not None and (s.IsCylinder() or s.IsCone()) for s in faces):
+        return "concentric"
+    return "coincident"
+
+
+def smart_mate(model, component, others=None):
+    """SmartMates by mate reference: each mate reference of `component` is matched by name with
+    the same-named reference of another component (all others, or the `others` given), and its
+    primary / secondary / tertiary entities are mated pairwise - the reference's kind, or for
+    'default' concentric between round faces and coincident otherwise; 'aligned' / 'anti_aligned'
+    carry over. (SOLIDWORKS only does this when a component is dragged in; AddComponent does not.)
+    Returns [(reference name, mate kind, mate feature name)]."""
+    comp = _components(model, component)[0]
+    pool = _components(model, others) if others is not None else \
+        [c for c in components(model, True) if c.Name2 != comp.Name2]
+    own = mate_references(_ComponentDoc(comp))
+    if not own:
+        raise ValueError(f"{comp.Name2} has no mate references")
+    done = []
+    for ref in own:
+        partner = next(((c, r) for c in pool for r in mate_references(_ComponentDoc(c))
+                        if r["name"] == ref["name"]), None)
+        if partner is None:
+            continue
+        other, theirs = partner
+        for mine, their in zip(ref["references"], theirs["references"]):
+            a = comp.GetCorrespondingEntity(mine["entity"])
+            b = other.GetCorrespondingEntity(their["entity"])
+            if a is None or b is None:
+                raise FeatureError(f"mate reference {ref['name']!r} has no entity in the assembly")
+            kind = _smart_kind(mine["kind"] if mine["kind"] != "default" else their["kind"], a, b)
+            align = next((x["align"] for x in (mine, their) if x["align"] in ("aligned", "anti_aligned")),
+                         "closest")
+            made = mate(model, a, b, kind, align)
+            done.append((ref["name"], kind, made.Name if hasattr(made, "Name") else
+                         getattr(made, "Name2", None)))
+    if not done:
+        raise FeatureError(f"no other component has a mate reference named like "
+                           f"{[r['name'] for r in own]}")
+    return done
+
+
+class _ComponentDoc:
+    """Just enough of a Model for mate_references on a component's document."""
+
+    def __init__(self, comp):
+        self.doc = comp.GetModelDoc2()
+        if self.doc is None:
+            raise FeatureError(f"{comp.Name2} is suppressed or lightweight; resolve it first")
+
+
 def remove_components(model, components):
     """Delete components (objects, names or a list) and the mates that use them. Returns the names
     removed."""

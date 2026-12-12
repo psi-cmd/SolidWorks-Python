@@ -1150,6 +1150,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | flexible / envelopes | IAssemblyDoc.CompConfigProperties6 (Solving, IsEnvelope; other settings passed back unchanged), IComponent2.Solving / IsEnvelope / ExcludeFromBOM, IAssemblyDoc.InsertEnvelope. Live: a subassembly rigid -> flexible (a 'Default-_flexible1' configuration appears in it) -> rigid; an envelope inserted with its box centre at (100, 0, 0) mm and another with its origin at (0, 50, 0) mm (InsertEnvelope itself put the origin at (84, -31, -30) mm for (100, 0, 0), so it is moved after insertion), both envelopes and out of the BOM, one turned back. | SpeedPak: `IConfigurationManager.AddSpeedPak2` with type 0 crashed SOLIDWORKS 2026 (RPC failure), the type enum is not in swconst and the local API help is a 69 KB stub - needs the documented type values and a session with no user documents open. Flexible behaviour (a top-level mate moving a part inside the subassembly) is not checked, only the solving state. |
 
+### Batch 72 — mate references, SmartMates (Smart Fasteners: no API)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| SmartMates | IFeatureManager.InsertMateReference2, IMateReference readback (Name, ReferenceEntityCount, ReferenceType / Alignment / Entity per index; the features are 'PosGroupFolder' under 'MateReferences', named 'pin-<1>' for a reference 'pin'), IComponent2.GetCorrespondingEntity, mates through assembly.mate. Native fact: AddComponent does not apply SmartMates (no mate after inserting a part whose mate reference matches one in the assembly), so smart_mate matches references by name itself. Live: plate (hole + top face) and pin (side + end) with references 'pin'; smart_mate added a concentric and a coincident mate; the pin's axis lands on the hole's (face boxes read in part coordinates, shifted by the plate's transform) and its end on the plate's top. | Geometry-based SmartMates without references (edge-to-hole, peg-in-hole guessing), mate references in assemblies used one level up, Smart Fasteners (no API: an interactive Toolbox command), Smart Components. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1162,8 +1168,8 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70 and flexible / envelopes B71 since): PhotoView rendering (absent from SOLIDWORKS 2026), SpeedPak (crashed, B71),
-envelopes and flexible subassemblies, SmartMates and Smart Fasteners, Routing, PDM,
+still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71 and mate references / SmartMates B72 since): PhotoView rendering (absent from SOLIDWORKS 2026), SpeedPak (crashed, B71),
+Smart Fasteners (no API), Routing, PDM,
 FeatureWorks, dome and deform features, weld symbols, general and bend tables, draft /
 zebra / undercut analysis, collision detection.
 
