@@ -1,0 +1,54 @@
+{
+  "method": "Gmsh triangulation of the two final STEP solids, manifold3d solid intersection and minimum surface distance",
+  "mesh_max_size_mm": 2.0,
+  "mesh_elements_per_2pi_curvature": 100,
+  "worm_initial_angle_about_Z_deg": -47,
+  "worm_wheel_center_distance_mm": 57,
+  "input_sha256": {
+    "01": "a22da75ed1269289b0932dcf42b21ea4d66989e104fb13a9ee0f8a095e1b9055",
+    "12": "a395f4f26168a35bfc3aa84cffc8edfc9f3d06d4f584795932784ae95bc37f23"
+  },
+  "native_worm_ray_measurement": {
+    "pitch_mm": 4.7124,
+    "right_hand_advance_per_quarter_turn_mm": 1.1781,
+    "two_turn_profile_repeat_error_mm_4dp": 0.0
+  },
+  "poses": [
+    {
+      "worm_travel_deg": 0,
+      "wheel_travel_deg": 0.0,
+      "overlap_mm3": 3e-07,
+      "gap_mm": 0.0
+    },
+    {
+      "worm_travel_deg": 60,
+      "wheel_travel_deg": 1.0,
+      "overlap_mm3": 5.7e-06,
+      "gap_mm": 0.0
+    },
+    {
+      "worm_travel_deg": 120,
+      "wheel_travel_deg": 2.0,
+      "overlap_mm3": 8e-07,
+      "gap_mm": 0.0
+    },
+    {
+      "worm_travel_deg": 180,
+      "wheel_travel_deg": 3.0,
+      "overlap_mm3": 5e-06,
+      "gap_mm": 0.0
+    },
+    {
+      "worm_travel_deg": 240,
+      "wheel_travel_deg": 4.0,
+      "overlap_mm3": 1e-07,
+      "gap_mm": 0.0
+    },
+    {
+      "worm_travel_deg": 300,
+      "wheel_travel_deg": 5.0,
+      "overlap_mm3": 1.7e-06,
+      "gap_mm": 0.0
+    }
+  ]
+}

@@ -1,0 +1,254 @@
+{
+  "1": {
+    "name": "蜗轮",
+    "drawing_grade": "锡青铜",
+    "library": "Tin Bearing Bronze",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 210491.076,
+    "mass_g": 1747.076
+  },
+  "2": {
+    "name": "绝缘环",
+    "drawing_grade": "胶木",
+    "library": "PF",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 10272.807,
+    "mass_g": 14.382
+  },
+  "3": {
+    "name": "铜环",
+    "drawing_grade": "锡青铜",
+    "library": "Tin Bearing Bronze",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 30687.077,
+    "mass_g": 254.703
+  },
+  "4": {
+    "name": "圆螺母 M52×1.5",
+    "drawing_grade": "",
+    "library": "Plain Carbon Steel",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 30327.155,
+    "mass_g": 236.552
+  },
+  "5": {
+    "name": "止推垫",
+    "drawing_grade": "45",
+    "library": "1.0503 (C45)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 11535.928,
+    "mass_g": 89.98
+  },
+  "6": {
+    "name": "轴套",
+    "drawing_grade": "40Cr",
+    "library": "1.7035 (41Cr4)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 47325.269,
+    "mass_g": 369.137
+  },
+  "7": {
+    "name": "壳体",
+    "drawing_grade": "HT150",
+    "library": "0.6015 (EN-GJL-150)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 2600401.714,
+    "mass_g": 18852.912
+  },
+  "8": {
+    "name": "后法兰盘",
+    "drawing_grade": "HT150",
+    "library": "0.6015 (EN-GJL-150)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 295251.43,
+    "mass_g": 2140.573
+  },
+  "9": {
+    "name": "内六角螺钉 M8×35",
+    "drawing_grade": "",
+    "library": "Plain Carbon Steel",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 2685.02,
+    "mass_g": 20.943
+  },
+  "10": {
+    "name": "内六角螺钉 M8×25",
+    "drawing_grade": "",
+    "library": "Plain Carbon Steel",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 2182.365,
+    "mass_g": 17.022
+  },
+  "11": {
+    "name": "底座",
+    "drawing_grade": "HT150",
+    "library": "0.6015 (EN-GJL-150)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 2409589.087,
+    "mass_g": 17469.521
+  },
+  "12": {
+    "name": "蜗杆",
+    "drawing_grade": "45",
+    "library": "1.0503 (C45)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 73530.603,
+    "mass_g": 573.539
+  },
+  "13": {
+    "name": "偏心套",
+    "drawing_grade": "HT150",
+    "library": "0.6015 (EN-GJL-150)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 120204.497,
+    "mass_g": 871.483
+  },
+  "14": {
+    "name": "前法兰盘",
+    "drawing_grade": "HT150",
+    "library": "0.6015 (EN-GJL-150)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 340682.396,
+    "mass_g": 2469.947
+  },
+  "25": {
+    "name": "密封垫",
+    "drawing_grade": "毛毡",
+    "library": null,
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 1719.08,
+    "mass_g": null
+  },
+  "15": {
+    "name": "拨杆",
+    "drawing_grade": "HT150",
+    "library": "0.6015 (EN-GJL-150)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 35799.569,
+    "mass_g": 259.547
+  },
+  "16": {
+    "name": "圆螺母 M14×1.5",
+    "drawing_grade": "",
+    "library": "Plain Carbon Steel",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 3374.815,
+    "mass_g": 26.324
+  },
+  "17": {
+    "name": "捏手",
+    "drawing_grade": "45",
+    "library": "1.0503 (C45)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 3739.935,
+    "mass_g": 29.171
+  },
+  "18": {
+    "name": "插销",
+    "drawing_grade": "45",
+    "library": "1.0503 (C45)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 2855.683,
+    "mass_g": 22.274
+  },
+  "19": {
+    "name": "锁紧螺母",
+    "drawing_grade": "锡青铜",
+    "library": "Tin Bearing Bronze",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 11791.705,
+    "mass_g": 97.871
+  },
+  "20": {
+    "name": "齿轮",
+    "drawing_grade": "15",
+    "library": "AISI 1015 Steel, Cold Drawn (SS)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 84030.221,
+    "mass_g": 661.318
+  },
+  "21": {
+    "name": "隔垫",
+    "drawing_grade": "锡青铜",
+    "library": "Tin Bearing Bronze",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 19226.43,
+    "mass_g": 159.579
+  },
+  "22": {
+    "name": "衬套",
+    "drawing_grade": "锡青铜",
+    "library": "Tin Bearing Bronze",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 54396.563,
+    "mass_g": 451.491
+  },
+  "23": {
+    "name": "齿圈",
+    "drawing_grade": "15",
+    "library": "AISI 1015 Steel, Cold Drawn (SS)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 239686.255,
+    "mass_g": 1886.331
+  },
+  "24": {
+    "name": "密封垫盖",
+    "drawing_grade": "锡青铜",
+    "library": "Tin Bearing Bronze",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 10451.293,
+    "mass_g": 86.746
+  },
+  "26": {
+    "name": "锥套",
+    "drawing_grade": "40Cr",
+    "library": "1.7035 (41Cr4)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 440837.026,
+    "mass_g": 3438.529
+  },
+  "27": {
+    "name": "主轴",
+    "drawing_grade": "40Cr",
+    "library": "1.7035 (41Cr4)",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 619346.006,
+    "mass_g": 4830.899
+  },
+  "28": {
+    "name": "平键 8×32",
+    "drawing_grade": "",
+    "library": "Plain Carbon Steel",
+    "bodies": 1,
+    "feature_errors": [],
+    "volume_mm3": 1695.858,
+    "mass_g": 13.228
+  }
+}

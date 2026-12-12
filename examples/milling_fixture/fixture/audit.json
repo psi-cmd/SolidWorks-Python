@@ -1,0 +1,24 @@
+{
+  "2": {
+    "name": "定位销",
+    "extent_mm": [
+      100.0,
+      35.0,
+      35.0
+    ],
+    "volume_mm3": 73749.3619832222,
+    "bodies": 1,
+    "feature_errors": []
+  },
+  "3": {
+    "name": "压板",
+    "extent_mm": [
+      52.0,
+      95.0,
+      35.0
+    ],
+    "volume_mm3": 70342.64643423003,
+    "bodies": 1,
+    "feature_errors": []
+  }
+}
