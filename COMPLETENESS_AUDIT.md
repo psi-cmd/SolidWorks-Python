@@ -1054,6 +1054,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | D/A interfaces | From `examples/competition13/README.md`. (1) Materials: SetMaterialPropertyName2 with an empty database refuses '1.0503 (C45)' and '0.6015 (EN-GJL-150)' (only in 'SolidWorks DIN Materials'); `set_material` now passes the one database listing the name. Live: densities read back from mass properties 7800 / 7250 / 8300 kg/m3 for C45, EN-GJL-150, Tin Bearing Bronze; an unknown name still raises. (2) Images: a part behind a newer document saved as background only (lightest pixel 212/255); `export` of .jpg/.png/.bmp/.tif activates and redraws the document, then reactivates the previous one. Live: the block shows, the newer document is active afterwards. (3) Placement: AddComponent5 puts the bounding-box centre at the given point (a corner-origin block's origin at -20, -10, -5 mm for (0, 0, 0)); `add_component(anchor="origin")` moves it so the origin is there, unfixing and refixing the first component. Live: (0, 0, 0) and (100, 20, 0) mm exact, first fixed, default unchanged (80, 10, -5). The default stays the native centre: existing assemblies and tests rely on it. (4) drive: IMeasure folds plane angles into 0..90 deg (a pair at 100 deg reads 80), and an angle mate at that value flipped a phased gear pair; drive raised and left the parts moved. It now tries the supplement after restoring the transforms. Live, 2:3 gear pair at phases 30/100/160/200/250/320 deg: every 10 deg drive completes, driven / driving exactly -2/3, only the original mates remain (tests at 100 and 250). | Distance drivers with the same sign ambiguity (not seen). |
 
+### Batch 60 — sheet-scale frame (competition 13 regenerated)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| N02 frame / view_arrow | Regenerating the indexing head drawing on a 1:1.5 A1 sheet: the frame came out at two thirds of the sheet (the gearbox sheet was 1:1). Sheet-sketch coordinates are multiplied by the sheet scale; `frame` and `view_arrow` now divide by it (`_sheet_lines`). Live: on the 1:1.5 test sheet the frame's sketch span times the scale is the sheet width 0.42 m (0.28 m before); the regenerated A1 PDF has the frame at the sheet edge, 1:1.5 views unlabelled (sheet scale), auto-hatched sections, fasteners uncut. | Other sheet-sketch drawing (none in swpy besides these). |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),

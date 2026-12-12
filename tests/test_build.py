@@ -2719,7 +2719,8 @@ def test_drawing_assembly_section_balloons_sheet(r):
     are stored as ratios (the label shows 1:3, 1:1.5, not 0.333333:1). Balloons with
     own numbers are notes, not BOM balloons, one per part, in columns beside the view. A general
     table takes column widths, row height and FangSong for Chinese text; a title-block table merged
-    cells and a thick border. The GB frame is 25 / 10 mm in; a section view moves off its parent's
+    cells and a thick border. The GB frame is 25 / 10 mm in, and as wide as the sheet at 1:1.5 (the
+    sheet sketch scales its coordinates: drawn unscaled, the frame came out two thirds of the sheet); a section view moves off its parent's
     line; a view arrow carries its letter."""
     r(DRAWN_BLOCK + NEW_PART.format(name="spin") + """opened.append(spin)
 with spin.sketch(spin.planes.top) as s:
@@ -2774,6 +2775,9 @@ xs = [a.GetPosition()[0] for a in notes]
 t = sd.table([['序号', '名称'], ['1', 'dblk']], (.3, .1), widths=[.01, .03], row_height=.007, text_height=.0035)
 tab = [[t.GetColumnWidth(0), t.GetColumnWidth(1)], t.GetTextFormat().TypeFaceName, round(t.GetTextFormat().CharHeight, 6)]
 inner = sd.frame()
+segs = list(D._drawing(sd).GetFirstView().GetSketch().GetSketchSegments() or [])
+xs = [v for g in segs if g.GetType() == 0 for p in (g.GetStartPoint2(), g.GetEndPoint2()) for v in [p.X]]
+frame_span = (max(xs) - min(xs)) * sheet_scale[0] / sheet_scale[1]
 tb = sd.table([['名称', '', '比例'], ['', '', '1:1']], (.25, .06), widths=[.02, .02, .02], row_height=.01,
               merge=[(0, 0, 1, 1)], border='thick')
 merged = [tb.IsCellMerged(1, 1) if hasattr(tb, 'IsCellMerged') else None, tb.BorderLineWeight]
@@ -2797,6 +2801,7 @@ arrow = sd.view_arrow((.3, .2), 'B').GetText()
     widths, face, height = r("tab")
     assert widths == pytest.approx([.01, .03]) and face == "FangSong" and height == pytest.approx(.0035)
     assert r("inner") == pytest.approx([.025, .01, .41, .287])
+    assert r("frame_span") == pytest.approx(.42)       # the sheet sketch is at sheet scale (B60)
     assert r("merged")[1] == swconst_value(r, "swLineWeights_e.swLW_THICK") and r("merged")[0][0] is True   # (merged, first row, first column)
     assert r("moved") == pytest.approx([.33, .08]) and r("arrow") == "B"
 

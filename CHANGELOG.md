@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `frame` and `view_arrow` draw at true size on sheets not at 1:1: the sheet sketch multiplies its
+  coordinates by the sheet scale, and a 1:1.5 sheet got a frame two thirds of the sheet.
 - `set_material(name)` without a database uses the database that has the name: names from 'SolidWorks DIN
   Materials' such as '1.0503 (C45)' were refused by the native search.
 - Image exports (.jpg/.png/.bmp/.tif) bring the document to the front and redraw it first: a document

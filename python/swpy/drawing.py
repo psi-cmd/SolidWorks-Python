@@ -1219,16 +1219,25 @@ def frame(model, *, binding=0.025, margin=0.01, thick=0.0005, thin=0.00025):
     if binding + margin >= w or 2 * margin >= h:
         raise ValueError("the margins leave no room on the sheet")
     inner = (binding, margin, w - margin, h - margin)
-    sm, doc = model.doc.SketchManager, model.doc
+    doc = model.doc
     for (x0, y0, x1, y1), width in (((0.0, 0.0, w, h), thin), (inner, thick)):
         doc.ClearSelection2(True)
-        segs = [sm.CreateLine(a[0], a[1], 0, b[0], b[1], 0) for a, b in
-                (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0)))]
+        segs = _sheet_lines(model, (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)),
+                                    ((x0, y1), (x0, y0))))
         if any(s_ is None for s_ in segs):
             raise FeatureError("drawing the frame failed")
         _fix(doc, segs, width)
     doc.ClearSelection2(True)
     return inner
+
+
+def _sheet_lines(model, pairs):
+    """Lines in the sheet sketch between sheet positions (m). The sheet sketch is at sheet scale: a point
+    (x, y) is drawn at (x, y) x num/den, so a 1:1.5 sheet drew the frame at two thirds of its size."""
+    num, den = list(_drawing(model).GetCurrentSheet().GetProperties2())[2:4]
+    k = den / num
+    sm = model.doc.SketchManager
+    return [sm.CreateLine(a[0] * k, a[1] * k, 0, b[0] * k, b[1] * k, 0) for a, b in pairs]
 
 
 def _fix(doc, segments, width=None):
@@ -1257,10 +1266,8 @@ def view_arrow(model, at, label, *, direction=(0, -1), length=0.012, head=(0.003
     side = (-dy * head[1] / 2, dx * head[1] / 2)
     _activate(model)
     _sheet_mode(model)
-    sm = model.doc.SketchManager
     pts = [tail, (x, y), (base[0] + side[0], base[1] + side[1]), (base[0] - side[0], base[1] - side[1])]
-    segs = [sm.CreateLine(a[0], a[1], 0, b[0], b[1], 0) for a, b in
-            ((pts[0], pts[1]), (pts[1], pts[2]), (pts[2], pts[3]), (pts[3], pts[1]))]
+    segs = _sheet_lines(model, ((pts[0], pts[1]), (pts[1], pts[2]), (pts[2], pts[3]), (pts[3], pts[1])))
     if any(s_ is None for s_ in segs):
         raise FeatureError("drawing the view arrow failed")
     _fix(model.doc, segs, width)
