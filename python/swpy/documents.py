@@ -77,34 +77,99 @@ def open_doc(path, *, configuration=None, read_only=False):
     return model
 
 
-def import_file(path, *, interconnect=False):
+_STRUCTURES = {"assembly": _c.swImportNeutralAssemblyStructureMapping_e.swImportNeutralAssemblyStructureMapping_MultipleParts,
+               "part": _c.swImportNeutralAssemblyStructureMapping_e.swImportNeutralAssemblyStructureMapping_MultibodyPart}
+_IMPORT_UNITS = {"file": _c.swImportNeutralUnits_e.swImportNeutralUnits_ImportFileUnits,
+                 "template": _c.swImportNeutralUnits_e.swImportNeutralUnits_TemplateUnits}
+
+
+def import_file(path, *, interconnect=False, structure=None, units=None, heal=None):
     """Open a neutral CAD file (STEP, IGES, Parasolid, ACIS, ...) as a new, unsaved SOLIDWORKS
-    document; save it with model.save(path). interconnect=False (default) turns 3D Interconnect off
-    for the load, so the geometry becomes plain imported bodies (an 'Imported' feature, editable
-    with SOLIDWORKS tools); True keeps whatever the user preference does (with 3D Interconnect on,
-    a feature linked to the source file). The preference is restored afterwards.
-    Raises FileNotFoundError, ValueError for SOLIDWORKS documents (use open_doc), or FeatureError
-    with the native load errors."""
+    document; save a part with model.save(path), an assembly with save_imported. Every option is a
+    SOLIDWORKS import preference set for this load only and restored afterwards (None: leave the
+    user's preference):
+    interconnect: False (default) turns 3D Interconnect off, so the geometry becomes plain imported
+      bodies; True keeps the preference (with 3D Interconnect on, a feature linked to the file).
+    structure: 'assembly' (a multi-part file becomes an assembly with one part per body) or 'part'
+      (one multibody part).
+    units: the new document's unit system - 'file' (the file's units), 'template' (the default
+      template's), or a unit name from UNITS ('mm', ...) set after the import. The geometry is the
+      same either way.
+    heal: True/False turns SOLIDWORKS' check and repair on import and the automatic import
+      diagnostics on/off.
+    Raises FileNotFoundError, ValueError for SOLIDWORKS documents (use open_doc) or bad options, or
+    FeatureError with the native load errors."""
+    if structure is not None and structure not in _STRUCTURES:
+        raise ValueError(f"structure must be one of {tuple(_STRUCTURES)} or None")
+    if units is not None and units not in _IMPORT_UNITS and units not in UNITS:
+        raise ValueError(f"units must be one of {tuple(_IMPORT_UNITS) + tuple(UNITS)} or None")
+    if heal not in (None, True, False):
+        raise ValueError("heal must be True, False or None")
     path = os.path.abspath(path)            # LoadFile4 refuses forward slashes
     if os.path.splitext(path)[1].lower() in _TYPES:
         raise ValueError(f"{os.path.basename(path)} is a SOLIDWORKS document: use open_doc")
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
     sw = _sw()
-    toggle = _c.swUserPreferenceToggle_e.swMultiCAD_Enable3DInterconnect
-    before = sw.GetUserPreferenceToggle(toggle)
+    toggles, ints = _c.swUserPreferenceToggle_e, _c.swUserPreferenceIntegerValue_e
+    wanted = []                             # (get, set, key, value)
+    if not interconnect:
+        wanted.append(("toggle", toggles.swMultiCAD_Enable3DInterconnect, False))
+    if structure is not None:
+        wanted.append(("int", ints.swImportNeutralAssemblyStructureMapping, _STRUCTURES[structure]))
+    if units is not None:
+        wanted.append(("int", ints.swImportNeutralUnits, _IMPORT_UNITS.get(units, _IMPORT_UNITS["file"])))
+    if heal is not None:
+        wanted.append(("int", ints.swImportCheckAndRepair, int(heal)))
+        wanted.append(("toggle", toggles.swImportAutoRunImportDiagnostics, heal))
+    get = {"toggle": sw.GetUserPreferenceToggle, "int": sw.GetUserPreferenceIntegerValue}
+    put = {"toggle": sw.SetUserPreferenceToggle, "int": sw.SetUserPreferenceIntegerValue}
+    before = [(kind, key, get[kind](key)) for kind, key, _ in wanted]
     try:
-        if not interconnect and before:
-            sw.SetUserPreferenceToggle(toggle, False)
+        for kind, key, value in wanted:
+            put[kind](key, value)
         doc, errors = sw.LoadFile4(path, "r", None, 0)
     finally:
-        if sw.GetUserPreferenceToggle(toggle) != before:
-            sw.SetUserPreferenceToggle(toggle, before)
+        for kind, key, value in before:
+            if get[kind](key) != value:
+                put[kind](key, value)
     if doc is None:
         reasons = [k for k, v in _LOAD_ERRORS.items() if errors & v] or [str(errors)]
         raise FeatureError(f"import {os.path.basename(path)} failed: {', '.join(reasons)}")
     from swpy.model import Model
-    return Model(doc)
+    model = Model(doc)
+    if units in UNITS:
+        set_units(model, units)
+    return model
+
+
+def save_imported(model, path, *, folder=None):
+    """Save an imported document. An assembly's components only exist in memory after an import
+    (their paths point into the SOLIDWORKS installation), and saving the assembly alone leaves them
+    there: each one without a file on disk is saved first into `folder` (default: the assembly's
+    folder) under its own name, deepest first, then the assembly as `path`. A part is just saved.
+    Returns the paths written, the document's last."""
+    path = os.path.abspath(path)
+    folder = os.path.abspath(folder) if folder else os.path.dirname(path)
+    written = []
+    if "IAssemblyDoc" in model.doc.interfaces:
+        from swpy import assembly
+        from swpy.model import Model
+        pending, seen = [], set()
+        for comp in assembly.components(model, False):
+            doc = comp.GetModelDoc2()
+            if doc is None or os.path.isfile(comp.GetPathName()) or doc.GetTitle() in seen:
+                continue
+            seen.add(doc.GetTitle())
+            pending.append((comp.Name2.count("/"), "IAssemblyDoc" in doc.interfaces, comp, doc))
+        pending.sort(key=lambda item: (-item[0], item[1]))     # deepest first, parts before assemblies
+        os.makedirs(folder, exist_ok=True)
+        for _, is_assembly, comp, doc in pending:
+            name = os.path.splitext(os.path.basename(comp.GetPathName()) or doc.GetTitle())[0]
+            target = os.path.join(folder, name + (".SLDASM" if is_assembly else ".SLDPRT"))
+            written.append(Model(doc).save(target))
+    written.append(model.save(path))
+    return written
 
 
 _LIGHTING = [0.3, 0.8, 0.25, 0.45, 0.0, 0.0]   # ambient, diffuse, specular, shininess, transparency, emission
@@ -146,6 +211,98 @@ def set_color(model, rgb, *, component=None):
     if got is None or max(abs(g - v) for g, v in zip(got, rgb)) > 1 / 255 + 1e-9:   # channels are truncated to 8 bits
         raise FeatureError(f"colour {rgb} not taken (read back {got})")
     return got
+
+
+def _appearance_root():
+    from swpy.drawing import _install_dir
+    return os.path.join(_install_dir(_sw()), "data", "graphics", "Materials")
+
+
+def appearance_library(search=None):
+    """Appearances (.p2m) installed with SOLIDWORKS: [{'name': 'metal/brass/polished brass',
+    'path'}], filtered by a case-insensitive part of the name."""
+    root = _appearance_root()
+    out = []
+    for folder, _dirs, files in os.walk(root):
+        for file in files:
+            if file.lower().endswith(".p2m"):
+                full = os.path.join(folder, file)
+                name = os.path.splitext(os.path.relpath(full, root))[0].replace(os.sep, "/")
+                if search is None or search.lower() in name.lower():
+                    out.append({"name": name, "path": full})
+    return sorted(out, key=lambda item: item["name"].lower())
+
+
+def _appearance_file(appearance):
+    if appearance.lower().endswith(".p2m"):
+        if not os.path.isfile(appearance):
+            raise FileNotFoundError(appearance)
+        return os.path.abspath(appearance)
+    library = appearance_library()
+    key = appearance.lower().replace("\\", "/")
+    exact = [a for a in library if a["name"].lower() == key]
+    if not exact:
+        exact = [a for a in library if a["name"].lower().rsplit("/", 1)[-1] == key]
+    if len(exact) == 1:
+        return exact[0]["path"]
+    if exact:
+        raise ValueError(f"appearance {appearance!r} is ambiguous: {[a['name'] for a in exact]}")
+    close = _difflib.get_close_matches(key, [a["name"].lower().rsplit("/", 1)[-1] for a in library], 5)
+    raise ValueError(f"unknown appearance {appearance!r}" + (f"; similar: {close}" if close else ""))
+
+
+def set_appearance(model, appearance, *, on=None):
+    """Apply an appearance: a library name ('polished brass', or 'metal/brass/polished brass' when a
+    short name is ambiguous) or a .p2m path. on: None (the whole part), a component or its name (in
+    an assembly, the part file is untouched), or a body, face or feature. Returns the .p2m path."""
+    file = _appearance_file(appearance)
+    doc = model.doc
+    if on is None:
+        if "IPartDoc" not in doc.interfaces:
+            raise TypeError("an assembly appearance needs on= (a component or its name)")
+        on = doc
+    elif isinstance(on, str):
+        from swpy import assembly
+        found = assembly.component(model, on)
+        if found is None:
+            raise FeatureError(f"no component {on!r}")
+        on = found
+    ext = doc.Extension
+    material = ext.CreateRenderMaterial(file)
+    if material is None:
+        raise FeatureError(f"SOLIDWORKS cannot read the appearance {file}")
+    if not material.AddEntity(on):
+        raise FeatureError(f"the appearance cannot go on {on!r}")
+    state = _c.swDisplayStateOpts_e.swThisDisplayState
+    ok = ext.AddDisplayStateSpecificRenderMaterial(material, state, None)
+    if not (ok[0] if isinstance(ok, tuple) else ok):
+        raise FeatureError(f"adding the appearance {os.path.basename(file)} failed")
+    return file
+
+
+def appearances(model):
+    """Appearances applied in the active display state: [{'file', 'entities'}]."""
+    state = _c.swDisplayStateOpts_e.swThisDisplayState
+    return [{"file": m.FileName, "entities": m.GetEntitiesCount()}
+            for m in model.doc.Extension.GetRenderMaterials2(state, None) or []]
+
+
+_FAULTS = {v: k[2:] for k, v in _c.swFaultEntityErrorCode_e.items().items()}
+
+
+def check_bodies(model):
+    """Geometry check of the part's bodies (IBody2.Check3), e.g. after an import: a list of faults
+    [{'body', 'fault', 'entity'}], empty when every body is valid."""
+    faults = []
+    for body in model.bodies():
+        found = body.Check3
+        for i in range(found.Count if found is not None else 0):
+            code = found.ErrorCode(i)
+            entity = found.Entity(i)
+            kind = next((k for k in ("IFace2", "IEdge", "IVertex", "IBody2") if entity is not None
+                         and k in entity.interfaces), None)
+            faults.append({"body": body.Name, "fault": _FAULTS.get(code, str(code)), "entity": kind})
+    return faults
 
 
 def activate(model):

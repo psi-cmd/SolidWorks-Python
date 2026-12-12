@@ -645,11 +645,19 @@ class Model:
         return documents.open_doc(path, configuration=configuration, read_only=read_only)
 
     @classmethod
-    def import_file(cls, path, *, interconnect=False) -> "Model":
-        """Open a STEP/IGES/Parasolid/... file as a new unsaved document. interconnect=False makes
-        plain imported bodies (3D Interconnect off for the load, preference restored)."""
+    def import_file(cls, path, *, interconnect=False, structure=None, units=None, heal=None) -> "Model":
+        """Open a STEP/IGES/Parasolid/... file as a new unsaved document: plain imported bodies
+        (3D Interconnect off), structure 'assembly'/'part', units 'file'/'template'/'mm'..., heal
+        True/False; each a preference set for this load only."""
         from swpy import documents
-        return documents.import_file(path, interconnect=interconnect)
+        return documents.import_file(path, interconnect=interconnect, structure=structure, units=units,
+                                     heal=heal)
+
+    def save_imported(self, path, *, folder=None) -> list:
+        """Save an imported assembly with the components that only exist in memory (into folder,
+        default the assembly's), or an imported part. Returns the paths written."""
+        from swpy import documents
+        return documents.save_imported(self, path, folder=folder)
 
     def activate(self) -> "Model":
         """Make this document the active window."""
@@ -703,6 +711,28 @@ class Model:
         the stored colour (8-bit channels)."""
         from swpy import documents
         return documents.set_color(self, rgb, component=component)
+
+    def set_appearance(self, appearance, *, on=None) -> str:
+        """Apply a SOLIDWORKS appearance (library name such as 'polished brass', or a .p2m path) to
+        the part, or on= a component (name), body, face or feature. Returns the .p2m path."""
+        from swpy import documents
+        return documents.set_appearance(self, appearance, on=on)
+
+    def appearances(self) -> list:
+        """Applied appearances: [{'file', 'entities'}]."""
+        from swpy import documents
+        return documents.appearances(self)
+
+    @staticmethod
+    def appearance_library(search=None) -> list:
+        """Installed appearances: [{'name': 'metal/brass/polished brass', 'path'}]."""
+        from swpy import documents
+        return documents.appearance_library(search)
+
+    def check_bodies(self) -> list:
+        """Body geometry check (e.g. after an import): [{'body', 'fault', 'entity'}], empty if valid."""
+        from swpy import documents
+        return documents.check_bodies(self)
 
     @staticmethod
     def materials(database=None) -> list:

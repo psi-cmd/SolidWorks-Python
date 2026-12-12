@@ -7331,3 +7331,96 @@ def test_add_components_fixed_and_rejected(r):
       "except TypeError as e:\n    err = str(e)\n")
     assert r("[c.IsFixed() for c in fcs]") == [True, True]
     assert "not an assembly" in r("err")
+
+
+TWO_PART_STEP = """
+def ipart(name, w):
+    p = Model.new_part(units="mm")
+    with p.sketch(p.planes.front) as s:
+        s.rect((0, 0), w, w)
+    p.extrude(s, .01)
+    path = p.save(os.path.join(out, name + ".SLDPRT")); p.close()
+    return path
+ia = Model.new_assembly(units="mm")
+ia.add_components([(ipart("ipa", .02), (0, 0, 0)), (ipart("ipb", .03), (.1, 0, 0))])
+ia.save(os.path.join(out, "ipab.SLDASM"))
+two_step = ia.export(os.path.join(out, "ipab.step")); ia.close()
+I = swconst.swUserPreferenceIntegerValue_e; T = swconst.swUserPreferenceToggle_e
+def prefs():
+    return [sw.GetUserPreferenceIntegerValue(k) for k in (I.swImportNeutralAssemblyStructureMapping,
+            I.swImportNeutralUnits, I.swImportCheckAndRepair)] + [
+            sw.GetUserPreferenceToggle(k) for k in (T.swImportAutoRunImportDiagnostics,
+            T.swMultiCAD_Enable3DInterconnect)]
+"""
+
+
+def test_import_structure_and_save_imported(r):
+    """A two-part STEP: structure='assembly' gives an assembly whose components exist only in memory
+    (paths inside the SOLIDWORKS installation); save_imported writes them next to the assembly, which
+    reopens with them. structure='part' gives one part with two bodies. Preferences are unchanged."""
+    r(TWO_PART_STEP + "p0 = prefs()\n"
+      "ias = Model.import_file(two_step, structure='assembly')\nopened.append(ias)\n"
+      "tmp_paths = [c.GetPathName() for c in ias.components()]\n"
+      "dest = os.path.join(out, 'imported'); os.makedirs(dest, exist_ok=True)\n"
+      "written = ias.save_imported(os.path.join(dest, 'ipab_imp.SLDASM'))\n"
+      "ias.close(); opened.remove(ias)\n"
+      "back = Model.open(os.path.join(dest, 'ipab_imp.SLDASM'))\nopened.append(back)\n"
+      "back_paths = sorted(os.path.basename(c.GetPathName()) for c in back.components())\n"
+      "back_dirs = {os.path.dirname(c.GetPathName()) for c in back.components()}\n"
+      "imp = Model.import_file(two_step, structure='part')\nopened.append(imp)\n"
+      "p1 = prefs()\n")
+    assert r("any(not os.path.isfile(p) for p in tmp_paths)")
+    assert r("[os.path.basename(p) for p in written]") == ["ipa.SLDPRT", "ipb.SLDPRT", "ipab_imp.SLDASM"] \
+        or r("[os.path.basename(p) for p in written]") == ["ipb.SLDPRT", "ipa.SLDPRT", "ipab_imp.SLDASM"]
+    assert r("back_paths") == ["ipa.SLDPRT", "ipb.SLDPRT"]
+    assert r("back_dirs == {dest}")
+    assert r("('IPartDoc' in imp.doc.interfaces, len(imp.bodies()))") == [True, 2]
+    assert r("p0 == p1")
+
+
+def test_import_units_heal_and_body_check(r):
+    """units='file' keeps the STEP's millimetres, 'template' takes the default template's units, a
+    unit name sets that system; the volume is the same each time. heal=False imports with check and
+    repair off for the load only. check_bodies finds no fault on the imported block."""
+    r(TWO_PART_STEP + "p0 = prefs()\n"
+      "tpl_units = Model.new_part().units\n"
+      "got = {}\n"
+      "for u in ('file', 'template', 'cm'):\n"
+      "    m = Model.import_file(two_step, structure='part', units=u)\n"
+      "    got[u] = (m.units, round(m.mass['volume'] * 1e9, 6)); m.close(discard=True)\n"
+      "hm = Model.import_file(two_step, structure='part', heal=False)\nopened.append(hm)\n"
+      "faults = hm.check_bodies()\n"
+      "p1 = prefs()\n")
+    got = r("got")
+    assert got["file"][0] == "mm" and got["cm"][0] == "cm" and got["template"][0] == r("tpl_units")
+    assert got["file"][1] == got["template"][1] == got["cm"][1] == pytest.approx(13000.0)
+    assert r("faults") == []
+    assert r("p0 == p1")
+
+
+def test_appearance_from_library(r):
+    """'polished brass' resolves in the installed library; on a part it is the one applied appearance
+    and survives saving and reopening; on a component it leaves the part file without one. An
+    unknown name raises ValueError with similar names."""
+    r(OFFSET_BLOCK + "lib = Model.appearance_library('brass')\n"
+      "file = offb.set_appearance('polished brass')\n"
+      "applied = offb.appearances()\n"
+      "apath = offb.save(os.path.join(out, 'offb_app.SLDPRT')); offb.close(); opened.remove(offb)\n"
+      "again = Model.open(apath)\nopened.append(again)\n"
+      "reopened = again.appearances()\n"
+      "bare = Model.new_part()\nopened.append(bare)\n"
+      "with bare.sketch(bare.planes.front) as s:\n    s.rect((0, 0), .02, .02)\n"
+      "bare.extrude(s, .01)\nbpath = bare.save(os.path.join(out, 'offb_bare.SLDPRT'))\n"
+      "aa = Model.new_assembly()\nopened.append(aa)\n"
+      "(comp,) = aa.add_components([(bpath, (0, 0, 0))])\n"
+      "aa.set_appearance('metal/brass/polished brass', on=comp.Name2)\n"
+      "asm_apps = aa.appearances(); part_apps = bare.appearances()\n"
+      "try:\n    offb_err = None; aa.set_appearance('polished brasss', on=comp)\n"
+      "except ValueError as e:\n    offb_err = str(e)\n")
+    assert any(a["name"] == "metal/brass/polished brass" for a in r("lib"))
+    assert r("file").lower().endswith("polished brass.p2m")
+    assert [os.path.basename(a["file"]).lower() for a in r("applied")] == ["polished brass.p2m"]
+    assert [os.path.basename(a["file"]).lower() for a in r("reopened")] == ["polished brass.p2m"]
+    assert [os.path.basename(a["file"]).lower() for a in r("asm_apps")] == ["polished brass.p2m"]
+    assert r("part_apps") == []
+    assert "unknown appearance" in r("offb_err") and "polished brass" in r("offb_err")

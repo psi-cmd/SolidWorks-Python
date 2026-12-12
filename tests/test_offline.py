@@ -684,6 +684,9 @@ _U = Untouchable()
     lambda: __import__("swpy.assembly").assembly._rotation([2, 0, 0, 0, 1, 0, 0, 0, 1]),
     lambda: __import__("swpy.assembly").assembly._rotation([[1, 0, 0], [0, 1, 0], [0, 0, -1]]),   # mirror
     lambda: documents.import_file("x.SLDPRT"),
+    lambda: documents.import_file("x.step", structure="flat"),
+    lambda: documents.import_file("x.step", units="furlong"),
+    lambda: documents.import_file("x.step", heal="yes"),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])

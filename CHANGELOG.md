@@ -47,6 +47,12 @@ All notable changes to this project are documented here. The format follows
 - `add_components(items, *, fixed=False)`: many components in one `AddComponents3` call, each placed by
   its origin with an optional rotation, returned in order and checked; `fix(components, fixed=True)`
   fixes or floats components by object or name.
+- `import_file` options `structure` ('assembly' / 'part' for multi-part files), `units` ('file', 'template' or a
+  unit name) and `heal`, each a preference set for the load only; `save_imported(path)` saves an imported
+  assembly with the components that only existed in memory.
+- `set_appearance(appearance, *, on=None)`, `appearances()`, `appearance_library()`: SOLIDWORKS `.p2m`
+  appearances by library name or path on a part, component, body, face or feature.
+- `check_bodies()`: body geometry faults (`IBody2.Check3`), e.g. after an import.
 - `color()` / `set_color(rgb, *, component=None)`: part colour, or one component's in an assembly
   (SOLIDWORKS truncates each channel to 8 bits).
 - `add_component(..., anchor="origin")`: the component origin goes to `at` (SOLIDWORKS places the
