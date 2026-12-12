@@ -729,6 +729,8 @@ _U = Untouchable()
     lambda: __import__("swpy.assembly").assembly.add_mate_reference(_U, "r", _U, tertiary=_U),
     lambda: __import__("swpy.assembly").assembly.add_speedpak(_U, "mesh"),
     lambda: __import__("swpy.assembly").assembly.add_speedpak(_U, "geometry", 1.5),
+    lambda: __import__("swpy.featureworks").featureworks.recognize_features(_U, ["sweep"]),
+    lambda: __import__("swpy.featureworks").featureworks.recognize_features(_U, []),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])

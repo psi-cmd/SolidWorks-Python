@@ -2022,6 +2022,13 @@ class Model:
         from swpy import assembly
         assembly.show_exploded(self, shown, name)
 
+    def recognize_features(self, kinds=("extrude", "revolve", "holes", "fillets"), *, fix_sketches=False,
+                           allow_errors=False) -> list:
+        """FeatureWorks: rebuild an imported body as features; returns the new feature names."""
+        from swpy import featureworks
+        return featureworks.recognize_features(self, kinds, fix_sketches=fix_sketches,
+                                               allow_errors=allow_errors)
+
     def static_study(self, name="Static 1"):
         """A new SOLIDWORKS Simulation linear static study (swpy.simulation.Study): material, fix,
         force, pressure, gravity, mesh, run. The document must be saved."""

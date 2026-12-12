@@ -7869,3 +7869,36 @@ def test_speedpak_configurations(r):
     assert r("start") == ["Default", False]
     assert r("on") == ["Default_speedpak", True] and r("off") == ["Default", False]
 
+
+# -- Batch 74: FeatureWorks
+
+def test_featureworks_rebuilds_imported_bodies(r):
+    """A plate with a hole and a revolved ring go out as STEP and come back as dumb bodies;
+    FeatureWorks turns them into an extrusion and a revolve of the same volume, the imported body
+    feature gone."""
+    r("plate = Model.new_part(units='mm')\nopened.append(plate)\n"
+      "with plate.sketch(plate.planes.top) as s:\n    s.rect((0, 0), .05, .03)\n"
+      "plate.extrude(s, .01)\n"
+      "with plate.sketch(plate.planes.top) as s:\n    s.circle((.01, 0), .004)\n"
+      "plate.cut(s, .01, reverse=True)\n"
+      "plate.save(os.path.join(out, 'fw_plate.SLDPRT'))\n"
+      "plate_step = plate.export(os.path.join(out, 'fw_plate.step'))\n"
+      "ring = Model.new_part(units='mm')\nopened.append(ring)\n"
+      "yaxis = ring.reference_axis([ring.planes.front, ring.planes.right])\n"
+      "with ring.sketch(ring.planes.front) as s:\n"
+      "    s.rect((.015, .005), .01, .01)\n"
+      "ring.revolve(s, axis=yaxis)\n"
+      "ring.save(os.path.join(out, 'fw_ring.SLDPRT'))\n"
+      "ring_step = ring.export(os.path.join(out, 'fw_ring.step'))\n"
+      "ip = Model.import_file(plate_step)\nopened.append(ip)\nip.save(os.path.join(out, 'fw_plate_imp.SLDPRT'))\n"
+      "made_plate = ip.recognize_features(['extrude', 'holes'])\n"
+      "types_plate = [ip.doc.FeatureByName(n).GetTypeName2() for n in made_plate]\n"
+      "ir = Model.import_file(ring_step)\nopened.append(ir)\nir.save(os.path.join(out, 'fw_ring_imp.SLDPRT'))\n"
+      "made_ring = ir.recognize_features('revolve')\n"
+      "types_ring = [ir.doc.FeatureByName(n).GetTypeName2() for n in made_ring]\n"
+      "left = [f.GetTypeName2() for f in ip.doc.FeatureManager.GetFeatures(False)] + "
+      "[f.GetTypeName2() for f in ir.doc.FeatureManager.GetFeatures(False)]\n")
+    assert "Extrusion" in r("types_plate")
+    assert "Revolution" in r("types_ring") or "RevCut" in r("types_ring")
+    assert "BaseBody" not in r("left")
+

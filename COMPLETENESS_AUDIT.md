@@ -1162,6 +1162,14 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | SpeedPak | IConfigurationManager.AddSpeedPak2 (type 1 geometry / 2 graphics per the installed sldworksapi.chm - the 0 tried in B71 is invalid and crashed SOLIDWORKS; returns None even when it works, and activates the new configuration), IConfiguration.IsSpeedPak / GetParent, IComponent2.ReferencedConfiguration / IsSpeedPak. Live: a geometry SpeedPak 'Default_speedpak' under Default with Default kept active, a graphics one under a second configuration, both listed with their parents; in a top assembly the subassembly switched to its SpeedPak (IsSpeedPak true) and back. | IAssemblyDoc.CreateSpeedPak on selected subassemblies, SetSpeedPakToParent / UpdateSpeedPak, SpeedPak face / body picks. |
 
+### Batch 74 — FeatureWorks (Routing, PDM: not available here)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| FeatureWorks | GetAddInObject('FeatureWorks.FeatureWorksApp') (None at first: the add-in is not registered in SOLIDWORKS 2026, so LoadAddIn(install\\fworks\\fworks.dll), which returned 0 and made the object available), IFeatureWorksApp.RecognizeFeatureAutomatic (options per fworksapi.chm; needs the document active and nothing selected - a second call right after returned 0) and CreateFeatures (returned False with 0, True with fwAllowFailFeatureCreation on the same model; the wrapper uses the flags the caller asks for and checks the tree and volume either way). Live: a 50 x 30 x 10 mm plate with a hole and a revolved ring exported to STEP and imported; recognition rebuilt an Extrusion and a Revolution of the same volume and removed the BaseBody. | Interactive recognition (RecognizeFeatureInteractive with face selections), sheet-metal recognition tested live, SetAdvancedOptions / SetPerformanceOptions. |
+| Routing | not available: SOLIDWORKS 2026 here has the Routing interop library and API help but no Routing add-in (none registered, no add-in DLL), so nothing can be created. | Needs the Routing add-in installed. |
+| PDM | not available: the PDM client is installed, but no vault view is configured (no PDMWorks Enterprise databases in the registry), and the PDM API needs a vault and a login. | Needs a vault view and credentials from the user. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1174,9 +1182,8 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72 and SpeedPak B73 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
-Smart Fasteners (no API), Routing, PDM,
-FeatureWorks, dome and deform features, weld symbols, general and bend tables, draft /
+still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72, SpeedPak B73 and FeatureWorks B74 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
+Smart Fasteners (no API), Routing (add-in not installed), PDM (no vault), dome and deform features, weld symbols, general and bend tables, draft /
 zebra / undercut analysis, collision detection.
 
 ## 9. Execution order and acceptance
