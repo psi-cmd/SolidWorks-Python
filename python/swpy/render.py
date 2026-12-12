@@ -216,6 +216,37 @@ def lights(model):
 
 # ---------------------------------------------------------------- rendering
 
+def zebra(model, on=True, *, stripes=None, ratio=None, colors=None):
+    """Zebra stripes on the model view (on / off), with `stripes` (the stripe count, 1 or more),
+    `ratio` (the share of the light stripe, 0-1) and `colors` ((r, g, b), (r, g, b)) 0-1 for the
+    two stripes. Returns the settings read back: {'on', 'stripes', 'ratio', 'colors'}."""
+    if stripes is not None and not stripes >= 1:
+        raise ValueError("stripes must be at least 1")
+    if ratio is not None and not 0 < ratio < 1:
+        raise ValueError("ratio must be between 0 and 1")
+    if colors is not None:
+        if len(colors) != 2:
+            raise ValueError("colors are two (r, g, b) triples")
+        colors = [_rgb_int(c, "zebra colour") for c in colors]
+    doc = model.doc
+    size, share, c1, c2 = doc.GetZebraStripeData(0.0, 0.0, 0, 0)
+    if stripes is not None or ratio is not None or colors is not None:
+        size = float(stripes) if stripes is not None else size
+        share = float(ratio) if ratio is not None else share
+        c1, c2 = colors if colors is not None else (c1, c2)
+        doc.SetZebraStripeData(size, share, c1, c2)
+    view = doc.ActiveView
+    view.DisplayZebraStripes = bool(on)
+    doc.GraphicsRedraw2()
+    size, share, c1, c2 = doc.GetZebraStripeData(0.0, 0.0, 0, 0)
+    got = {"on": bool(view.DisplayZebraStripes), "stripes": size, "ratio": share,
+           "colors": (_rgb(c1), _rgb(c2))}
+    if got["on"] != bool(on) or (stripes is not None and abs(size - stripes) > 1e-9) or \
+            (ratio is not None and abs(share - ratio) > 1e-9):
+        raise FeatureError(f"zebra stripe settings read back {got}")
+    return got
+
+
 def _renderer():
     return _sw().GetRayTraceRenderer(1)              # swRayTraceRenderType_e.swPhotoView
 

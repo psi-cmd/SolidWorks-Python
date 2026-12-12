@@ -7967,3 +7967,59 @@ def test_bend_table_on_flat_pattern_view(r):
     assert rows[0][0] == "Tag" and [row[0] for row in rows[1:]] == ["A", "B"]
     assert all(row[2].startswith("90") and row[3] == "1" for row in rows[1:])
 
+
+# -- Batch 77: draft / undercut analysis, zebra stripes, collision detection
+
+def test_draft_undercut_and_zebra(r):
+    """A 40 x 20 x 20 block (pull +Y) with a 4 mm groove 5 mm deep across one side: faces facing up
+    have positive draft, down negative, vertical ones need draft; the groove's three faces are the
+    undercuts, the top is released upward, the bottom downward, the sides both ways. A cylinder
+    lying across the pull straddles. Zebra stripes switch on with 24 stripes, read back."""
+    r("dp = Model.new_part(units='mm')\nopened.append(dp)\n"
+      "with dp.sketch(dp.planes.top) as s:\n    s.rect((0, 0), .04, .02)\n"
+      "dp.extrude(s, .02)\n"
+      "with dp.sketch(dp.planes.right) as s:\n    s.rect((.01, .01), .01, .004)\n"
+      "dp.cut(s, .05, both=True)\ndp.save(os.path.join(out, 'draft_groove.SLDPRT'))\n"
+      "def key(f):\n"
+      "    b = f.GetBox(); n = list(f.Normal)\n"
+      "    return [round(x, 3) for x in n], [round(b[1], 4), round(b[4], 4)]\n"
+      "drafts = [(key(row['face']), row['kind']) for row in dp.draft_analysis((0, 1, 0))]\n"
+      "under = [(key(row['face']), row['kind']) for row in dp.undercut_analysis((0, 1, 0))]\n"
+      "zb = dp.zebra(stripes=24, ratio=.5, colors=((0, 0, 0), (1, 1, 1)))\n"
+      "zoff = dp.zebra(False)\n"
+      "cy = Model.new_part(units='mm')\nopened.append(cy)\n"
+      "with cy.sketch(cy.planes.right) as s:\n    s.circle((0, 0), .01)\n"
+      "cy.extrude(s, .03)\ncy.save(os.path.join(out, 'draft_cylinder.SLDPRT'))\n"
+      "cyl = sorted(row['kind'] for row in cy.draft_analysis((0, 1, 0)))\n")
+    drafts, under = r("drafts"), r("under")
+    assert len(drafts) == len(under) == 10
+    for ((n, _), kind) in drafts:
+        assert kind == ("positive" if n[1] > .5 else "negative" if n[1] < -.5 else "requires draft"), (n, kind)
+    groove = [k for (_, (y0, y1)), k in under if y0 >= .008 - 1e-6 and y1 <= .012 + 1e-6]
+    assert groove == ["undercut"] * 3
+    others = {(tuple(n), k) for (n, (y0, y1)), k in under if not (y0 >= .008 - 1e-6 and y1 <= .012 + 1e-6)}
+    assert all(k == ("up" if n[1] > .5 else "down" if n[1] < -.5 else "both") for n, k in others)
+    zb = r("zb")
+    assert zb["on"] and zb["stripes"] == 24 and zb["ratio"] == .5
+    assert zb["colors"] == [[0, 0, 0], [1, 1, 1]] or zb["colors"] == ((0, 0, 0), (1, 1, 1))
+    assert r("zoff")["on"] is False
+    assert r("cyl") == ["requires draft", "requires draft", "straddle"]
+
+
+def test_collision_detection_with_placed_copies(r):
+    """Two 20 mm cubes 50 mm apart: placed 20 mm apart they touch (a collision only when contact
+    counts), 10 mm apart they overlap; the cube itself stays where it was."""
+    r("cb = Model.new_part(units='mm')\nopened.append(cb)\n"
+      "with cb.sketch(cb.planes.top) as s:\n    s.rect((0, 0), .02, .02)\n"
+      "cb.extrude(s, .02)\ncpath = cb.save(os.path.join(out, 'collide_cube.SLDPRT'))\n"
+      "ca = Model.new_assembly()\nopened.append(ca)\n"
+      "c1 = ca.add_component(cpath)\nc2 = ca.add_component(cpath, at=(.05, 0, 0))\n"
+      "ca.save(os.path.join(out, 'collide.SLDASM'))\n"
+      "y, z = list(c2.Transform2.ArrayData)[10:12]\n"
+      "got = [ca.collides({c2: (x, y, z)}, contact=k) for x in (.05, .02, .01) for k in (False, True)]\n"
+      "by_name = ca.collides({c2.Name2: (.01, y, z)})\n"
+      "stayed = round(list(c2.Transform2.ArrayData)[9], 9)\n")
+    assert r("got") == [False, False, False, True, True, True]
+    assert r("by_name") is True
+    assert r("stayed") == .05
+

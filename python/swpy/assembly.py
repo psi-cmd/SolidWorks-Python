@@ -1003,6 +1003,74 @@ def interference(model, *, coincident=False):
     return sorted(found, key=lambda row: -row["volume"])
 
 
+def collides(model, moves, *, contact=False):
+    """Would the assembly collide with components moved to new places? `moves` maps components
+    (IComponent2 or names) to a position (x, y, z) in m - the component keeps its rotation - or a
+    16-number transform (rotation 3 x 3, translation, scale, 0, 0, 0, as IMathTransform.ArrayData).
+    The components do not move: SOLIDWORKS' collision detection checks the placed copies against
+    each other and against the rest. contact=True counts touching faces as a collision."""
+    if not moves:
+        raise ValueError("give at least one component to move")
+    placed = []
+    for comp, where in dict(moves).items():
+        where = [float(x) for x in where]
+        if len(where) not in (3, 16) or not all(math.isfinite(x) for x in where):
+            raise ValueError("a move is a position (x, y, z) or 16 transform numbers")
+        placed.append((comp, where))
+    from swpy.com import dispatch_array
+    from swpy import documents
+    asm = _assembly(model)
+    comps = list(asm.GetComponents(False) or [])
+    by_name = {c.Name2: c for c in comps}
+    resolved = []
+    for comp, where in placed:
+        c = by_name.get(comp) if isinstance(comp, str) else comp
+        if c is None:
+            raise ValueError(f"no component {comp!r} in the assembly")
+        if len(where) == 3:
+            data = list(c.Transform2.ArrayData)
+            data[9:12] = where
+            where = data
+        resolved.append((c, where))
+    moved = {c.Name2 for c, _ in resolved}
+    rest = [c for c in comps if c.Name2 not in moved and not c.IsSuppressed()]
+    sw = documents._sw()
+    mu = sw.GetMathUtility()
+    cdm = sw.GetCollisionDetectionManager()
+    if cdm.SetAssembly(model.doc) != 0:
+        raise FeatureError("collision detection is busy with another assembly")
+    groups = []
+    try:
+        for c, where in resolved:
+            g = cdm.CreateGroup()
+            groups.append(g)
+            if g.SetComponents(dispatch_array([c])) != 0:
+                raise FeatureError(f"cannot put {c.Name2} in a collision group")
+            # IMathTransform objects must go as a VT_DISPATCH array; a VARIANT array reads as a
+            # size mismatch. (ICollisionDetectionManager.GetCollisions brought SOLIDWORKS down.)
+            if g.ApplyTransforms(dispatch_array([mu.CreateTransform(where)])) != 0:
+                raise FeatureError(f"cannot place {c.Name2} for collision detection")
+        if rest:
+            g = cdm.CreateGroup()
+            groups.append(g)
+            if g.SetComponents(dispatch_array(rest)) != 0:
+                raise FeatureError("cannot group the other components")
+        if len(groups) < 2:
+            raise ValueError("collision detection needs two groups: move a component of an assembly "
+                             "with other components, or move two")
+        found = cdm.IsCollisionPresent(bool(contact))
+        if found < 0:
+            raise FeatureError("collision detection failed")
+        return found == 1
+    finally:
+        for g in groups:
+            try:
+                cdm.RemoveGroup(g)
+            except Exception:
+                pass
+        cdm.SetAssembly(None)
+
+
 def _component_faces(component):
     r = component.GetBodies3(_c.swBodyType_e.swSolidBody, None)
     bodies = r[0] if isinstance(r, tuple) else r

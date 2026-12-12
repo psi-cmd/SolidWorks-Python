@@ -167,3 +167,116 @@ def tooling_split(model, sketch, cavity_depth: float, core_depth: float, *,
                            " and, without interlock, does the parting surface reach past it?)",
                            what="tooling split")
     return feature
+
+
+# ------------------------------------------------------------------ draft and undercut analysis
+# SOLIDWORKS' Draft Analysis and Undercut Analysis tools have no working API (the legacy
+# IModelDoc2.MoldDraftAnalysis / IFeatureManager.MoldUndercutDetect2 return without colouring
+# anything), so both are computed here from the faces: oriented normals at tessellation samples,
+# and native ray casts along the pull direction.
+
+def _pull(direction):
+    d = tuple(float(x) for x in direction)
+    n = math.sqrt(sum(x * x for x in d))
+    if len(d) != 3 or not n or not all(math.isfinite(x) for x in d):
+        raise ValueError("the pull direction must be a nonzero XYZ vector")
+    return tuple(x / n for x in d)
+
+
+def _part_bodies(model):
+    if model.doc.GetType() != 1:          # swDocPART
+        raise ValueError("draft and undercut analysis work on a part")
+    bodies = list(model.doc.GetBodies2(0, True) or [])       # visible solid bodies
+    if not bodies:
+        raise FeatureError("the part has no solid body")
+    return bodies
+
+
+def _samples(face, limit):
+    """(point, outward unit normal) at up to `limit` points on the face: the tessellation triangle
+    centroids pulled onto the face, with the exact normal there."""
+    from swpy.geometry import face_normal
+    v = list(face.GetTessTriangles(True) or [])
+    tris = [v[k:k + 9] for k in range(0, len(v) - 8, 9)]
+    if len(tris) > limit:
+        tris = [tris[round(i * (len(tris) - 1) / (limit - 1))] for i in range(limit)]
+    out = []
+    for tri in tris:
+        c = [(tri[i] + tri[i + 3] + tri[i + 6]) / 3 for i in range(3)]
+        q = face.GetClosestPointOn(*c)
+        if q is None:
+            continue
+        p = tuple(q[:3])
+        try:
+            out.append((p, face_normal(face, p, tolerance=1e-7)))
+        except FeatureError:
+            continue
+    if not out:
+        raise FeatureError("could not sample a face of the part")
+    return out
+
+
+DRAFT_KINDS = ("positive", "negative", "requires draft", "straddle")
+
+
+def draft_analysis(model, pull=(0.0, 1.0, 0.0), angle=math.radians(1.0), *, samples=48):
+    """Draft of every face of a part against the `pull` direction (model space), at least `angle`
+    (rad) counting as drafted. One dict per face: face, kind ('positive' - the face leans toward
+    the pull, 'negative', 'requires draft' - within +-angle of parallel to the pull somewhere,
+    'straddle' - both positive and negative beyond the angle), min and max draft (rad; the draft at
+    a point is 90 deg minus the angle between the outward normal and the pull)."""
+    d = _pull(pull)
+    if not (0 <= angle < math.pi / 2):
+        raise ValueError("the draft angle must be in [0, 90 deg)")
+    if samples < 1:
+        raise ValueError("samples must be at least 1")
+    rows = []
+    for body in _part_bodies(model):
+        for face in body.GetFaces() or []:
+            drafts = [math.asin(max(-1.0, min(1.0, sum(a * b for a, b in zip(n, d)))))
+                      for _, n in _samples(face, samples)]
+            lo, hi = min(drafts), max(drafts)
+            if hi > angle and lo < -angle:
+                kind = "straddle"
+            elif lo >= angle:
+                kind = "positive"
+            elif hi <= -angle:
+                kind = "negative"
+            else:
+                kind = "requires draft"
+            rows.append({"face": face, "kind": kind, "min": lo, "max": hi})
+    return rows
+
+
+def undercut_analysis(model, pull=(0.0, 1.0, 0.0), *, samples=24, offset=1e-6):
+    """Which faces of a part a mold pulling along +-`pull` cannot release. From each face sample
+    (moved `offset` m off the face) a ray goes along +pull and one along -pull; a face is seen from
+    that side when none of its rays hits the part. One dict per face: face, up and down (the share
+    of the face's samples seen from +pull and from -pull), kind ('up' / 'down': seen whole from that
+    side only, 'both', or 'undercut': seen whole from neither side - it needs a side action)."""
+    from swpy.geometry import ray_intersections
+    d = _pull(pull)
+    if samples < 1 or offset <= 0:
+        raise ValueError("samples must be at least 1 and offset positive")
+    bodies = _part_bodies(model)
+    faces, starts = [], []
+    for body in bodies:
+        for face in body.GetFaces() or []:
+            pts = [tuple(p[i] + n[i] * offset for i in range(3)) for p, n in _samples(face, samples)]
+            faces.append((face, len(starts), len(starts) + len(pts)))
+            starts += pts
+    seen = {}
+    for sign in (1, -1):
+        v = tuple(sign * x for x in d)
+        hits = ray_intersections(model, bodies, starts, [v] * len(starts))
+        blocked = {h["ray_index"] for h in hits if h["distance"] > 0}
+        seen[sign] = [i not in blocked for i in range(len(starts))]
+    rows = []
+    for face, a, b in faces:
+        up = sum(seen[1][a:b]) / (b - a)
+        down = sum(seen[-1][a:b]) / (b - a)
+        kind = ("both" if up == 1 and down == 1 else "up" if up == 1 else "down" if down == 1
+                else "undercut")
+        rows.append({"face": face, "up": up, "down": down, "kind": kind})
+    return rows
+

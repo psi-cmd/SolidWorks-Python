@@ -1853,6 +1853,26 @@ class Model:
         return drawing.table(self, rows, at, template=template, widths=widths, row_height=row_height,
                              text_height=text_height, font=font, merge=merge, border=border)
 
+    def draft_analysis(self, pull=(0.0, 1.0, 0.0), angle=math.radians(1.0), *, samples=48) -> list:
+        """Part: per face draft kind and min / max draft against the pull direction."""
+        from swpy import mold
+        return mold.draft_analysis(self, pull, angle, samples=samples)
+
+    def undercut_analysis(self, pull=(0.0, 1.0, 0.0), *, samples=24, offset=1e-6) -> list:
+        """Part: per face, whether a mold pulling along +-pull releases it ('undercut' if not)."""
+        from swpy import mold
+        return mold.undercut_analysis(self, pull, samples=samples, offset=offset)
+
+    def zebra(self, on=True, *, stripes=None, ratio=None, colors=None) -> dict:
+        """Zebra stripes on / off with stripe count, ratio and colours; read back."""
+        from swpy import render
+        return render.zebra(self, on, stripes=stripes, ratio=ratio, colors=colors)
+
+    def collides(self, moves, *, contact=False) -> bool:
+        """Assembly: collision detection with components placed elsewhere (they do not move)."""
+        from swpy import assembly
+        return assembly.collides(self, moves, contact=contact)
+
     def weld_symbol(self, entity, symbol="FILL", left="", right="", *, contour="none", other_side=None,
                     field=None, all_around=False) -> "IWeldSymbol":
         """ISO weld symbol on an edge / face / sketch segment (part, assembly or drawing view)."""

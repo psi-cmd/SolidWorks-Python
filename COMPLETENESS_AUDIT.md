@@ -1182,6 +1182,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | weld symbols / tables | IModelDoc2.InsertWeldSymbol3 on a selected entity, IWeldSymbol.SetText / GetText (symbol names from sldworksapi.chm: BUTT ... FILL ... JSM), SetFieldWeld, SetPeripheral, GetContour; IModelDocExtension.InsertGeneralTableAnnotation for parts and assemblies (drawings keep InsertTableAnnotation2); IDrawingDoc.CreateFlatPatternViewFromModelView3, IView.InsertBendTable (the returned IBendTableAnnotation is the table: IView.GetTableAnnotations did not list it). Live: a fillet 5 / 100 convex weld symbol with a butt weld below, site flag up and all around on a block edge, read back; a 2 x 2 general table in a part; a plate with two edge flanges gets a bend table tagged A, B with 90 deg and inner radius 1, and the tags on the bends. | Weld symbols in drawings tested live (same call on a view edge), stagger and process text, GB / ANSI symbol sets, bend table styles / tag order, weld tables (IView.InsertWeldTable). |
 
+### Batch 77 — draft / undercut analysis, zebra stripes, collision detection
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| analysis / collisions | IModelDoc2.MoldDraftAnalysis and IFeatureManager.MoldUndercutDetect2 return without colouring a face (checked in an exported image), so draft and undercut are computed: exact oriented normals (geometry.face_normal) at tessellation samples, and IModelDocExtension.RayIntersections along +-pull; IModelDoc2.Get/SetZebraStripeData with IModelView.DisplayZebraStripes; ICollisionDetectionManager with one group per moved component and one for the rest, IMathTransform arrays passed as VT_DISPATCH (a VARIANT array reads as a size mismatch), IsCollisionPresent. ICollisionDetectionManager.GetCollisions crashed SOLIDWORKS and is not called. Live: a grooved block's ten faces classified by normal, the groove's three faces the only undercuts; a cylinder across the pull straddles; 24 zebra stripes read back; two cubes placed 50 / 20 / 10 mm apart give no collision / contact only / collision, and stay put. | Per-pair collision reports (GetCollisions), curvature display, draft colours on the faces, analysis of assemblies, ray sampling finer than the tessellation. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1194,9 +1200,8 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72, SpeedPak B73, FeatureWorks B74, dome B75 and weld symbols / tables B76 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
-Smart Fasteners (no API), Routing (add-in not installed), PDM (no vault), deform features (no API),  draft /
-zebra / undercut analysis, collision detection.
+still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72, SpeedPak B73, FeatureWorks B74, dome B75, weld symbols / tables B76 and analysis / collisions B77 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
+Smart Fasteners (no API), Routing (add-in not installed), PDM (no vault), deform features (no API).
 
 ## 9. Execution order and acceptance
 
