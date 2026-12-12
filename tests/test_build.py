@@ -7929,3 +7929,41 @@ def test_dome_spherical_cap_dent_and_box(r):
     assert r("[d1.GetTypeName2(), d2.GetTypeName2(), d3.GetTypeName2()]") == ["Dome"] * 3
     assert r("ytop") == pytest.approx(.015, abs=1e-6)
 
+
+# -- Batch 76: weld symbols, model general tables, bend tables
+
+def test_weld_symbol_and_general_table_in_a_part(r):
+    """A fillet weld symbol (5 / 100, convex) with a butt weld on the other side, site weld flag
+    up and all around, on a block edge; read back. A 2 x 3 general table in the part holds its
+    texts."""
+    r("wb = Model.new_part(units='mm')\nopened.append(wb)\n"
+      "with wb.sketch(wb.planes.top) as s:\n    s.rect((0, 0), .05, .03)\n"
+      "wb.extrude(s, .01)\nwb.save(os.path.join(out, 'weld_block.SLDPRT'))\n"
+      "edge = wb.edges[0]\n"
+      "w = wb.weld_symbol(edge, 'FILL', '5', '100', contour='convex', other_side=('BUTT', '3', ''),\n"
+      "                   field='up', all_around=True)\n"
+      "from swpy import drawing as D\nread = D.weld_symbol_text(w)\n"
+      "kinds = [a.GetType() for a in wb.doc.Extension.GetAnnotations()]\n"
+      "gt = wb.table([['Weld', 'Size'], ['W1', '5']], (0, 0))\n"
+      "cells = [[gt.get_Text(i, j) for j in range(gt.ColumnCount)] for i in range(gt.RowCount)]\n")
+    assert r("read") == {"arrow": ["FILL", "5", "100"], "other": ["BUTT", "3", ""], "field": "up",
+                         "all_around": True}
+    assert 8 in r("kinds")                  # swWeldSymbol annotation
+    assert r("cells") == [["Weld", "Size"], ["W1", "5"]]
+
+
+def test_bend_table_on_flat_pattern_view(r):
+    """A 2 mm plate with a 15 mm and a 10 mm edge flange: its flat pattern view gets a bend table
+    with two 90 degree bends of 1 mm inner radius, tagged A and B."""
+    r(SM_PLATE + "p.edge_flange(top_edge(), 15*mm)\n"
+      "bottom = next(e for e in p.edges if e.GetCurve().IsLine() and all(abs(q[1])<1e-9 and abs(q[2])<1e-9\n"
+      "              for q in (e.GetStartVertex().GetPoint(), e.GetEndVertex().GetPoint())))\n"
+      "p.edge_flange(bottom, 10*mm)\n"
+      "bpath = p.save(os.path.join(out, 'bend_table_plate.SLDPRT'))\n"
+      "bd = p.create_drawing('gb', views=None, units='mm')\nopened.append(bd)\n"
+      "fv = bd.flat_pattern_view(bpath, (.15, .15))\n"
+      "rows = bd.bend_table(fv, (.25, .25))\n")
+    rows = r("rows")
+    assert rows[0][0] == "Tag" and [row[0] for row in rows[1:]] == ["A", "B"]
+    assert all(row[2].startswith("90") and row[3] == "1" for row in rows[1:])
+

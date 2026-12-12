@@ -733,6 +733,11 @@ _U = Untouchable()
     lambda: __import__("swpy.featureworks").featureworks.recognize_features(_U, []),
     lambda: build.dome(_U, _U, 0),
     lambda: build.dome(_U, [], .005),
+    lambda: drawing.weld_symbol(_U, _U, "GLUE"),
+    lambda: drawing.weld_symbol(_U, _U, "FILL", contour="wavy"),
+    lambda: drawing.weld_symbol(_U, _U, "FILL", field="sideways"),
+    lambda: drawing.weld_symbol(_U, None),
+    lambda: drawing.bend_table(_U, _U, (0, 0), start=""),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])

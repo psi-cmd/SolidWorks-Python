@@ -1176,6 +1176,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | dome / deform | IModelDoc2.InsertDome (faces selected with mark 1; returns nothing, the new feature is found as the last 'Dome'), IDomeFeatureData2.Height / Elliptical readback. Live: a 5 mm dome on a 40 mm cylinder's top adds pi h (3a^2 + h^2) / 6 (rel 1e-4), a reversed one on the bottom removes the same, an elliptical dome on a 40 x 30 mm block top reaches 5 mm above it (body extreme point). Deform (point / curve-to-curve / surface push): the installed sldworksapi.chm has no deform method, data interface or feature definition, so it cannot be created by API. | Dome constraint sketch / point (ConstraintPointOrSketch), direction entity, editing an existing dome; flex (IFeatureManager.InsertFlexFeature) is separate and not wrapped. |
 
+### Batch 76 — weld symbols, general tables in models, bend tables
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| weld symbols / tables | IModelDoc2.InsertWeldSymbol3 on a selected entity, IWeldSymbol.SetText / GetText (symbol names from sldworksapi.chm: BUTT ... FILL ... JSM), SetFieldWeld, SetPeripheral, GetContour; IModelDocExtension.InsertGeneralTableAnnotation for parts and assemblies (drawings keep InsertTableAnnotation2); IDrawingDoc.CreateFlatPatternViewFromModelView3, IView.InsertBendTable (the returned IBendTableAnnotation is the table: IView.GetTableAnnotations did not list it). Live: a fillet 5 / 100 convex weld symbol with a butt weld below, site flag up and all around on a block edge, read back; a 2 x 2 general table in a part; a plate with two edge flanges gets a bend table tagged A, B with 90 deg and inner radius 1, and the tags on the bends. | Weld symbols in drawings tested live (same call on a view edge), stagger and process text, GB / ANSI symbol sets, bend table styles / tag order, weld tables (IView.InsertWeldTable). |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1188,8 +1194,8 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72, SpeedPak B73, FeatureWorks B74 and dome B75 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
-Smart Fasteners (no API), Routing (add-in not installed), PDM (no vault), deform features (no API), weld symbols, general and bend tables, draft /
+still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72, SpeedPak B73, FeatureWorks B74, dome B75 and weld symbols / tables B76 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
+Smart Fasteners (no API), Routing (add-in not installed), PDM (no vault), deform features (no API),  draft /
 zebra / undercut analysis, collision detection.
 
 ## 9. Execution order and acceptance

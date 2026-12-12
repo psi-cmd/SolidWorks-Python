@@ -1244,7 +1244,7 @@ _LINE_WEIGHTS = {"thin": _c.swLineWeights_e.swLW_THIN, "normal": _c.swLineWeight
 def table(model, rows, at, *, template="", widths=None, row_height=None, text_height=None, font=None,
           merge=(), border=None):
     """General table with `rows` (lists of texts; the first row is a row like the others), top-left at
-    sheet position `at`. widths: column widths (m), row_height (m), text_height (m); font: typeface
+    sheet position `at` - or, in a part or assembly, an annotation table at `at` (m). widths: column widths (m), row_height (m), text_height (m); font: typeface
     (default FangSong when a text has Chinese characters, as for `note`); merge: (first row, first
     column, last row, last column) cell ranges shown as one cell with the first cell's text; border:
     'thin', 'normal' or 'thick' outline (a title block's). Returns the ITableAnnotation."""
@@ -1261,9 +1261,14 @@ def table(model, rows, at, *, template="", widths=None, row_height=None, text_he
         raise ValueError(f"merge ranges are (row, column, last row, last column) inside {len(rows)} x {width}")
     if border is not None and border not in _LINE_WEIGHTS:
         raise ValueError(f"unknown border weight {border!r} (use {', '.join(_LINE_WEIGHTS)})")
-    _activate(model)
-    _sheet_mode(model)
-    t = _drawing(model).InsertTableAnnotation2(False, at[0], at[1], _TOP_LEFT, template or "", len(rows), width)
+    if model.doc.GetType() == 3:          # swDocDRAWING
+        _activate(model)
+        _sheet_mode(model)
+        t = _drawing(model).InsertTableAnnotation2(False, at[0], at[1], _TOP_LEFT, template or "", len(rows), width)
+    else:                                 # a part or assembly: an annotation table in the model
+        model.doc.ClearSelection2(True)
+        t = model.doc.Extension.InsertGeneralTableAnnotation(False, at[0], at[1], _TOP_LEFT, template or "",
+                                                             len(rows), width)
     if t is None:
         raise FeatureError("inserting the table failed")
     for i, row in enumerate(rows):
@@ -1290,6 +1295,119 @@ def table(model, rows, at, *, template="", widths=None, row_height=None, text_he
     if border is not None:
         t.BorderLineWeight = _LINE_WEIGHTS[border]
     return t
+
+
+WELD_SYMBOLS = ("BUTT", "BUSQ", "BUSV", "BUSB", "BUSVBR", "BUSBR", "BUSU", "BUSJ", "BACK", "FILL",
+                "PLUG", "SPOT", "SEAM", "SEAMC", "JSPT", "JSM")
+WELD_CONTOURS = {"none": 1, "flat": 2, "convex": 3, "concave": 4}
+_FIELD = {None: 1, "up": 2, "down": 3}
+
+
+def _weld_side(side, label):
+    if side is None:
+        return None
+    if isinstance(side, str):
+        side = (side,)
+    side = tuple(side) + ("", "", "none")[len(side) - 1:] if len(side) < 4 else tuple(side)
+    symbol, left, right, contour = side[:4]
+    if symbol not in WELD_SYMBOLS:
+        raise ValueError(f"{label} weld symbol must be one of {WELD_SYMBOLS}, got {symbol!r}")
+    if contour not in WELD_CONTOURS:
+        raise ValueError(f"{label} contour must be one of {sorted(WELD_CONTOURS)}")
+    return symbol, str(left), str(right), contour
+
+
+def weld_symbol(model, entity, symbol="FILL", left="", right="", *, contour="none", other_side=None,
+                field=None, all_around=False):
+    """ISO weld symbol attached to an edge, face or sketch segment (in a part, an assembly or a
+    drawing view): `symbol` from WELD_SYMBOLS (FILL fillet, BUTT square butt, BUSV single-V ...),
+    `left` (e.g. the throat '5') and `right` (e.g. the length '100') texts on the arrow side,
+    `contour` from WELD_CONTOURS; `other_side`: (symbol, left, right, contour) below the line;
+    `field`: None, 'up' or 'down' (site weld flag); `all_around`: the peripheral circle. Every
+    piece is read back. Returns the IWeldSymbol."""
+    arrow = _weld_side((symbol, left, right, contour), "arrow side")
+    other = _weld_side(other_side, "other side")
+    if field not in _FIELD:
+        raise ValueError("field must be None, 'up' or 'down'")
+    if entity is None:
+        raise ValueError("give the edge, face or sketch segment the weld symbol points at")
+    from swpy._interop import sldworks
+    doc = model.doc
+    doc.ClearSelection2(True)
+    if not entity.Select4(False, None):
+        raise FeatureError("cannot select the entity for the weld symbol")
+    try:
+        found = doc.InsertWeldSymbol3()
+    finally:
+        doc.ClearSelection2(True)
+    if found is None:
+        raise FeatureError("InsertWeldSymbol3 returned nothing")
+    weld = sldworks.IWeldSymbol(found)
+    for top, side in ((True, arrow), (False, other)):
+        if side is not None:
+            s, l_, r_, c = side
+            if not weld.SetText(top, l_, s, r_, "", WELD_CONTOURS[c]):
+                raise FeatureError(f"setting the {'arrow' if top else 'other'} side of the weld symbol failed")
+    weld.SetFieldWeld(_FIELD[field])
+    weld.SetPeripheral(bool(all_around))
+    doc.GraphicsRedraw2()
+    got = [weld.GetText(i) for i in range(1, 8)]
+    want = [arrow[1], arrow[0], arrow[2], ""] + ([other[1], other[0], other[2]] if other else got[4:7])
+    if got[:7] != want[:7]:
+        raise FeatureError(f"weld symbol texts read back {got[:7]}, not {want[:7]}")
+    if weld.GetFieldWeld() != _FIELD[field] or bool(weld.GetPeripheral()) != bool(all_around) or \
+            weld.GetContour(True) != WELD_CONTOURS[arrow[3]]:
+        raise FeatureError("weld symbol flags did not take")
+    return weld
+
+
+def weld_symbol_text(weld):
+    """{'arrow': (symbol, left, right), 'other': (...), 'field', 'all_around'} of an IWeldSymbol."""
+    g = [weld.GetText(i) for i in range(1, 9)]
+    field = {v: k for k, v in _FIELD.items()}.get(weld.GetFieldWeld())
+    return {"arrow": (g[1], g[0], g[2]), "other": (g[5], g[4], g[6]), "field": field,
+            "all_around": bool(weld.GetPeripheral())}
+
+
+def flat_pattern_view(model, part_path, at=(0.15, 0.15), *, config="", bend_lines=True):
+    """Flat pattern view of a sheet-metal part at sheet position `at` (m). Returns the IView."""
+    part_path = os.path.abspath(part_path)
+    if not os.path.isfile(part_path):
+        raise FileNotFoundError(part_path)
+    _activate(model)
+    view = _drawing(model).CreateFlatPatternViewFromModelView3(part_path, config, at[0], at[1], 0,
+                                                              not bend_lines, False)
+    if view is None or not view.IsFlatPatternView():
+        raise FeatureError(f"no flat pattern view of {os.path.basename(part_path)} (is it sheet metal?)")
+    return view
+
+
+def bend_table(model, view, at, *, start="A", template=None):
+    """Bend table of a flat pattern view, top-left at sheet position `at` (m); tags start at
+    `start` and are placed on the bends. template: a .sldbndtbt file (default SOLIDWORKS'
+    bendtable-standard). Returns the rows read back, header first ([['Tag', 'Direction', 'Angle',
+    'Inner Radius'], ['A', 'DOWN', '90°', '1'], ...])."""
+    if not isinstance(start, str) or not start:
+        raise ValueError("start must be a tag such as 'A' or '1'")
+    if template is None:
+        from swpy import documents
+        sw = documents._sw()
+        template = os.path.join(os.path.dirname(sw.GetExecutablePath() + os.sep), "lang", "english",
+                                "bendtable-standard.sldbndtbt")
+    if not os.path.isfile(template):
+        raise FileNotFoundError(template)
+    if not view.IsFlatPatternView():
+        raise ValueError(f"{view.Name} is not a flat pattern view (see flat_pattern_view)")
+    from swpy._interop import sldworks
+    _activate(model)
+    found = view.InsertBendTable(False, at[0], at[1], _TOP_LEFT, start, template)
+    if found is None:
+        raise FeatureError("InsertBendTable returned nothing (does the part have bends?)")
+    t = sldworks.ITableAnnotation(found)
+    rows = [[t.get_Text(i, j) for j in range(t.ColumnCount)] for i in range(t.RowCount)]
+    if len(rows) < 2 or rows[1][0] != start:
+        raise FeatureError(f"the bend table reads {rows}")
+    return rows
 
 
 def frame(model, *, binding=0.025, margin=0.01, thick=0.0005, thin=0.00025):

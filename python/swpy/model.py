@@ -1847,11 +1847,28 @@ class Model:
 
     def table(self, rows, at, *, template="", widths=None, row_height=None, text_height=None,
               font=None, merge=(), border=None) -> "ITableAnnotation":
-        """Drawing: general table of text rows, top-left at `at` (column widths, row and text heights in m;
-        merged cell ranges; outline weight)."""
+        """General table of text rows, top-left at `at` (a drawing sheet, or an annotation table in a
+        part or assembly); column widths, row and text heights in m; merged cell ranges; outline."""
         from swpy import drawing
         return drawing.table(self, rows, at, template=template, widths=widths, row_height=row_height,
                              text_height=text_height, font=font, merge=merge, border=border)
+
+    def weld_symbol(self, entity, symbol="FILL", left="", right="", *, contour="none", other_side=None,
+                    field=None, all_around=False) -> "IWeldSymbol":
+        """ISO weld symbol on an edge / face / sketch segment (part, assembly or drawing view)."""
+        from swpy import drawing
+        return drawing.weld_symbol(self, entity, symbol, left, right, contour=contour,
+                                   other_side=other_side, field=field, all_around=all_around)
+
+    def flat_pattern_view(self, part_path, at=(0.15, 0.15), *, config="", bend_lines=True) -> "IView":
+        """Drawing: flat pattern view of a sheet-metal part."""
+        from swpy import drawing
+        return drawing.flat_pattern_view(self, part_path, at, config=config, bend_lines=bend_lines)
+
+    def bend_table(self, view, at, *, start="A", template=None) -> list:
+        """Drawing: bend table of a flat pattern view; returns its rows."""
+        from swpy import drawing
+        return drawing.bend_table(self, view, at, start=start, template=template)
 
     def frame(self, *, binding=0.025, margin=0.01, thick=0.0005, thin=0.00025) -> tuple:
         """Drawing: sheet edge and border frame (GB margins), for a sheet without a sheet format."""
