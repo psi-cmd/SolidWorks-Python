@@ -1,6 +1,6 @@
 # SwPy high-level API completeness audit
 
-Started 2026-12-04 at rt20 / SOLIDWORKS 2026 SP4.1; current status refreshed 2026-12-05 at rt42.
+Started 2026-12-04 at rt20 / SOLIDWORKS 2026 SP4.1; current status refreshed 2026-12-12 after Batch 66 (rt55).
 Scope: existing modeling, geometric, document, assembly and drawing abstractions.
 Compare the implementation and actual installed Interop signatures, not the number
 of COM methods. The raw COM proxy remains accessible independently.
@@ -23,32 +23,34 @@ P1 = useful missing modes or validation; P2 = specialized or less common variant
 Status labels are independent of priority. A row may have both T and G.
 Evidence: actual source in python/swpy/{build,geometry,model,compat,assembly,drawing,props}.py,
 local Interop reflection, prior live probes, and tests/test_{build,compat,model,props,offline}.py.
-At rt42: 316 build instances, 54 offline; last full ordered run rt41 360/361 (batch 17).
+At rt55 / Batch 66: 798 build instances, 493 offline; last full ordered run rt41 360/361 (batch 17); since then only changed code is run per batch.
 V/T/G/B/R/D labels appear in the rt20 appendix rows; Current status uses plain
 status words. Test names omit the test_ prefix.
 
-## Current status (refreshed 2026-12-05, rt42)
+## Current status (refreshed 2026-12-12, after Batch 66)
 
 One row per audit item: where it stands now and what remains. Evidence is in the
 batch log (section 1); the original rt20 rows are kept unchanged in the appendix.
 Update this table when a batch changes an item, and the batch log with the evidence.
 
-Status: **partial** = worked in at least one batch, remaining list still open;
-**untouched** = no batch work since the rt20 snapshot (its basic V cases exist,
-parameter audit not done); **blocked** = native blocker documented, not exposed;
-**process** = suite-level item. No item is closed: every worked row still lists
-remaining modes. Priority (P0-P2) from the rt20 audit.
+Status: **done** = the planned modes are exposed and verified, the row lists only
+deliberate omissions and native refusals; **partial** = worked in at least one batch,
+remaining list still open; **untouched** = no batch work since the rt20 snapshot (its
+basic V cases exist, parameter audit not done); **blocked** = native blocker documented,
+not exposed; **process** = suite-level item. Priority (P0-P2) from the rt20 audit; rows
+added after rt20 (N, H, E, I, X) carry none.
 
-| Category | Items | Partial | Blocked | Untouched |
-| --- | ---: | ---: | ---: | ---: |
-| C correctness / protocol | 16 | 10 (+C16 process) | 2 | 3 |
-| S sketch | 14 | 5 | 0 | 9 |
-| F solid features | 16 | 12 | 0 | 4 |
-| U surfaces | 14 | 9 | 0 | 5 |
-| D reference / direct edit / sheet metal | 13 | 12 | 0 | 1 |
-| G temporary geometry | 17 | 13 | 0 | 4 |
-| M / A model, assembly, drawing | 11 | 10 | 0 | 1 |
-| **Total** | **101** | **71 (+1 process)** | **2** | **27** |
+| Category | Items | Done | Partial | Blocked | Untouched |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C correctness / protocol | 16 (1 process) | 3 | 12 | 0 | 0 |
+| S sketch | 14 | 7 | 3 | 0 | 4 |
+| F solid features | 16 | 10 | 5 | 0 | 1 |
+| U surfaces | 14 | 7 | 4 | 0 | 3 |
+| D reference / direct edit / sheet metal | 13 | 4 | 9 | 0 | 0 |
+| G temporary geometry | 17 | 3 | 10 | 0 | 4 |
+| M / A model, assembly, drawing | 17 | 5 | 11 | 0 | 1 |
+| N / H / E / I / X drawings, holes, diagnostics, delivery | 12 | 7 | 5 | 0 | 0 |
+| **Total** | **119** (1 process) | **46** | **59** | **0** | **13** |
 
 ### C — correctness and protocol
 
@@ -179,18 +181,35 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | M03 P1 | mass | partial | B9 | Selected-body path had native process exits; see batch 9 before extending. |
 | M04 P1 | dims/globals/rebuild/batch | partial | B10, B54 | Inactive-config read without activation done (B54; a native false 0 is checked by activation). Suppressed dimensions, failed rebuild, invalid values, equation rollback, scoped Add3 (returned -1, not exposed). |
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
-| M06 P1 | new/open/activate/close, units, material, delete_features | done | B42 | Per-body material (IBody2.SetMaterialProperty returned 1 and changed nothing in a first probe), assembly component materials, custom material databases. |
-| M07 P1 | configurations: derived, info, rename, description/comment/BOM part number, parameters; design tables | done | B48 | Linked (external) design tables, InsertFamilyTableOpen (returned False for every file tried), deleting table rows, configuration-specific properties beyond $PRP, display states. |
+| M06 P1 | new/open/activate/close, units, material, delete_features | done | B42, B59 | Material names found in the one database that lists them (B59). Left: per-body material (IBody2.SetMaterialProperty returned 1 and changed nothing in a first probe), assembly component materials, custom material databases. |
+| M07 P1 | configurations: derived, info, rename, description/comment/BOM part number, parameters; design tables | done | B48 | Linked (external) design tables, InsertFamilyTableOpen (returned False for every file tried), deleting table rows, configuration-specific properties beyond $PRP. Display states: row X02. |
 | F17 P1 | curve / sketch / table / fill patterns | partial | B51, R2, B55 | Circular, polygon and perforated fill layouts done (B55). Instance-count mode and seed cuts are ignored natively (not offered); non-face boundaries; curve second direction, skip lists, vary sketch. |
 | W01 P1 | weldments: structural members, trim, end caps, gussets, cut list | done | B50 | Fillet / cosmetic weld beads (no native result), custom profiles, sub-weld folders, end-cap chamfer and inward caps, polygon gussets. |
-| A01 P1 | components / mates / bom / interference | partial | B9, B23, B54 | Nested tree, lightweight/resolved/suppressed state, virtual components done (B54). Interference bodies not returned; lightweight is per referenced file and does not take while that file is open in a window; editing file-based components in place. |
-| A02 P1 | add_component | partial | B9, B31 | Constrained transforms, first fixed occurrence. The assembly is active again after insertion (B31). |
-| A03 P1 | mate / drive | partial | B11, B24, B31, B43 | Limits and LockRotation are held by the mate solver under `drive` (B31). Gear (B24), screw and rack-pinion (B31), width, slot, symmetric, hinge, linear coupler, universal joint, profile center, lock (B43) done. Cam: CreateMate and AddMate5 crash SOLIDWORKS (B43); path: no CreateMateData; hinge angle limits not exposed. Motion studies: A08 (B45). |
+| A01 P1 | components / mates / bom / interference | partial | B9, B23, B25, B26, B54, B64 | Nested tree, lightweight/resolved/suppressed state, virtual components done (B54); neighbours / contact facts (B25, B26); remove, replace, hide (B64, row X01). Interference bodies not returned; lightweight is per referenced file and does not take while that file is open in a window; editing file-based components in place. |
+| A02 P1 | add_component / add_components | partial | B9, B31, B59, B62, B64 | `anchor="origin"` (B59), batch insert with rotations, fixed, per-item configuration and box-centre anchor (B62, B64). The assembly is active again after insertion (B31). Left: constrained transforms, SmartMates on insertion. |
+| A03 P1 | mate / drive | partial | B11, B24, B31, B43 | Limits and LockRotation are held by the mate solver under `drive` (B31). Gear (B24), screw and rack-pinion (B31), width, slot, symmetric, hinge, linear coupler, universal joint, profile center, lock (B43) done. Cam: CreateMate and AddMate5 crash SOLIDWORKS (B43); path: no CreateMateData; hinge angle limits not exposed. drive tries the supplementary angle where IMeasure folds plane angles to 0..90 deg (B59). Motion studies: A08 (B45). |
 | A07 P1 | component patterns / mirror components | done | B43 | Curve-driven and chain patterns, opposite-hand mirrors (new files). |
 | A08 P1 | motion study: motors, gravity, forces/torques, springs, calculate, poses, end state, mate loads, results per step | done | B45, B46, B47 | Dampers, contact, step / harmonic / expression forces, AVI export. |
-| A04 P2 | create_drawing / add_view | partial | B10, B54 | First-angle layout verified; break, crop and broken-out section views (B54). Alternate-position and relative views, non-circular crop/broken-out profiles, format templates. |
+| A04 P2 | create_drawing / add_view | partial | B10, B28, B54, B58 | Templates by name and drawing units (B28); first-angle layout verified; break, crop and broken-out section views (B54); scale ratios such as 2:3 and (1, 1.5) (B58). Alternate-position and relative views, non-circular crop/broken-out profiles, format templates. |
 | A05 P2 | sheets / views | partial | B9 | View configuration change and sheet-format template untested. |
-| A06 P1 | save / export | partial | B9, B54 | STEP AP203/214 and STL binary/units/quality options, native warnings reported (B54). Page identity beyond count; STEP AP242 (setting accepted, file still AP203); IGES/Parasolid/DXF options. |
+| A06 P1 | save / export | partial | B9, B54, B59, B61, B66 | STEP AP203/214 and STL binary/units/quality options, native warnings reported (B54); images of a background document, without references, fitted (B59, B61); save(references=True) (B66). Page identity beyond count; STEP AP242 (setting accepted, file still AP203); IGES/Parasolid/DXF options. |
+
+### N, H, E, I, X — added after rt20 (drawings, holes, diagnostics, delivery)
+
+| ID | API | Status | Last | Remaining |
+| --- | --- | --- | --- | --- |
+| N01 | section / detail views, BOM table, balloons, notes, dimensions, centre marks | partial | B28, B56, B58 | Excluded components in sections, auto hatching, balloons in columns without crossings, own numbers as note balloons. Left: GB single-line metal hatch (per-component hatch not settable), BOM balloons with custom text (number kept natively), simplified gears. |
+| N02 | angular/chamfer dimensions, tolerances, surface finish, datums, geometric tolerances, tables, revisions, hole tables, projected/auxiliary views, frame, view arrows | partial | B49, B56, B60 | Frame and view arrows on scaled sheets (B60). Left: weld symbols, general/bend tables, sheet-format templates. |
+| N03 | view_edges, axis_line, to_sheet | done | B28, B61 | Section-view component copies (B61); native centre-line dimensions on scaled sheets stay wrong (axis_line instead). |
+| H01 | Hole Wizard tap / clearance / cbore / csink, cosmetic threads | done | B29 | Slots per type documented; pipe taps, slots, legacy holes not wrapped. |
+| H02 | Toolbox standard parts from the database | partial | B29 | No sizing API natively: parts are configured from the database tables. Left: standards other than the GB sets used. |
+| E01 | FeatureError with native reasons, zero-thickness contact, What's Wrong (`problems`) | done | B30 | Warnings of features that rebuild with a message but no error. |
+| A09 | design checks: neighbours, fits, held/captured/free, end play (`swpy.analysis`) | partial | B25, B26, B27 | Judgement on declared intent with thresholds; clearance verification returns nothing natively for some inputs. |
+| I01 | import_file (STEP/IGES/Parasolid...), structure, units, healing, check_bodies, save_imported (conflicts) | done | B62, B63, B66 | ImportDiagnosis crashes SOLIDWORKS (not wrapped); healing not seen on a defective file. |
+| I02 | pack_and_go, rename_component_file | partial | B66 | Drawings packed with their models; renaming updates only the open assembly (no Where Used); files under %TEMP% left out natively (raises). |
+| X01 | remove / replace / hide / show components | done | B64 | Replacing by a configuration chosen manually across differently named configurations. |
+| X02 | display states: list, activate, add, rename, delete; visibility per state | done | B64 | Display states of configurations other than the active one. |
+| X03 | colour, transparency, appearances (library .p2m), removal, per display state | done | B59, B62, B63, B65 | Decals; texture mapping / scale of appearances; other configurations' display states. |
 
 ### Separate capabilities (section 8) and documentation
 
@@ -198,13 +217,13 @@ remaining modes. Priority (P0-P2) from the rt20 audit.
 | --- | --- | --- |
 | Equation-driven sketch curves | partial (S02, B16) | Expression variants, editing, units. |
 | Ray intersections, solid containment | partial (B12) | Certified classifier, degeneracies, nonmanifold/curved cases. |
-| Simple hole | partial (B13) | Hole Wizard, countersink/counterbore, thread, multiple positions, scope, other face orientations. |
+| Simple hole | partial (B13) | Hole Wizard with countersink / counterbore / tap, several positions, cosmetic threads moved to row H01 (B29). Left for simple_hole: scope, other face orientations. |
 | Split body | partial (B14) | Multiple/nonplanar cutters, multibody, missed cutter, save/consume variants. |
 | Split line | partial (B15) | Silhouette/intersection variants, curved targets, failed/multiple profiles. |
 | Boundary Surface | partial (C02, B53) | Tangency, closed, edge chains (not applied or refused natively), more than one segment curve (native crash). |
-| Parametric projected curve | blocked (C03) | See C rows. |
+| Parametric projected curve | partial (C03, B57) | Current edges read via persistent seeds; see the C03 row. |
 | Conics, freeform surface, arbitrary trim loops, modeler sweep/loft/knit, face replacement, other fill pattern modes, mold tools | partial (B55) | Conic, replace face, freeform centre pull, circular/polygon/perforated fill, mold parting line to tooling split, trimmed sheets with holes, temporary loft/sweep done. Left: freeform points other than the centre (native placement unpredictable), fill instance-count mode and seed-cut sizes (ignored natively), interlock void (native), draft/undercut analysis. |
-| Advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (B28, B49), sheet metal (B44, B52) | partial | See their rows. |
+| Advanced assembly mates/patterns (B43; interference B23), drawing annotation/BOM (B28, B49), sheet metal (B44, B52) | partial | See rows A03, A07, N01-N03, D13. |
 | api-reference.md | done | Every public name documented; test_docs passes (22, 2026-12-06). |
 
 ## 1. Batch log (evidence)
@@ -1111,6 +1130,13 @@ solid containment, face replacement (B55), split body/line, Hole Wizard/advanced
 features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, drawing annotation/BOM
 (configuration management: B48). Native availability and valid call protocols
 must be established individually. Do not expand horizontally before P0 is addressed.
+
+Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
+still reaches them): Simulation studies (the `cosworks` library loads, nothing is wrapped),
+exploded views and drawing explode views, decals, PhotoView / cameras / scenes, SpeedPak,
+envelopes and flexible subassemblies, SmartMates and Smart Fasteners, Routing, PDM,
+FeatureWorks, dome and deform features, weld symbols, general and bend tables, draft /
+zebra / undercut analysis, collision detection.
 
 ## 9. Execution order and acceptance
 
