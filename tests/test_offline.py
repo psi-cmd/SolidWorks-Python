@@ -710,6 +710,10 @@ _U = Untouchable()
     lambda: __import__("swpy.simulation").simulation.Study(_U, _U).mesh(quality="fine"),
     lambda: __import__("swpy.simulation").simulation.Study(_U, _U).stress("vm"),
     lambda: __import__("swpy.simulation").simulation.Study(_U, _U).displacement("x"),
+    lambda: __import__("swpy.assembly").assembly.explode_step(_U, _U, .01, "w"),
+    lambda: __import__("swpy.assembly").assembly.explode_step(_U, _U, .01, "y", axis="xy"),
+    lambda: __import__("swpy.assembly").assembly.explode_step(_U, _U, -.01, "y"),
+    lambda: __import__("swpy.assembly").assembly.explode_step(_U, _U, 0, "y"),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])

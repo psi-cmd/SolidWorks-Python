@@ -1126,6 +1126,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | S01 simulation | `swpy.simulation` over the cosworks API. Add-in: GetAddInObject('SldWorks.Simulation'), LoadAddIn(install\Simulation\cosworks.dll) only when it has none (LoadAddIn on the loaded add-in returned -1 and left no object). CreateNewStudy3 static/solid, ICWSolidBody.SetLibraryMaterial2, AddRestraint fixed, AddForce3, AddPressure, AddGravity, CreateMesh (m), RunAnalysis, GetMinMaxStress / GetMinMaxDisplacement, GetReactionForcesAndMoments (9 values per node, summed). Native traps: AddForce3 returned a force and error 0 but stored no components (all flags False): the solver then reported 'no loads' in a modal dialog and the run sat at 18 % for minutes; components are now set in ForceBeginEdit / SetForceComponentValues2 and read back. Components on a plane reference are (in-plane 1, in-plane 2, normal); for the Top Plane that is (X, -Z, Y). A new study's Mesh.NodeCount reported an earlier study's mesh (RunAnalysis: MeshNotFound), so meshing is tracked per study. A study made before the part had a material keeps none (RunAnalysis error 19): run() checks. Live: cantilever 100 x 10 x 10 mm Alloy Steel, 100 N: tip -0.1907 mm (FL3/3EI 0.1905), reaction (0, 100, 0); (30, 0, 40) N: +Z 0.0763 mm, reaction (-30, 0, -40); 1 MPa on the top face 1000 N; gravity = weight; normal 100 N axial; refusals without fixture / load. Solve 2 s. | Frequency, buckling, thermal, nonlinear, fatigue, drop test studies; contacts and connectors in assemblies; shells and beams; mesh controls; plots and reports; remote loads, bearing loads. |
 
+### Batch 68 — exploded views
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| A exploded views | IAssemblyDoc.CreateExplodedView (it starts with an empty step: distance 0, every component - removed), GetExplodedViewNames2, ShowExploded2, IConfiguration.AddExplodeStep2 / GetExplodeStep / DeleteExplodeStep, IExplodeStep readback, IView.ShowExploded. Native traps: components selected with mark 0 gave NoComponents (3), mark 1 works; the rotation axis index is not the direction index (0 turns about z, 1 about x, 2 about y). Live: 50 mm along y and 30 mm along -x measured by box centres, 90 deg about x (a 10 x 10 x 30 block's box becomes 10 x 30 x 10, transform rows checked), list, delete, collapse back to the original boxes, drawing view exploded and collapsed. | Radial steps (need an axis selection), directions along edges / faces, sub-assembly steps, explode lines, part (multibody) exploded views, animation. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1138,8 +1144,7 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them): Simulation studies (the `cosworks` library loads, nothing is wrapped),
-exploded views and drawing explode views, decals, PhotoView / cameras / scenes, SpeedPak,
+still reaches them; Simulation static studies B67 and exploded views B68 since): decals, PhotoView / cameras / scenes, SpeedPak,
 envelopes and flexible subassemblies, SmartMates and Smart Fasteners, Routing, PDM,
 FeatureWorks, dome and deform features, weld symbols, general and bend tables, draft /
 zebra / undercut analysis, collision detection.

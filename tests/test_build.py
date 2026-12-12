@@ -7660,3 +7660,33 @@ def test_static_study_pressure_gravity_normal_and_refusals(r):
     assert r("n") == pytest.approx([100, 0, 0], abs=.5)
     errs = r("errs")
     assert "no fixture" in errs[0] and "no load" in errs[1]
+
+
+# -- Batch 68: exploded views
+
+def test_explode_steps_views_and_drawing(r):
+    """explode_step moves components along an assembly axis (checked inside by box centres) or
+    turns them: the 10 x 10 x 30 mm block turned 90 deg about x lies along y. Steps are listed and
+    deleted; collapsing puts components back; a drawing view of the assembly shows exploded."""
+    r(LIFE_PARTS + "e1, e2 = la.add_components([(lb, (0, 0, 0)), (lc, (.1, 0, 0))])\n"
+      "home = [list(c.GetBox(False, False)) for c in (e1, e2)]\n"
+      "s1 = la.explode_step(e2, .05, 'y')\n"
+      "s2 = la.explode_step(e1.Name2, .03, '-x')\n"
+      "s3 = la.explode_step(e2, angle=90, axis='x')\n"
+      "b = list(e2.GetBox(False, False))\nturned = [round((b[i + 3] - b[i]) * 1000, 3) for i in range(3)]\n"
+      "views = la.exploded_views()\nsteps = la.explode_steps()\n"
+      "la.delete_explode_step(s3['name'])\nleft = [s['name'] for s in la.explode_steps()]\n"
+      "la.show_exploded(False)\nback = [list(c.GetBox(False, False)) for c in (e1, e2)]\n"
+      "la.save(os.path.join(out, 'exploded.SLDASM'))\n"
+      "dr = la.create_drawing(views=None)\nopened.append(dr)\n"
+      "v = dr.add_view(la.doc.GetPathName(), '*Isometric', (.15, .1))\n"
+      "dr.show_exploded(view=v)\nview_exploded = v.IsExploded()\n"
+      "dr.show_exploded(False, view=v)\nview_back = v.IsExploded()\n")
+    assert r("[s1['distance'], s1['direction'], s1['reverse']]") == [pytest.approx(.05), 1, False]
+    assert r("[s2['distance'], s2['direction'], s2['reverse']]") == [pytest.approx(.03), 0, True]
+    assert r("[s3['angle'], s3['axis']]") == [pytest.approx(90), 'x']
+    assert r("turned") == [10, 30, 10]
+    assert len(r("views")) == 1 and len(r("steps")) == 3
+    assert r("left") == [r("s1['name']"), r("s2['name']")]
+    assert r("[v for b in back for v in b]") == pytest.approx([v for b in r("home") for v in b], abs=1e-9)
+    assert r("(view_exploded, view_back)") == [True, False]

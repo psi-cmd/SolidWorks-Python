@@ -309,6 +309,162 @@ def replace_component(model, component, path, *, all_instances=False, config="",
     return new
 
 
+EXPLODE_AXES = {"x": 0, "y": 1, "z": 2}
+# AddExplodeStep2's rotation axis index is ordered differently (seen live: 0 turned about z,
+# 1 about x, 2 about y; positive angles right-handed)
+_ROTATION_AXES = {"x": 1, "y": 2, "z": 0}
+
+
+def _axis(text, label):
+    """'x', '-y' ... -> (index, reversed)."""
+    if not isinstance(text, str) or text.lstrip("+-").lower() not in EXPLODE_AXES or len(text.lstrip("+-")) != 1:
+        raise ValueError(f"{label} must be 'x', 'y', 'z' or with '-' ('-z'), got {text!r}")
+    return EXPLODE_AXES[text.lstrip("+-").lower()], text.startswith("-")
+
+
+def _explode_config(model):
+    _assembly(model)
+    return model.doc.GetActiveConfiguration()
+
+
+def exploded_views(model):
+    """Names of the exploded views of the active configuration."""
+    cfg = _explode_config(model)
+    return list(model.doc.GetExplodedViewNames2(cfg.Name) or [])
+
+
+def add_exploded_view(model):
+    """Create an exploded view in the active configuration and return its name. SOLIDWORKS starts
+    it with an empty step (distance 0, every component), which is removed."""
+    before = set(exploded_views(model))
+    if not model.doc.CreateExplodedView():
+        raise FeatureError("creating an exploded view failed")
+    new = [n for n in exploded_views(model) if n not in before]
+    if len(new) != 1:
+        raise FeatureError(f"no new exploded view (views: {exploded_views(model)})")
+    cfg = _explode_config(model)
+    for step in [cfg.GetExplodeStep(i) for i in range(cfg.GetNumberOfExplodeSteps())]:
+        if step is not None and abs(step.ExplodeDistance) < 1e-12 and abs(step.RotationAngle) < 1e-12:
+            cfg.DeleteExplodeStep(step.Name)
+    return new[0]
+
+
+def show_exploded(model, shown=True, name=None):
+    """Show (or collapse) an exploded view, default the active configuration's first."""
+    views = exploded_views(model)
+    if not views:
+        raise FeatureError("the active configuration has no exploded view")
+    name = name or views[0]
+    if name not in views:
+        raise ValueError(f"no exploded view {name!r}; views: {views}")
+    model.doc.ShowExploded2(bool(shown), name)
+    if bool(model.doc.IsExploded()) != bool(shown):
+        raise FeatureError(f"{'showing' if shown else 'collapsing'} {name!r} failed")
+
+
+def _step_info(step):
+    index = step.GetExplodeDirection(0)
+    index = index[-1] if isinstance(index, tuple) else None
+    rot = step.GetRotationAxis(0)
+    rot = rot[-1] if isinstance(rot, tuple) else None
+    rot = {v: k for k, v in _ROTATION_AXES.items()}.get(rot, rot)
+    return {"name": step.Name, "components": [c.Name2 for c in (step.GetComponents() or [])],
+            "distance": step.ExplodeDistance, "direction": index, "reverse": bool(step.ReverseTranslationDirection),
+            "angle": math.degrees(step.RotationAngle), "axis": rot,
+            "type": {0: "translate", 1: "radial", 2: "subassembly"}.get(step.ExplodeStepType, step.ExplodeStepType)}
+
+
+def explode_steps(model):
+    """Steps of the active configuration's exploded view: [{'name', 'components', 'distance' (m),
+    'direction' (0 x, 1 y, 2 z), 'reverse', 'angle' (deg), 'axis' ('x', 'y', 'z'), 'type'}]."""
+    cfg = _explode_config(model)
+    return [_step_info(cfg.GetExplodeStep(i)) for i in range(cfg.GetNumberOfExplodeSteps())]
+
+
+def delete_explode_step(model, name):
+    names = [s["name"] for s in explode_steps(model)]
+    if name not in names:
+        raise ValueError(f"no explode step {name!r}; steps: {names}")
+    if not _explode_config(model).DeleteExplodeStep(name):
+        raise FeatureError(f"deleting explode step {name!r} failed")
+
+
+def _centres(found):
+    out = []
+    for comp in found:
+        b = list(comp.GetBox(False, False))
+        out.append([(b[i] + b[i + 3]) / 2 for i in range(3)])
+    return out
+
+
+def explode_step(model, components, distance=0.0, direction="y", *, angle=0.0, axis="z",
+                 about_origin=False):
+    """Add an explode step moving components (objects, names or a list) `distance` m along an
+    assembly axis ('x', 'y', 'z', '-x' ...), and/or turning them `angle` degrees about `axis`
+    (about each component's origin with about_origin=True, else about the group's centre).
+    Creates an exploded view first when the configuration has none. The view is left shown
+    exploded. Returns the step as explode_steps() describes it; a translation is checked by
+    measuring the components' box centres before and after."""
+    index, reverse = _axis(direction, "direction")
+    rot_name = axis.lstrip("+-").lower() if isinstance(axis, str) else axis
+    _, rot_reverse = _axis(axis, "axis")
+    rot_index = _ROTATION_AXES[rot_name]
+    distance, angle = float(distance), float(angle)
+    if distance < 0:
+        raise ValueError("distance must be >= 0 (reverse with direction='-y')")
+    if distance == 0 and angle == 0:
+        raise ValueError("an explode step needs a distance or an angle")
+    found = _components(model, components)
+    if not exploded_views(model):
+        add_exploded_view(model)
+    show_exploded(model, True)
+    before = _centres(found)
+    turns = [list(c.Transform2.ArrayData)[:9] for c in found]
+    doc = model.doc
+    cfg = _explode_config(model)
+    count = cfg.GetNumberOfExplodeSteps()
+    doc.ClearSelection2(True)
+    data = doc.SelectionManager.CreateSelectData()
+    data.Mark = 1                                    # mark 0 gave NoComponents
+    for i, comp in enumerate(found):
+        if not comp.Select4(i > 0, data, False):
+            doc.ClearSelection2(True)
+            raise FeatureError(f"cannot select {comp.Name2}")
+    try:
+        got = cfg.AddExplodeStep2(distance, index, reverse, math.radians(angle), rot_index, rot_reverse,
+                                  bool(about_origin), False, 0)
+    finally:
+        doc.ClearSelection2(True)
+    step, code = got if isinstance(got, tuple) else (got, 0)
+    if step is None or code or cfg.GetNumberOfExplodeSteps() != count + 1:
+        raise FeatureError(f"explode step failed ({_c.swCreateExplodeStepError_e.name(code) or code})")
+    info = _step_info(step)
+    if (abs(info["distance"] - distance) > 1e-9 or abs(info["angle"] - angle) > 1e-6
+            or sorted(info["components"]) != sorted(c.Name2 for c in found)):
+        raise FeatureError(f"explode step stored {info}")
+    doc.EditRebuild3()
+    if angle == 0:
+        shift = [0.0, 0.0, 0.0]
+        shift[index] = -distance if reverse else distance
+        moved = [[a - b for a, b in zip(after, start)] for after, start in zip(_centres(found), before)]
+        wrong = [m for m in moved if max(abs(a - s) for a, s in zip(m, shift)) > 1e-7]
+        if wrong:
+            raise FeatureError(f"components moved {wrong}, not {shift}")
+    else:      # each component axis (a Transform2 row) turned by the step's rotation
+        a = math.radians(-angle if rot_reverse else angle)
+        c, s = math.cos(a), math.sin(a)
+        i, j = [(1, 2), (2, 0), (0, 1)][EXPLODE_AXES[rot_name]]
+        for comp, old in zip(found, turns):
+            new = list(comp.Transform2.ArrayData)[:9]
+            for row in range(3):
+                v = old[3 * row:3 * row + 3]
+                want = list(v)
+                want[i], want[j] = c * v[i] - s * v[j], s * v[i] + c * v[j]
+                if max(abs(x - y) for x, y in zip(new[3 * row:3 * row + 3], want)) > 1e-7:
+                    raise FeatureError(f"{comp.Name2} turned to {new}, not {angle} deg about {rot_name}")
+    return info
+
+
 def rename_component_file(model, component, name, *, save=True):
     """Rename the file of a component (object or name) in its own folder, e.g. 'bracket_v2' (an
     extension is kept), and update this assembly's reference. The rename happens when the assembly

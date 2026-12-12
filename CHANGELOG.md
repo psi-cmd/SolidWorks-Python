@@ -42,6 +42,8 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- Exploded views: `add_exploded_view`, `explode_step` (move along an axis, turn about one), `explode_steps`,
+  `delete_explode_step`, `show_exploded` (assembly or drawing view).
 - `swpy.simulation` / `Model.static_study`: SOLIDWORKS Simulation linear static studies (material, fixed
   faces, forces, pressure, gravity, mesh, run; stress, displacement, reactions, safety factor).
 - `pack_and_go` (prefix, suffix, flatten, drawings; refuses to pack part of the set when SOLIDWORKS skips files

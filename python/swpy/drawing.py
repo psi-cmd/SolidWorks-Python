@@ -754,6 +754,16 @@ def dimension_value(display_dimension):
     return display_dimension.GetDimension2(0).SystemValue
 
 
+def show_exploded(view, shown=True):
+    """Show an assembly drawing view exploded (the model configuration's exploded view) or
+    collapsed."""
+    view.ShowExploded(bool(shown))
+    if bool(view.IsExploded()) != bool(shown):
+        raise FeatureError(f"the view {view.Name} did not {'explode' if shown else 'collapse'} "
+                           "(does its configuration have an exploded view?)")
+    return view
+
+
 def view_edges(view, component=None):
     """Edges visible in a drawing view, as an `Edges` query. In an assembly view: of every visible
     component, or of `component` only (the native call with no component misses most of them); their

@@ -1918,6 +1918,39 @@ class Model:
         from swpy import drawing
         return drawing.save(self, path, on_warning=on_warning, references=references)
 
+    def add_exploded_view(self) -> str:
+        """Create an exploded view in the active configuration (assembly); returns its name."""
+        from swpy import assembly
+        return assembly.add_exploded_view(self)
+
+    def exploded_views(self) -> list:
+        from swpy import assembly
+        return assembly.exploded_views(self)
+
+    def explode_step(self, components, distance=0.0, direction="y", *, angle=0.0, axis="z",
+                     about_origin=False) -> dict:
+        """Move components `distance` m along 'x'/'y'/'z' ('-y' reverses) and/or turn them `angle`
+        degrees about `axis`; makes an exploded view first if there is none. Returns the step."""
+        from swpy import assembly
+        return assembly.explode_step(self, components, distance, direction, angle=angle, axis=axis,
+                                     about_origin=about_origin)
+
+    def explode_steps(self) -> list:
+        from swpy import assembly
+        return assembly.explode_steps(self)
+
+    def delete_explode_step(self, name):
+        from swpy import assembly
+        assembly.delete_explode_step(self, name)
+
+    def show_exploded(self, shown=True, name=None, *, view=None):
+        """Show the assembly exploded (or collapsed), or in a drawing the drawing view `view`."""
+        if view is not None:
+            from swpy import drawing
+            return drawing.show_exploded(view, shown)
+        from swpy import assembly
+        assembly.show_exploded(self, shown, name)
+
     def static_study(self, name="Static 1"):
         """A new SOLIDWORKS Simulation linear static study (swpy.simulation.Study): material, fix,
         force, pressure, gravity, mesh, run. The document must be saved."""
