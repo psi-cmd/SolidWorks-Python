@@ -1144,6 +1144,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | rendering | IModelDocExtension.InsertCamera / GetCameraCount, ICamera (Type aimed at target, TargetPointPosition, PositionType, SetPositionCartesian), IModelView.SetCameraByName / Camera / Orientation3, IConfiguration.GetScene -> ISwScene (BackgroundType, top / bottom colours as 0xBBGGRR, FloorShadows, Modify, GetP2SFileName), InsertScene, DeleteScene, light source names. Native traps: InsertCamera ignores the GetCameraDefinition object; a camera's own getters keep their first values, the view's Camera reads correctly; FieldOfViewAngle setter throws NotImplemented; Orientation3's third column points at the eye. Live: front camera at (0, 5, 300) mm looks along -z, an iso camera along -(1, 1, 1)/sqrt 3; plain red background gives a red image corner, a blue-to-green gradient a blue top and green bottom; 'Plain White' loads by name; reset restores the default scene file. PhotoView 360 is gone in SOLIDWORKS 2026 (GetRayTraceRenderer returns None, no add-in): `render` raises there, untested. | Rendering (needs PhotoView 360 or Visualize), field of view, camera on a sketch point / path, scene floor and environment image, light creation and editing, walk-throughs. |
 
+### Batch 71 — flexible subassemblies, envelopes (SpeedPak deferred)
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| flexible / envelopes | IAssemblyDoc.CompConfigProperties6 (Solving, IsEnvelope; other settings passed back unchanged), IComponent2.Solving / IsEnvelope / ExcludeFromBOM, IAssemblyDoc.InsertEnvelope. Live: a subassembly rigid -> flexible (a 'Default-_flexible1' configuration appears in it) -> rigid; an envelope inserted with its box centre at (100, 0, 0) mm and another with its origin at (0, 50, 0) mm (InsertEnvelope itself put the origin at (84, -31, -30) mm for (100, 0, 0), so it is moved after insertion), both envelopes and out of the BOM, one turned back. | SpeedPak: `IConfigurationManager.AddSpeedPak2` with type 0 crashed SOLIDWORKS 2026 (RPC failure), the type enum is not in swconst and the local API help is a 69 KB stub - needs the documented type values and a session with no user documents open. Flexible behaviour (a top-level mate moving a part inside the subassembly) is not checked, only the solving state. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1156,7 +1162,7 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67, exploded views B68, decals B69 and cameras / scenes B70 since): PhotoView rendering (absent from SOLIDWORKS 2026), SpeedPak,
+still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70 and flexible / envelopes B71 since): PhotoView rendering (absent from SOLIDWORKS 2026), SpeedPak (crashed, B71),
 envelopes and flexible subassemblies, SmartMates and Smart Fasteners, Routing, PDM,
 FeatureWorks, dome and deform features, weld symbols, general and bend tables, draft /
 zebra / undercut analysis, collision detection.

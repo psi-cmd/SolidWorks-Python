@@ -722,6 +722,7 @@ _U = Untouchable()
     lambda: __import__("swpy.render").render.set_scene(_U, background=(2, 0, 0)),
     lambda: __import__("swpy.render").render.set_scene(_U, background=(1, 0, 0), gradient=((1, 1, 1), (0, 0, 0))),
     lambda: __import__("swpy.render").render.render(_U, "x.png", quality="ultra"),
+    lambda: __import__("swpy.assembly").assembly.add_envelope(_U, __file__, at="here"),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])

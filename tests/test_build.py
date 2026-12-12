@@ -7758,3 +7758,40 @@ def test_cameras_scenes_and_lights(r):
     assert r("os.path.basename(white['file'])") == "Plain White.p2s"
     assert r("back['file']") == r("default_file")
     assert any("Ambient" in l["name"] for l in r("lit"))
+
+
+# -- Batch 71: flexible subassemblies, envelopes
+
+def test_flexible_subassembly_and_envelopes(r):
+    """A subassembly is solved rigid, flexible (SOLIDWORKS keeps a flexible configuration of it)
+    and rigid again; an envelope inserted at a point sits there, is out of the BOM and listed, and
+    is turned back into a normal component."""
+    r("def blk(name, w):\n"
+      "    m = Model.new_part(units='mm')\n"
+      "    with m.sketch(m.planes.top) as s:\n        s.rect((0, 0), w, w)\n"
+      "    m.extrude(s, w)\n    p = m.save(os.path.join(out, name + '.SLDPRT'))\n    m.close()\n    return p\n"
+      "fa, fb = blk('flex_a', .02), blk('flex_b', .01)\n"
+      "sub = Model.new_assembly()\nopened.append(sub)\n"
+      "sub.add_component(fa)\nsub.add_component(fb, at=(.05, 0, 0))\n"
+      "subp = sub.save(os.path.join(out, 'flex_sub.SLDASM'))\nsub.close()\nopened.remove(sub)\n"
+      "top = Model.new_assembly()\nopened.append(top)\n"
+      "cs = top.add_component(subp)\n"
+      "topp = top.save(os.path.join(out, 'flex_top.SLDASM'))\n"
+      "def kid(n):\n    return next(k for k in cs.GetChildren() if k.Name2.startswith(n))\n"
+      "rigid = cs.Solving\n"
+      "top.set_flexible(cs)\nflexible = cs.Solving\n"
+      "configs = list(sw.GetConfigurationNames(subp))\n"
+      "top.set_flexible(cs, False)\nrigid_again = cs.Solving\n"
+      "env = top.add_envelope(fa, at=(.1, 0, 0))\n"
+      "env_box = env.GetBox(False, False)\n"
+      "env2 = top.add_envelope(fb, at=(0, .05, 0), anchor='origin')\n"
+      "env_state = [env.IsEnvelope(), env.ExcludeFromBOM]\nlisted = top.envelopes()\n"
+      "top.set_envelope(env, False)\nunmade = [env.IsEnvelope(), top.envelopes()]\n")
+    assert r("rigid") == 0 and r("flexible") == 1 and r("rigid_again") == 0
+    assert any("flexible" in c for c in r("configs"))
+    box = r("list(env_box)")
+    assert [(box[i] + box[i + 3]) / 2 for i in range(3)] == pytest.approx([.1, 0, 0], abs=1e-7)
+    assert r("list(env2.Transform2.ArrayData)[9:12]") == pytest.approx([0, .05, 0], abs=1e-7)
+    assert r("env_state") == [True, True] and r("listed") == [r("env.Name2"), r("env2.Name2")]
+    assert r("unmade") == [False, [r("env2.Name2")]]
+

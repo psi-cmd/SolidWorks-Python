@@ -254,6 +254,94 @@ def _components(model, items):
     return found
 
 
+def _config_properties(model, comp, *, solving=None, envelope=None):
+    """IAssemblyDoc.CompConfigProperties6 on one component, every other setting kept."""
+    doc = model.doc
+    doc.ClearSelection2(True)
+    if not comp.Select4(False, None, False):
+        raise FeatureError(f"cannot select {comp.Name2}")
+    try:
+        ok = doc.CompConfigProperties6(
+            int(comp.GetSuppression2()), int(comp.Solving if solving is None else solving),
+            comp.Visible == _c.swComponentVisibilityState_e.swComponentVisible, True,
+            comp.ReferencedConfiguration, bool(comp.ExcludeFromBOM),
+            bool(comp.IsEnvelope() if envelope is None else envelope), 0)
+    finally:
+        doc.ClearSelection2(True)
+    if not ok:
+        raise FeatureError(f"CompConfigProperties6 refused {comp.Name2}")
+
+
+def set_flexible(model, components, flexible=True):
+    """Solve subassemblies (objects, names or a list) as flexible - their own mates move with the
+    top assembly - or rigid again. SOLIDWORKS 2026 keeps a flexible state as a configuration of the
+    subassembly ('Default-_flexible1'). Returns the components."""
+    found = _components(model, components)
+    want = (_c.swComponentSolvingOption_e.swComponentFlexibleSolving if flexible
+            else _c.swComponentSolvingOption_e.swComponentRigidSolving)
+    for comp in found:
+        if not str(comp.GetPathName()).lower().endswith(".sldasm"):
+            raise ValueError(f"{comp.Name2} is a part; only subassemblies can be flexible")
+        if comp.Solving != want:
+            _config_properties(model, comp, solving=want)
+    model.doc.EditRebuild3()
+    wrong = [c.Name2 for c in found if c.Solving != want]
+    if wrong:
+        raise FeatureError(f"making {wrong} {'flexible' if flexible else 'rigid'} failed")
+    return found
+
+
+def envelopes(model):
+    """Names of the envelope components (reference geometry, left out of BOMs and mass)."""
+    return [c.Name2 for c in components(model, False) if c.IsEnvelope()]
+
+
+def set_envelope(model, components, envelope=True):
+    """Turn components (objects, names or a list) into envelopes, or back. Returns them."""
+    found = _components(model, components)
+    for comp in found:
+        if bool(comp.IsEnvelope()) != bool(envelope):
+            _config_properties(model, comp, envelope=envelope)
+    model.doc.EditRebuild3()
+    wrong = [c.Name2 for c in found if bool(c.IsEnvelope()) != bool(envelope)]
+    if wrong:
+        raise FeatureError(f"{'making' if envelope else 'unmaking'} envelopes of {wrong} failed")
+    return found
+
+
+def add_envelope(model, path, at=(0.0, 0.0, 0.0), config="", *, anchor="center"):
+    """Insert a part or assembly as an envelope (InsertEnvelope). anchor as in add_component: the
+    box centre ('center') or the component's origin ('origin') goes to `at` (m) - InsertEnvelope's
+    own point lands elsewhere (asked (0.1, 0, 0), the origin went to (0.084, -0.031, -0.030)), so
+    the component is moved there afterwards. Returns the component."""
+    if anchor not in _ANCHORS:
+        raise ValueError(f"anchor must be one of {_ANCHORS}")
+    try:
+        at = tuple(float(v) for v in at)
+        if len(at) != 3:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError(f"at must be (x, y, z) in m, got {at!r}") from None
+    path = os.path.abspath(path)
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+    comp = _assembly(model).InsertEnvelope(path, config, *at)
+    if comp is None:
+        raise FeatureError(f"inserting {os.path.basename(path)} as an envelope failed")
+    if not comp.IsEnvelope():
+        raise FeatureError(f"{comp.Name2} was inserted but is not an envelope")
+    target = at
+    if anchor == "center":
+        origin = list(comp.Transform2.ArrayData)[9:12]
+        centre = _centres([comp])[0]
+        target = tuple(a + o - c for a, o, c in zip(at, origin, centre))
+    _place_origin(model, comp, target)
+    got = list(comp.Transform2.ArrayData)[9:12] if anchor == "origin" else _centres([comp])[0]
+    if max(abs(g - a) for g, a in zip(got, at)) > 1e-7:
+        raise FeatureError(f"the envelope {comp.Name2} sits at {got}, not {at}")
+    return comp
+
+
 def remove_components(model, components):
     """Delete components (objects, names or a list) and the mates that use them. Returns the names
     removed."""

@@ -42,6 +42,7 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- Flexible subassemblies and envelopes: `set_flexible`, `add_envelope`, `set_envelope`, `envelopes`.
 - Cameras, scenes and lights (`swpy.render`): `add_camera`, `cameras`, `view_camera`, `scene`, `set_scene`
   (scene file, plain or gradient background), `reset_scene`, `lights`; `render` (PhotoView 360 where present).
 - Decals: `set_decal` (image on faces, bodies or components; size, position, angle), `decals`, `hide_decal`,

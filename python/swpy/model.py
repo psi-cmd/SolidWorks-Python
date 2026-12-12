@@ -1937,6 +1937,24 @@ class Model:
         from swpy import documents
         documents.remove_decal(self, decal)
 
+    def set_flexible(self, components, flexible=True) -> list:
+        """Subassemblies solved flexible (their mates move in this assembly) or rigid."""
+        from swpy import assembly
+        return assembly.set_flexible(self, components, flexible)
+
+    def add_envelope(self, path, at=(0.0, 0.0, 0.0), config="", *, anchor="center") -> "IComponent2":
+        """Insert a file as an envelope component (box centre, or origin with anchor="origin", at `at`, m)."""
+        from swpy import assembly
+        return assembly.add_envelope(self, path, at, config, anchor=anchor)
+
+    def set_envelope(self, components, envelope=True) -> list:
+        from swpy import assembly
+        return assembly.set_envelope(self, components, envelope)
+
+    def envelopes(self) -> list:
+        from swpy import assembly
+        return assembly.envelopes(self)
+
     def add_exploded_view(self) -> str:
         """Create an exploded view in the active configuration (assembly); returns its name."""
         from swpy import assembly
