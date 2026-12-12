@@ -7424,3 +7424,68 @@ def test_appearance_from_library(r):
     assert [os.path.basename(a["file"]).lower() for a in r("asm_apps")] == ["polished brass.p2m"]
     assert r("part_apps") == []
     assert "unknown appearance" in r("offb_err") and "polished brass" in r("offb_err")
+
+
+# -- Batch 64: component lifecycle and display states
+
+LIFE_PARTS = (OFFSET_BLOCK + "offb.add_configuration('Alt')\noffb.activate_configuration('Default')\n"
+              "lb = offb.save(os.path.join(out, 'life_a.SLDPRT'))\n"
+              "lp = Model.new_part()\nopened.append(lp)\n"
+              "with lp.sketch(lp.planes.front) as s:\n    s.rect((0, 0), .01, .01)\n"
+              "lp.extrude(s, .03)\nlc = lp.save(os.path.join(out, 'life_b.SLDPRT'))\n"
+              "la = Model.new_assembly()\nopened.append(la)\n")
+
+
+def test_add_components_config_and_centre(r):
+    """Dict items take a configuration; anchor='center' puts the bounding-box centre at `at` (the
+    corner-origin block's origin then sits at at - (20, 10, 5) mm)."""
+    r(LIFE_PARTS + "cc = la.add_components([{'path': lb, 'at': (.1, 0, 0), 'config': 'Alt'},\n"
+      "                          (lb, (0, .1, 0))], anchor='center')\n"
+      "cfgs = [c.ReferencedConfiguration for c in cc]\n"
+      "centres = [[(b[i] + b[i + 3]) / 2 for i in range(3)] for b in (list(c.GetBox(False, False)) for c in cc)]\n")
+    assert r("cfgs") == ["Alt", "Default"]
+    assert r("[v for c in centres for v in c]") == pytest.approx([.1, 0, 0, 0, .1, 0], abs=1e-9)
+    assert r("[v for c in cc for v in list(c.Transform2.ArrayData)[9:12]]") == pytest.approx(
+        [.08, -.01, -.005, -.02, .09, -.005], abs=1e-9)
+
+
+def test_remove_replace_hide_components(r):
+    """remove_components deletes a component and its mate; replace_component swaps one instance in
+    place (mate kept) or every instance of the file; hide/show in the active state."""
+    r(LIFE_PARTS + "a1, a2, a3 = la.add_components([(lb, (0, 0, 0)), (lb, (.1, 0, 0)), (lb, (.2, 0, 0))])\n"
+      "la.mate(la.component_planes(a1).front, la.component_planes(a2).front, 'coincident')\n"
+      "la.mate(la.component_planes(a2).top, la.component_planes(a3).top, 'coincident')\n"
+      "m0 = len(la.mates())\n"
+      "gone = la.remove_components('life_a-1')\nm1 = len(la.mates())\n"
+      "new = la.replace_component(a2, lc)\nm2 = len(la.mates())\n"
+      "after_one = sorted((c.Name2.rsplit('-', 1)[0], os.path.basename(c.GetPathName())) for c in la.components())\n"
+      "where = list(new[0].Transform2.ArrayData)[9:12]\n"
+      "la.hide(new)\nhid = new[0].IsHidden(False)\nla.show(new[0].Name2)\nshown = not new[0].IsHidden(False)\n"
+      "allnew = la.replace_component(new[0], lb, all_instances=True)\n"
+      "after_all = sorted(os.path.basename(c.GetPathName()) for c in la.components())\n")
+    assert r("(m0, gone, m1)") == [2, ["life_a-1"], 1]
+    assert r("m2") == 1
+    assert r("after_one") == [["life_a", "life_a.SLDPRT"], ["life_b", "life_b.SLDPRT"]]
+    assert r("where") == pytest.approx([.1, 0, 0], abs=1e-9)
+    assert r("(hid, shown)") == [True, True]
+    assert r("after_all") == ["life_a.SLDPRT", "life_a.SLDPRT"]
+
+
+def test_display_states_and_hiding_in_one(r):
+    """A new display state is a copy of the active one and becomes active; hiding a component in a
+    named state leaves the active one alone; rename and delete; the last state cannot go."""
+    r(LIFE_PARTS + "d1, d2 = la.add_components([(lb, (0, 0, 0)), (lc, (.1, 0, 0))])\n"
+      "first = la.display_state\n"
+      "la.add_display_state('Alt')\nnow = la.display_state\n"
+      "la.display_state = first\n"
+      "la.hide(d2, display_state='Alt')\nhid_here = d2.IsHidden(False)\n"
+      "la.display_state = 'Alt'\nhid_alt = d2.IsHidden(False)\n"
+      "la.rename_display_state('Alt', 'Explode view')\nstates = la.display_states()\n"
+      "la.display_state = first\nla.delete_display_state('Explode view')\nleft = la.display_states()\n"
+      "try:\n    la.delete_display_state(first); last_err = None\n"
+      "except Exception as e:\n    last_err = str(e)\n")
+    assert r("now") == "Alt"
+    assert r("(hid_here, hid_alt)") == [False, True]
+    assert r("states") == ["Explode view", r("first")]
+    assert r("left") == [r("first")]
+    assert "only display state" in r("last_err")

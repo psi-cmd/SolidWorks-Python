@@ -305,6 +305,128 @@ def check_bodies(model):
     return faults
 
 
+# ---------------------------------------------------------------- display states
+
+def _configuration(model):
+    config = model.doc.GetActiveConfiguration()
+    if config is None:
+        raise FeatureError(f"{model.doc.GetTitle()} has no active configuration")
+    return config
+
+
+def display_states(model):
+    """Display states of the active configuration, the active one first."""
+    return list(_configuration(model).GetDisplayStates() or [])
+
+
+def active_display_state(model):
+    """Name of the active display state."""
+    states = display_states(model)
+    return states[0] if states else None
+
+
+def add_display_state(model, name, *, activate=True):
+    """Create a display state (a copy of the active one) in the active configuration; activate=False
+    goes back to the one active before. Returns the name."""
+    if not name or not isinstance(name, str):
+        raise ValueError("a display state needs a name")
+    if name in display_states(model):
+        raise ValueError(f"display state {name!r} exists")
+    before = active_display_state(model)
+    if not _configuration(model).CreateDisplayState(name) or name not in display_states(model):
+        raise FeatureError(f"creating display state {name!r} failed")
+    if not activate:
+        activate_display_state(model, before)
+    return name
+
+
+def activate_display_state(model, name):
+    """Make a display state of the active configuration the active one."""
+    _known_state(model, name)
+    if active_display_state(model) != name:
+        _configuration(model).ApplyDisplayState(name)
+        if active_display_state(model) != name:
+            raise FeatureError(f"activating display state {name!r} failed")
+    return name
+
+
+def rename_display_state(model, old, new):
+    """Rename a display state."""
+    _known_state(model, old)
+    if new in display_states(model):
+        raise ValueError(f"display state {new!r} exists")
+    if not _configuration(model).RenameDisplayState(old, new) or new not in display_states(model):
+        raise FeatureError(f"renaming display state {old!r} failed")
+    return new
+
+
+def delete_display_state(model, name):
+    """Delete a display state; the last one cannot go."""
+    _known_state(model, name)
+    if len(display_states(model)) == 1:
+        raise FeatureError("the only display state cannot be deleted")
+    if not _configuration(model).DeleteDisplayState(name) or name in display_states(model):
+        raise FeatureError(f"deleting display state {name!r} failed")
+
+
+class _visiting:
+    """Context manager: visit(name) activates a display state; the active one is restored on exit."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def __enter__(self):
+        self.start = active_display_state(self.model)
+        return lambda name: activate_display_state(self.model, name)
+
+    def __exit__(self, *exc):
+        if active_display_state(self.model) != self.start:
+            activate_display_state(self.model, self.start)
+        return False
+
+
+def _known_state(model, name):
+    if name not in display_states(model):
+        raise ValueError(f"no display state {name!r}; there are {display_states(model)}")
+
+
+def _state_names(display_state):
+    """Validate the display_state argument offline: None, 'all', a name or a list of names."""
+    if display_state is None or display_state == "all":
+        return display_state
+    names = [display_state] if isinstance(display_state, str) else list(display_state)
+    if not names or not all(isinstance(n, str) and n for n in names):
+        raise ValueError(f"display_state must be None, 'all', a name or a list of names: {display_state!r}")
+    return names
+
+
+def _display_state_arg(model, display_state):
+    """(swDisplayStateOpts_e, names array or None) for the native display-state arguments."""
+    names = _state_names(display_state)
+    opts = _c.swDisplayStateOpts_e
+    if names is None:
+        return opts.swThisDisplayState, None
+    if names == "all":
+        return opts.swAllDisplayState, None
+    for name in names:
+        _known_state(model, name)
+    from System import Array, String
+    return opts.swSpecifyDisplayState, Array[String](names)
+
+
+def _each_state(model, display_state):
+    """The display states to visit one by one (activated in turn by the caller): the active one,
+    all, or the names given."""
+    names = _state_names(display_state)
+    if names is None:
+        return [active_display_state(model)]
+    if names == "all":
+        return display_states(model)
+    for name in names:
+        _known_state(model, name)
+    return names
+
+
 def activate(model):
     """Make the document the active window. Returns the model."""
     doc = _sw().ActivateDoc3(model.doc.GetTitle(), False,

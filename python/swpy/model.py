@@ -734,6 +734,37 @@ class Model:
         from swpy import documents
         return documents.check_bodies(self)
 
+    def display_states(self) -> list:
+        """Display states of the active configuration, the active one first."""
+        from swpy import documents
+        return documents.display_states(self)
+
+    @property
+    def display_state(self):
+        """The active display state; model.display_state = name activates another."""
+        from swpy import documents
+        return documents.active_display_state(self)
+
+    @display_state.setter
+    def display_state(self, name):
+        from swpy import documents
+        documents.activate_display_state(self, name)
+
+    def add_display_state(self, name, *, activate=True) -> str:
+        """New display state, a copy of the active one (activated unless activate=False)."""
+        from swpy import documents
+        return documents.add_display_state(self, name, activate=activate)
+
+    def rename_display_state(self, old, new) -> str:
+        """Rename a display state."""
+        from swpy import documents
+        return documents.rename_display_state(self, old, new)
+
+    def delete_display_state(self, name):
+        """Delete a display state (not the only one)."""
+        from swpy import documents
+        documents.delete_display_state(self, name)
+
     @staticmethod
     def materials(database=None) -> list:
         """Installed materials: [{'name', 'database', 'category', 'density'}] (kg/m3)."""
@@ -1582,12 +1613,37 @@ class Model:
         from swpy import assembly
         return assembly.mates(self)
 
-    def add_components(self, items, *, fixed=False) -> list:
-        """Insert many components at once: items (path, at) or (path, at, rotation), each placed by
-        its origin (rotation: 9 numbers or 3 rows, the component's axes in assembly coordinates).
-        Returns them in order; nothing is fixed unless fixed=True."""
+    def add_components(self, items, *, fixed=False, anchor="origin") -> list:
+        """Insert many components at once: items (path, at), (path, at, rotation) or dicts with
+        'path', 'at', 'rotation', 'config'; anchor 'origin' or 'center' goes to `at` (rotation: 9
+        numbers or 3 rows, the component's axes in assembly coordinates). Returns them in order;
+        nothing is fixed unless fixed=True."""
         from swpy import assembly
-        return assembly.add_components(self, items, fixed=fixed)
+        return assembly.add_components(self, items, fixed=fixed, anchor=anchor)
+
+    def remove_components(self, components) -> list:
+        """Delete components (objects, names or a list) with their mates; returns the names."""
+        from swpy import assembly
+        return assembly.remove_components(self, components)
+
+    def replace_component(self, component, path, *, all_instances=False, config="",
+                          reattach_mates=True) -> list:
+        """Replace a component (or every instance of its file) by another file in place; mates are
+        reattached. Returns the new components."""
+        from swpy import assembly
+        return assembly.replace_component(self, component, path, all_instances=all_instances, config=config,
+                                          reattach_mates=reattach_mates)
+
+    def hide(self, components, hidden=True, *, display_state=None) -> list:
+        """Hide components (objects, names or a list), or show them with hidden=False, in the active
+        display state, a named one, a list or 'all'."""
+        from swpy import assembly
+        return assembly.hide(self, components, hidden, display_state=display_state)
+
+    def show(self, components, *, display_state=None) -> list:
+        """Show hidden components (see hide)."""
+        from swpy import assembly
+        return assembly.hide(self, components, False, display_state=display_state)
 
     def fix(self, components, fixed=True) -> list:
         """Fix components (IComponent2, names or a list); fixed=False floats them."""

@@ -42,6 +42,10 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- `remove_components`, `replace_component` (one instance or all, in place, mates reattached), `hide` / `show`
+  (per display state), and `add_components` items as dicts with `config`, `anchor="center"`.
+- Display states: `display_states()`, `display_state` (property), `add_display_state`, `rename_display_state`,
+  `delete_display_state`.
 - `Model.import_file(path)`: a STEP/IGES/Parasolid/... file as a new document with plain imported bodies
   (3D Interconnect turned off for the load and restored; `LoadFile4` also refuses forward slashes).
 - `add_components(items, *, fixed=False)`: many components in one `AddComponents3` call, each placed by

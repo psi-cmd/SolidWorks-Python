@@ -159,29 +159,46 @@ def _rotation(value):
     return flat
 
 
-def add_components(model, items, *, fixed=False):
-    """Insert many components in one native call (IAssemblyDoc.AddComponents3), each placed by its
-    own origin. items: (path, at) or (path, at, rotation) with `at` in SI and `rotation` 9 numbers or
-    3 rows - the component's X, Y and Z axes in assembly coordinates (Transform2 order); the files
-    need not be open. Returns the components in the order given. Nothing is fixed (unlike
+def _item(item):
+    """(path, at, rotation, config) from a (path, at[, rotation]) tuple or a dict with those keys."""
+    if isinstance(item, dict):
+        unknown = set(item) - {"path", "at", "rotation", "config"}
+        if unknown or "path" not in item:
+            raise ValueError(f"component dict needs 'path' and takes 'at', 'rotation', 'config': {item!r}")
+        return item["path"], item.get("at", (0.0, 0.0, 0.0)), item.get("rotation"), item.get("config") or ""
+    if len(item) not in (2, 3):
+        raise ValueError(f"expected (path, at) or (path, at, rotation), got {item!r}")
+    return item[0], item[1], (item[2] if len(item) == 3 else None), ""
+
+
+def add_components(model, items, *, fixed=False, anchor="origin"):
+    """Insert many components in one native call (IAssemblyDoc.AddComponents3). items: (path, at),
+    (path, at, rotation) or dicts {'path', 'at', 'rotation', 'config'}; `at` in SI, `rotation` 9
+    numbers or 3 rows - the component's X, Y and Z axes in assembly coordinates (Transform2 order),
+    `config` a configuration of the file. anchor: what goes to `at` - 'origin' (the component's
+    origin, what AddComponents3 does) or 'center' (its bounding-box centre, like add_component).
+    The files need not be open. Returns the components in the order given. Nothing is fixed (unlike
     add_component, where SOLIDWORKS fixes the first one) unless fixed=True fixes them all.
-    Raises FileNotFoundError, or FeatureError if a component is missing or not where asked."""
-    paths, transforms, wanted = [], [], []
+    Raises FileNotFoundError, or FeatureError if a component, its configuration or its placement is
+    not as asked."""
+    if anchor not in _ANCHORS:
+        raise ValueError(f"anchor must be one of {_ANCHORS}")
+    paths, transforms, wanted, configs = [], [], [], []
     for item in items:
-        if len(item) not in (2, 3):
-            raise ValueError(f"expected (path, at) or (path, at, rotation), got {item!r}")
-        path = os.path.abspath(item[0])
+        path, at, rotation, config = _item(item)
+        path = os.path.abspath(path)
         if os.path.splitext(path)[1].lower() not in (".sldprt", ".sldasm"):
             raise ValueError(f"not a part or assembly: {path}")
-        at = [float(v) for v in item[1]]
+        at = [float(v) for v in at]
         if len(at) != 3:
-            raise ValueError(f"position needs 3 numbers, got {item[1]!r}")
-        values = _rotation(item[2] if len(item) == 3 else None) + at
+            raise ValueError(f"position needs 3 numbers, got {at!r}")
+        values = _rotation(rotation) + at
         if not os.path.isfile(path):
             raise FileNotFoundError(path)
         paths.append(path)
         transforms.extend(values + [1.0, 0.0, 0.0, 0.0])
         wanted.append(values)
+        configs.append(config)
     if not paths:
         return []
     from System import Array, Double, String
@@ -196,22 +213,128 @@ def add_components(model, items, *, fixed=False):
         got = list(comp.Transform2.ArrayData)[:12]
         if max(abs(g - v) for g, v in zip(got, values)) > 1e-9:
             raise FeatureError(f"{comp.Name2} placed at {got}, not {values}")
+    if any(configs):
+        for comp, config in zip(added, configs):
+            if config and comp.ReferencedConfiguration != config:
+                source = comp.GetModelDoc2()
+                if source is None or source.GetConfigurationByName(config) is None:
+                    raise FeatureError(f"configuration {config!r} not found in {comp.GetPathName()}")
+                comp.ReferencedConfiguration = config
+        model.doc.EditRebuild3()
+        wrong = [(c.Name2, c.ReferencedConfiguration) for c, cfg in zip(added, configs)
+                 if cfg and c.ReferencedConfiguration != cfg]
+        if wrong:
+            raise FeatureError(f"configurations not taken: {wrong}")
+    if anchor == "center":
+        from System import Array as _A, Double as _D
+        from swpy import _host
+        math_utility = _host._sw.GetMathUtility()
+        for comp, values in zip(added, wanted):
+            box = list(comp.GetBox(False, False))
+            shift = [values[9 + i] - (box[i] + box[i + 3]) / 2 for i in range(3)]
+            data = list(comp.Transform2.ArrayData)
+            data[9:12] = [data[9 + i] + shift[i] for i in range(3)]
+            if not comp.SetTransformAndSolve2(math_utility.CreateTransform(_A[_D](data))):
+                raise FeatureError(f"centring {comp.Name2} failed")
     if fixed:
         fix(model, added)
     return added
 
 
-def fix(model, components, fixed=True):
-    """Fix components in place (fixed=False floats them). components: IComponent2, names, or a list
-    of either; already fixed or floating ones are left as they are. Returns the components."""
-    if isinstance(components, str) or not hasattr(components, "__iter__"):
-        components = [components]
+def _components(model, items):
+    """IComponent2 objects from components, names, or a list of either."""
+    if isinstance(items, str) or not hasattr(items, "__iter__"):
+        items = [items]
     found = []
-    for item in components:
+    for item in items:
         comp = component(model, item) if isinstance(item, str) else item
         if comp is None:
             raise FeatureError(f"no component {item!r}")
         found.append(comp)
+    return found
+
+
+def remove_components(model, components):
+    """Delete components (objects, names or a list) and the mates that use them. Returns the names
+    removed."""
+    found = _components(model, components)
+    names = [c.Name2 for c in found]
+    doc = model.doc
+    doc.ClearSelection2(True)
+    for comp in found:
+        if not comp.Select4(True, None, False):
+            doc.ClearSelection2(True)
+            raise FeatureError(f"cannot select {comp.Name2}")
+    ok = doc.Extension.DeleteSelection2(0)
+    doc.ClearSelection2(True)
+    left = {c.Name2 for c in _assembly(model).GetComponents(False) or []}
+    if not ok or left & set(names):
+        raise FeatureError(f"deleting {sorted(left & set(names)) or names} failed")
+    return names
+
+
+def replace_component(model, component, path, *, all_instances=False, config="", reattach_mates=True):
+    """Replace a component (object or name) by another file at the same place; all_instances=True
+    replaces every instance of the same file. config: a configuration of the new file ('' picks
+    the one of the same name, else the default). Mates are reattached unless reattach_mates=False.
+    Returns the new components, in assembly order."""
+    path = os.path.abspath(path)
+    if os.path.splitext(path)[1].lower() not in (".sldprt", ".sldasm"):
+        raise ValueError(f"not a part or assembly: {path}")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    (old,) = _components(model, component)
+    old_path = os.path.normcase(old.GetPathName())
+    targets = [c for c in components(model, False)
+               if (all_instances and os.path.normcase(c.GetPathName()) == old_path) or c.Name2 == old.Name2]
+    places = [tuple(round(v, 9) for v in list(c.Transform2.ArrayData)[:12]) for c in targets]
+    doc = model.doc
+    doc.ClearSelection2(True)
+    if not old.Select4(False, None, False):
+        raise FeatureError(f"cannot select {old.Name2}")
+    choice = (_c.swReplaceComponentsConfiguration_e.swReplaceComponentsConfiguration_ManuallySelect if config
+              else _c.swReplaceComponentsConfiguration_e.swReplaceComponentsConfiguration_MatchName)
+    ok = _assembly(model).ReplaceComponents2(path, config, bool(all_instances), choice, bool(reattach_mates))
+    doc.ClearSelection2(True)
+    if not ok:
+        raise FeatureError(f"replacing {old.Name2} by {os.path.basename(path)} failed")
+    new = [c for c in components(model, False) if os.path.normcase(c.GetPathName()) == os.path.normcase(path)
+           and tuple(round(v, 9) for v in list(c.Transform2.ArrayData)[:12]) in places]
+    stale = [c.Name2 for c in components(model, False) if os.path.normcase(c.GetPathName()) == old_path
+             and tuple(round(v, 9) for v in list(c.Transform2.ArrayData)[:12]) in places]
+    if len(new) < len(targets) or stale:
+        raise FeatureError(f"{old.Name2}: {len(new)} of {len(targets)} instances replaced")
+    if config and any(c.ReferencedConfiguration != config for c in new):
+        raise FeatureError(f"configuration {config!r} not taken")
+    return new
+
+
+def hide(model, components, hidden=True, *, display_state=None):
+    """Hide components (objects, names or a list); hidden=False shows them. display_state: None (the
+    active one), a name, a list of names, or 'all'. SetVisibility given display-state names changes
+    the active state instead, so each state is activated in turn and the active one restored.
+    Returns the components."""
+    from swpy import documents
+    found = _components(model, components)
+    states = documents._each_state(model, display_state)
+    state = (_c.swComponentVisibilityState_e.swComponentHidden if hidden
+             else _c.swComponentVisibilityState_e.swComponentVisible)
+    this = _c.swDisplayStateOpts_e.swThisDisplayState
+    with documents._visiting(model) as visit:
+        for name in states:
+            visit(name)
+            for comp in found:
+                comp.SetVisibility(state, this, None)
+            wrong = [c.Name2 for c in found if bool(c.IsHidden(False)) != bool(hidden)]
+            if wrong:
+                raise FeatureError(f"{'hiding' if hidden else 'showing'} {wrong} in {name!r} failed")
+    return found
+
+
+def fix(model, components, fixed=True):
+    """Fix components in place (fixed=False floats them). components: IComponent2, names, or a list
+    of either; already fixed or floating ones are left as they are. Returns the components."""
+    found = _components(model, components)
     change = [c for c in found if bool(c.IsFixed()) != bool(fixed)]
     if change:
         doc = model.doc

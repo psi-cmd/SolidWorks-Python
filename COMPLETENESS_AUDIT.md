@@ -1082,6 +1082,13 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | D/A imported assemblies | An imported assembly's components get paths in the installation's `spiop` folder and only exist in memory; SaveAs3 of the assembly returns success but writes only the assembly. `save_imported` saves each component without a file first (deepest first) into the assembly's folder or `folder`, then the assembly. Live: the assembly reopens with both parts from the folder. | Name clashes between imported components of different files. |
 | D/A appearances | `CreateRenderMaterial(p2m)` + `AddEntity` + `AddDisplayStateSpecificRenderMaterial(material, this display state)` (returns (True, ids)); the appearance survives save and reopen. The library is `data/graphics/Materials` under the installation (736 .p2m; the appearance file-location preference is empty here). `set_appearance` resolves library names (full or unique short name, close matches in the error) or paths, on the part, a component (the part file keeps none), body, face or feature. Live: polished brass on a part, after reopening, and on a component. | Removing appearances, display states other than the active one, decals. |
 
+### Batch 64 — component lifecycle, display states
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| A components | `remove_components`: select + DeleteSelection2, the mates using them go too (live: 2 mates -> 1). `replace_component`: ReplaceComponents2 keeps the transform and reattaches mates (live: one instance at 100 mm replaced, mate kept; then every instance of the new file back to the old one). `add_components`: dict items with `config` (ReferencedConfiguration set and checked after the batch insert), `anchor="center"` moves each component so its box centre is at `at` (live: corner-origin block at origin - (20, 10, 5) mm). `hide` / `show`. | Replacing with a configuration chosen by name across differently named configurations (ManuallySelect path) is not tested live. |
+| A display states | IConfiguration GetDisplayStates (active first), CreateDisplayState (copies and activates), ApplyDisplayState, RenameDisplayState, DeleteDisplayState. IComponent2.SetVisibility with swSpecifyDisplayState and a name changes the *active* state instead (live: hidden in the active state, visible in the named one), so `hide` activates each state in turn and restores the active one. Live: component hidden only in 'Alt', rename, delete, the only state refused. | Display states of other configurations. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),

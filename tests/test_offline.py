@@ -687,6 +687,12 @@ _U = Untouchable()
     lambda: documents.import_file("x.step", structure="flat"),
     lambda: documents.import_file("x.step", units="furlong"),
     lambda: documents.import_file("x.step", heal="yes"),
+    lambda: __import__("swpy.assembly").assembly.add_components(_U, [("x.SLDPRT", (0, 0, 0))], anchor="corner"),
+    lambda: __import__("swpy.assembly").assembly.add_components(_U, [{"path": "x.SLDPRT", "where": (0, 0, 0)}]),
+    lambda: __import__("swpy.assembly").assembly.replace_component(_U, _U, "x.step"),
+    lambda: documents._state_names([]),
+    lambda: documents._state_names(["ok", ""]),
+    lambda: documents.add_display_state(_U, ""),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])
