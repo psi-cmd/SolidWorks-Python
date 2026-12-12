@@ -1164,3 +1164,19 @@ def test_utilities_compare_report_parsing():
     with pytest.raises(ValueError):
         utilities.geometry_check(None, knife_angle=4.0)
 
+
+def test_designcheck_summary_and_report_parsing(tmp_path):
+    from swpy import designcheck
+    assert designcheck._counts("0@14@0@0") == [{"critical": 0, "high": 14, "medium": 0, "low": 0}]
+    assert len(designcheck._counts("1@2@3@4@0@1@0@0")) == 2
+    with pytest.raises(Exception):
+        designcheck._counts("1@2")
+    xml = tmp_path / "SWDCReport.xml"
+    xml.write_text('<?xml version="1.0"?><Standard><Check Type="101" Name="Dim std" Criticality="1">'
+                   '<Result><Summary FailureCnt="1"/></Result></Check>'
+                   '<Check Type="102" Name="Arrows" Criticality="0"><Result><Summary FailureCnt="0"/>'
+                   '</Result></Check></Standard>', encoding="utf8")
+    got = designcheck._parse_report(str(xml))
+    assert got == [{"name": "Dim std", "type": 101, "criticality": "high", "failures": 1, "passed": False},
+                   {"name": "Arrows", "type": 102, "criticality": "critical", "failures": 0, "passed": True}]
+

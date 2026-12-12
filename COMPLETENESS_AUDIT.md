@@ -1194,6 +1194,12 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 | --- | --- | --- |
 | utilities | Add-in loaded from install\sldutils\SwLoaderSw.dll (GetAddInObject("Utilities.UtilitiesApp")); IUtilities.GetToolInterface; IGeometryAnalysis Init / Get*Count / Close (the knife angle is in degrees); ICompareGeometry.CompareGeometry3 with a saved report, parsed from gtReport\details.htm. Traps: a report folder that already exists (even empty) makes the tool write nothing or show "Could not generate report" without end (hundreds of message boxes; only ending SOLIDWORKS stopped it), so the folder must be new; a tool left open answers gtErrUtilityAlreadyRunning (24) until SOLIDWORKS restarts. Live: a 3 deg wedge has 1 knife edge under 5 deg and none under 2 deg and two 2.6 mm edges under 3 mm; a plate with a 10 mm and a 12 mm boss compare as 5800 / 6000 mm3, 4 modified faces, 2 regions added, none removed. | Thickness analysis (RunThinAnalysis2 / RunThickAnalysis2 throw E_FAIL), compare features / documents / BOMs, Power Select, feature paint, find / replace annotations, symmetry check. |
 
+### Batch 79 — SOLIDWORKS Design Checker
+
+| ID | Implemented / verified | Remaining |
+| --- | --- | --- |
+| design checker | Add-in loaded from install\dsgnchk\Dsgnchku.dll (GetAddInObject("SWDesignChecker.SWDesignCheck")); ISWDesignCheck.RunDesignCheck5 with a shipped standard (install\dsgnchk\Data\*.swstd, zip archives of XML checks) into a new report folder, XML format; failure counts from the '@' summary and per check from Report\SWDCReport.xml. Auto-correct is left out: for checks it cannot fix it shows a modal "Failed to Auto Correct" box and waits. Live: against GB, a part whose dimensioning standard is ISO fails check 101 and a GB part passes it; per-check failures add up to the summary per criticality; a kept report holds SWDCReport.xml; checking leaves the document's standard unchanged. | Auto-correct, building standards (Check Builder is interactive), custom checks (SetCustomCheckResult). Routing: the add-in is offered in Tools > Add-Ins but its program files are not installed (only the API interop and help), so it needs Installation Manager first. |
+
 ## 8. Separate capability backlog (not missing arguments of existing functions)
 
 These remain distinct from longitudinal completion: Boundary Surface beyond B53 (C02),
@@ -1206,7 +1212,7 @@ features (jog / closed corner / gusset: B52), advanced assembly mates/patterns, 
 must be established individually. Do not expand horizontally before P0 is addressed.
 
 Not wrapped at all (2026-12-12; no swpy module or Model method uses them, the raw COM proxy
-still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72, SpeedPak B73, FeatureWorks B74, dome B75, weld symbols / tables B76, analysis / collisions B77 and Utilities B78 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
+still reaches them; Simulation static studies B67, exploded views B68, decals B69, cameras / scenes B70, flexible / envelopes B71, mate references / SmartMates B72, SpeedPak B73, FeatureWorks B74, dome B75, weld symbols / tables B76, analysis / collisions B77, Utilities B78 and Design Checker B79 since): PhotoView rendering (absent from SOLIDWORKS 2026), 
 Smart Fasteners (no API), Routing (add-in not installed), PDM (no vault), deform features (no API).
 
 ## 9. Execution order and acceptance

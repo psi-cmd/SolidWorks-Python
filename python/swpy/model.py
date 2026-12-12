@@ -2069,6 +2069,12 @@ class Model:
         from swpy import assembly
         assembly.show_exploded(self, shown, name)
 
+    def design_check(self, standard="gb", *, report=None) -> dict:
+        """SOLIDWORKS Design Checker against a shipped standard (gb, iso ...) or a .swstd file:
+        failure counts per criticality and per check."""
+        from swpy import designcheck
+        return designcheck.design_check(self, standard, report=report)
+
     def geometry_check(self, *, short_edge=1e-4, small_face=1e-4, sliver=1e-4,
                        knife_angle=math.radians(5)) -> dict:
         """SOLIDWORKS Utilities geometry check: counts of short edges, small / sliver faces, knife

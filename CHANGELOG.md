@@ -42,6 +42,7 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- SOLIDWORKS Design Checker: `design_check` against the shipped standards (GB, ISO ...) or a .swstd file.
 - SOLIDWORKS Utilities: geometry check (`geometry_check`) and geometry comparison of two parts
   (`compare_geometry`).
 - Draft and undercut analysis (`draft_analysis`, `undercut_analysis`), zebra stripes (`zebra`) and

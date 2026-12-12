@@ -8071,3 +8071,35 @@ def test_utilities_geometry_check_and_compare(r):
     assert "different" in r("same")
     assert "exists" in r("again")          # an existing report folder hung the tool: refused
 
+
+# -- Batch 79: SOLIDWORKS Design Checker
+
+def test_design_check_dimensioning_standard(r):
+    """Against the shipped GB standard, a part whose dimensioning standard is ISO fails the
+    document dimensioning standard check and a GB part passes it; the per-check failures add up to
+    the summary; with a report folder kept, the XML report is there; the documents are not changed."""
+    r("from swpy import designcheck\nshipped = designcheck.standards()\n"
+      "dcs = {}\n"
+      "for name, std in (('gb', 7), ('iso', 2)):\n"
+      "    m = Model.new_part(units='mm'); opened.append(m)\n"
+      "    with m.sketch(m.planes.top) as s:\n        s.rect((0, 0), .02, .02)\n"
+      "    m.extrude(s, .01)\n"
+      "    m.doc.Extension.SetUserPreferenceInteger(13, 0, std)\n"
+      "    m.save(os.path.join(out, f'dc_{name}.SLDPRT'))\n"
+      "    dcs[name] = m\n"
+      "res = {k: dcs[k].design_check('gb') for k in dcs}\n"
+      "kept = dcs['iso'].design_check('iso', report=os.path.join(out, 'dc_report'))['report']\n"
+      "kept_ok = os.path.isfile(os.path.join(kept, 'Report', 'SWDCReport.xml'))\n"
+      "std_after = dcs['iso'].doc.Extension.GetUserPreferenceInteger(13, 0)\n"
+      "def dim(result):\n"
+      "    return next(c for c in result['checks'] if c['type'] == 101)\n"
+      "flags = {k: dim(v)['passed'] for k, v in res.items()}\n"
+      "sums = {k: {lv: sum(c['failures'] for c in v['checks'] if c['criticality'] == lv)\n"
+      "            for lv in designcheck.LEVELS} == v['failures'] for k, v in res.items()}\n"
+      "")
+    assert {"gb", "iso", "ansi"} <= set(r("shipped"))
+    assert r("flags") == {"gb": True, "iso": False}
+    assert r("sums") == {"gb": True, "iso": True}
+    assert r("kept_ok") is True
+    assert r("std_after") == 2              # checking does not change the document
+
