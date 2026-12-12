@@ -7270,3 +7270,64 @@ def test_modeler_loft_and_sweep_bodies(r):
     assert r("swept.GetMassProperties(0)[3]/mm**3") == pytest.approx(math.pi * 9 * 40, rel=1e-9)
     assert r("[len(mbody.features())-n0,len(mbody.bodies())]") == [0, 0]
     assert r("e_one") == "ValueError"
+
+
+# -- Batch 62: import, batch insertion, fixing and colour (milling fixture deliver.py)
+
+def test_import_step_as_plain_bodies(r):
+    """A corner-origin block exported to STEP comes back through import_file as one imported body
+    (feature 'BaseBody', not a 3D Interconnect link) with the same volume and no path; the
+    3D Interconnect preference is the same afterwards. set_color stores 8-bit channels."""
+    r(OFFSET_BLOCK + "stp = offb.export(os.path.join(out, 'offb_imp.step'))\n"
+      "P = swconst.swUserPreferenceToggle_e.swMultiCAD_Enable3DInterconnect\n"
+      "ic_before = sw.GetUserPreferenceToggle(P)\n"
+      "imp = Model.import_file(stp)\nopened.append(imp)\n"
+      "ic_after = sw.GetUserPreferenceToggle(P)\n"
+      "f = imp.doc.FirstFeature(); kinds = []\n"
+      "while f is not None:\n    kinds.append(f.GetTypeName2()); f = f.GetNextFeature()\n"
+      "got_color = imp.set_color((.9, .1, .1))\n")
+    assert r("ic_before == ic_after")
+    assert r("(len(imp.bodies()), imp.doc.GetPathName())") == [1, ""]
+    assert r("imp.mass['volume']") == pytest.approx(r("offb.mass['volume']"), rel=1e-6)
+    assert "BaseBody" in r("kinds") and "MBimport" not in r("kinds")
+    assert r("got_color") == pytest.approx([229 / 255, 25 / 255, 25 / 255], abs=1e-9)
+    assert r("imp.color()") == r("got_color")
+
+
+def test_add_components_by_origin_with_rotation(r):
+    """Three components in one call: placed by their origins (the block's corner origin, not its box
+    centre), the second turned so its X axis lies along assembly Y - its box in the assembly is then
+    x -20..0, y 10..30 mm around the insertion point - and none fixed. fix() takes names and objects,
+    fixed=False floats them again; a component colour leaves the part's colour alone."""
+    r(OFFSET_BLOCK + "bpath = offb.save(os.path.join(out, 'offb_many.SLDPRT'))\n"
+      "ma = Model.new_assembly()\nopened.append(ma)\n"
+      "cs = ma.add_components([(bpath, (0, 0, 0)),\n"
+      "                        (bpath, (.1, .02, .03), [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]),\n"
+      "                        (bpath, (0, .2, 0))])\n"
+      "names = [c.Name2 for c in cs]\n"
+      "box = list(cs[1].GetBox(False, False))\n"
+      "fixed0 = [c.IsFixed() for c in cs]\n"
+      "ma.fix([names[0], cs[2]])\nfixed1 = [c.IsFixed() for c in cs]\n"
+      "ma.fix(cs[0], fixed=False)\nfixed2 = [c.IsFixed() for c in cs]\n"
+      "part_color = offb.color()\n"
+      "comp_color = ma.set_color((.1, .9, .1), component=names[1])\n")
+    assert r("names") == ["offb_many-1", "offb_many-2", "offb_many-3"]
+    assert r("[v for c in cs for v in list(c.Transform2.ArrayData)[9:12]]") == pytest.approx(
+        [0, 0, 0, .1, .02, .03, 0, .2, 0], abs=1e-12)
+    assert r("box") == pytest.approx([.08, .03, .03, .1, .05, .04], abs=1e-9)
+    assert r("fixed0") == [False, False, False]
+    assert r("fixed1") == [True, False, True]
+    assert r("fixed2") == [False, False, True]
+    assert r("comp_color") == pytest.approx([25 / 255, 229 / 255, 25 / 255], abs=1e-9)
+    assert r("offb.color() == part_color")
+
+
+def test_add_components_fixed_and_rejected(r):
+    """fixed=True fixes every inserted component; an assembly that is not one raises TypeError."""
+    r(OFFSET_BLOCK + "bpath = offb.save(os.path.join(out, 'offb_fixed.SLDPRT'))\n"
+      "fa = Model.new_assembly()\nopened.append(fa)\n"
+      "fcs = fa.add_components([(bpath, (0, 0, 0)), (bpath, (.05, 0, 0))], fixed=True)\n"
+      "try:\n    offb.add_components([(bpath, (0, 0, 0))]); err = None\n"
+      "except TypeError as e:\n    err = str(e)\n")
+    assert r("[c.IsFixed() for c in fcs]") == [True, True]
+    assert "not an assembly" in r("err")

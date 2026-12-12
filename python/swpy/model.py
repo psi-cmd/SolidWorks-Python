@@ -644,6 +644,13 @@ class Model:
         from swpy import documents
         return documents.open_doc(path, configuration=configuration, read_only=read_only)
 
+    @classmethod
+    def import_file(cls, path, *, interconnect=False) -> "Model":
+        """Open a STEP/IGES/Parasolid/... file as a new unsaved document. interconnect=False makes
+        plain imported bodies (3D Interconnect off for the load, preference restored)."""
+        from swpy import documents
+        return documents.import_file(path, interconnect=interconnect)
+
     def activate(self) -> "Model":
         """Make this document the active window."""
         from swpy import documents
@@ -685,6 +692,17 @@ class Model:
         ValueError with the material unchanged."""
         from swpy import documents
         documents.set_material(self, name, database=database, configuration=configuration)
+
+    def color(self, component=None):
+        """(r, g, b) in 0..1 of the part, or of an assembly component; None if not set."""
+        from swpy import documents
+        return documents.color(self, component)
+
+    def set_color(self, rgb, *, component=None):
+        """Colour the part, or one assembly component (IComponent2 or name). rgb in 0..1; returns
+        the stored colour (8-bit channels)."""
+        from swpy import documents
+        return documents.set_color(self, rgb, component=component)
 
     @staticmethod
     def materials(database=None) -> list:
@@ -1533,6 +1551,18 @@ class Model:
         """Mate features of an assembly (IFeature; GetTypeName2() is 'MateCoincident', ...)."""
         from swpy import assembly
         return assembly.mates(self)
+
+    def add_components(self, items, *, fixed=False) -> list:
+        """Insert many components at once: items (path, at) or (path, at, rotation), each placed by
+        its origin (rotation: 9 numbers or 3 rows, the component's axes in assembly coordinates).
+        Returns them in order; nothing is fixed unless fixed=True."""
+        from swpy import assembly
+        return assembly.add_components(self, items, fixed=fixed)
+
+    def fix(self, components, fixed=True) -> list:
+        """Fix components (IComponent2, names or a list); fixed=False floats them."""
+        from swpy import assembly
+        return assembly.fix(self, components, fixed)
 
     def bom(self, top_level=True, *, include_excluded=False, parts_only=False) -> list:
         """Bill of materials: [{'path', 'name', 'config', 'quantity'}]. top_level=False counts nested

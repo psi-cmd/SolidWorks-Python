@@ -136,3 +136,101 @@ RuntimeError: ('12-1', 'C:\\Users\\longbang-cmd\\projects\\SolidWorks-Python\\ex
 22.106 Section View B-B [1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 26, 27]
 23.639 Drawing View1 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
 32.205 exported ZPTZ
+0.002 start
+0.002 import 1
+0.004 Traceback (most recent call last):
+  File "deliver.py", line 84, in batch
+  File "deliver.py", line 39, in import_parts
+AttributeError: type object 'Model' has no attribute 'import_file'
+
+0.002 start
+0.002 import 1
+0.488 Traceback (most recent call last):
+  File "deliver.py", line 84, in batch
+  File "deliver.py", line 52, in import_parts
+  File "C:\Users\longbang-cmd\projects\SolidWorks-Python\python\swpy\model.py", line 705, in set_color
+    return documents.set_color(self, rgb, component=component)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\longbang-cmd\projects\SolidWorks-Python\python\swpy\documents.py", line 147, in set_color
+    raise FeatureError(f"colour {rgb} not taken (read back {got})")
+swpy.build.FeatureError: colour [0.42, 0.54, 0.65] not taken (read back (0.4196078431372549, 0.5372549019607843, 0.6470588235294118))
+
+0.003 start
+0.003 import 1
+0.56 saved 1 1108571.1659
+0.577 import 2
+1.865 saved 2 73749.362
+1.9 import 3
+2.955 saved 3 70342.6103
+2.995 import 4
+3.993 saved 4 23389.9618
+4.01 import 5
+5.039 saved 5 904.7787
+5.053 import 6
+6.259 saved 6 2684.3864
+6.274 import 7
+7.353 saved 7 4449.1595
+7.367 import 8
+8.4 saved 8 2258.8051
+8.414 import 9
+9.429 saved 9 15953.6647
+9.443 import 10
+10.577 saved 10 7674.9592
+10.591 import 11
+11.715 saved 11 91.0506
+11.73 import 12
+12.849 saved 12 3322.2342
+12.863 import 13
+13.952 saved 13 10593.6512
+13.967 import 14
+14.996 saved 14 16376.7189
+15.012 import 15
+16.124 saved 15 4618.2054
+16.187 import 16
+17.609 saved 16 261.0586
+17.625 import 17
+18.742 saved 17 9388.9585
+18.76 import 18
+20.386 saved 18 152.3238
+20.4 import 19
+21.422 saved 19 3584.8913
+21.435 import 20
+22.444 saved 20 185814.7448
+22.459 import 21
+23.475 saved 21 4236.3528
+23.488 import 22
+24.534 saved 22 7877.02
+24.554 import 23
+25.662 saved 23 3149.6037
+25.745 import 24
+26.809 saved 24 2771.5826
+26.822 import 25
+27.935 saved 25 9528.617
+27.949 import 26
+28.982 saved 26 98.9602
+28.998 import 27
+30.047 saved 27 1942.4603
+30.064 import 28
+31.164 saved 28 663.4982
+31.228 import 29
+32.261 saved 29 291.641
+32.274 parts ready
+34.416 add 32
+37.648 rebuilt 32 1577640.0263931986
+40.268 exported JJ
+4.37 plan [0.05948198667594999, 0.07887, 0.31251801332405, 0.23113]
+5.704 main [0.06276744770616115, 0.34111999999999976, 0.29850857894193883, 0.51088] (0.18063801332405, 0.473) (0.18063801332405, 0.353)
+7.541 wedge [0.3576055486255948, 0.34111999999999965, 0.6106415752736948, 0.51088]
+9.67 linkage [0.3576055486255948, 0.08662, 0.5999176019218048, 0.22338]
+9.907 iso [0.6598735363527873, 0.37180251198412795, 0.8101264636472126, 0.5281974880158721]
+11.277 pin_height 120.0
+11.415 height 146.0
+11.546 diameter_g6 35.0
+11.839 diameter_r6 18.0
+12.234 base_width 105.0
+12.435 slot_spacing 170.0
+13.204 Section View A-A [1, 2, 20]
+14.705 Section View C-C [1, 2, 13, 14, 15, 16, 17, 18, 19, 20, 27]
+17.038 Section View B-B [1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 26, 27]
+18.466 Drawing View1 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+26.99 exported ZPTZ

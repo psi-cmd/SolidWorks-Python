@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import traceback
 from time import perf_counter
-from System import Array, Double, String
 
 folder = HERE / 'fixture'
 layout = json.loads((folder/'layout.json').read_text('utf8'))
@@ -24,22 +23,20 @@ def log(*values):
         print(round(perf_counter()-start,3), *values, file=stream)
 
 
+COLORS = {'1': (.42, .54, .65), '20': (.88, .68, .33), '25': (.32, .35, .38)}
+ROTATIONS = {'2': (-1, 0, 0, 0, -1, 0, 0, 0, 1), '3': (0, 1, 0, 0, 0, 1, 1, 0, 0)}
+
+
 def import_parts(initial=None):
-    preference=swconst.swUserPreferenceToggle_e.swMultiCAD_Enable3DInterconnect
-    original=sw.GetUserPreferenceToggle(preference)
+    sw.DocumentVisible(False, 1)        # import without opening windows
     try:
-        sw.SetUserPreferenceToggle(preference,False)
-        sw.DocumentVisible(False,1)
         for number, row in parts.items():
             target=folder/f'{native_name(number)}.SLDPRT'
             source=folder/f'{number}.stp'
             if target.exists() and target.stat().st_mtime >= source.stat().st_mtime:
                 continue
             log('import', number)
-            doc, errors = initial if number=='1' and initial else sw.LoadFile4(str(source),'r',None,0)
-            if errors or not doc:
-                raise RuntimeError((number,errors))
-            model=Model(doc)
+            model=Model(initial[0]) if number=='1' and initial else Model.import_file(source)
             try:
                 volume=model.mass['volume']*1e9
                 tolerance=.001 if number in ('16','18') else .0001
@@ -51,61 +48,26 @@ def import_parts(initial=None):
                     model.props['标准']=row['standard']
                 for key,value in NOTES.get(number,{}).items():
                     model.props[key]=value
-                if number in ('1','20','25'):
-                    color={'1':[.42,.54,.65], '20':[.88,.68,.33], '25':[.32,.35,.38]}[number]
-                    doc.MaterialPropertyValues=Array[Double](color+[.3,.8,.25,.45,0,0])
+                if number in COLORS:
+                    model.set_color(COLORS[number])
                 model.save(str(target))
                 log('saved',number,round(volume,4))
             finally:
-                sw.CloseDoc(doc.GetPathName() or doc.GetTitle())
+                model.close(discard=True)
     finally:
-        sw.DocumentVisible(True,1)
-        sw.SetUserPreferenceToggle(preference,original)
+        sw.DocumentVisible(True, 1)
 
 
 def assembly():
     model=Model.new_assembly(units='mm')
-    native=model.doc.as_('IAssemblyDoc')
-    expected={}
-    paths=[]
-    transforms=[]
-    rotations={'2':(-1,0,0,0,-1,0,0,0,1), '3':(0,1,0,0,0,1,1,0,0)}
-    for number,row in parts.items():
-        rotation=rotations.get(number,(1,0,0,0,1,0,0,0,1))
-        for index,(position,_) in enumerate(row['poses'],1):
-            values=list(rotation)+[length*.001 for length in position]+[1,0,0,0]
-            expected[f'{native_name(number)}-{index}']=values
-            paths.append(str(folder/f'{native_name(number)}.SLDPRT'))
-            transforms.extend(values)
+    items=[(folder/f'{native_name(number)}.SLDPRT', [length*.001 for length in position], ROTATIONS.get(number))
+           for number,row in parts.items() for position,_ in row['poses']]
     try:
-        log('add',len(paths))
-        native.AddComponents3(Array[String](paths),Array[Double](transforms),Array[String](['']*len(paths)))
-        components={part.Name2:part for part in native.GetComponents(True)}
-        if components.keys()!=expected.keys():
-            raise ValueError(sorted(components))
-        model.doc.ClearSelection2(True)
-        for name,component in components.items():
-            if folder / (name.split('-')[0]+'.SLDPRT') != Path(component.GetPathName()):
-                raise RuntimeError((name,component.GetPathName()))
-            values=expected[name]
-            error=max(abs(actual-want) for actual,want in zip(component.Transform2.ArrayData,values))
-            if error>1e-7:
-                log('adjust',name,error)
-                if component.IsFixed():
-                    component.Select4(False,None,False)
-                    native.UnfixComponent()
-                    model.doc.ClearSelection2(True)
-                model.transform_component(component,sw.GetMathUtility().CreateTransform(Array[Double](values)))
-        for component in components.values():
-            if not component.IsFixed():
-                component.Select4(True,None,False)
-        native.FixComponent()
-        model.doc.ClearSelection2(True)
-        model.doc.ForceRebuild3(False)
-        for name,component in components.items():
-            error=max(abs(actual-want) for actual,want in zip(component.Transform2.ArrayData,expected[name]))
-            if error>1e-7 or not component.IsFixed():
-                raise RuntimeError((name,error,component.IsFixed()))
+        log('add',len(items))
+        components=model.add_components([item if item[2] else item[:2] for item in items], fixed=True)
+        model.rebuild(force=True)
+        if any(not component.IsFixed() for component in components):
+            raise RuntimeError('not all components fixed')
         log('rebuilt',len(components),model.mass['volume']*1e9)
         model.doc.ShowNamedView2('*Isometric',7)
         model.doc.ViewZoomtofit2()

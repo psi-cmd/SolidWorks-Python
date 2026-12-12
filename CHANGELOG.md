@@ -42,6 +42,13 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- `Model.import_file(path)`: a STEP/IGES/Parasolid/... file as a new document with plain imported bodies
+  (3D Interconnect turned off for the load and restored; `LoadFile4` also refuses forward slashes).
+- `add_components(items, *, fixed=False)`: many components in one `AddComponents3` call, each placed by
+  its origin with an optional rotation, returned in order and checked; `fix(components, fixed=True)`
+  fixes or floats components by object or name.
+- `color()` / `set_color(rgb, *, component=None)`: part colour, or one component's in an assembly
+  (SOLIDWORKS truncates each channel to 8 bits).
 - `add_component(..., anchor="origin")`: the component origin goes to `at` (SOLIDWORKS places the
   bounding-box centre there; a part whose origin is a corner landed off by half its size).
 - `curve_sketch(items)`: a linked 3D sketch of sketch segments or edges (SketchUseEdge3), so

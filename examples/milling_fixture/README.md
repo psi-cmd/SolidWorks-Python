@@ -34,7 +34,7 @@
 
 在本目录用安装 CadQuery、NumPy 和 SciPy 的 Python 执行 `python jig.py` 建立整套零件及位姿表，不需要 SolidWorks。局部修改时可执行 `python jig.py 4 7`，仅重建所列件，并复用未受影响的候选对求交结果。修改共用参数时列出全部受影响的件号。第二、三题可各自执行 `python complement/build.py`、`python puzzle/puzzle.py`。
 
-在 Host 的 SolidWorks Python 环境中运行以下批处理。导入阶段按 STEP 与原生件修改时间跳过已完成件，装配阶段用 `AddComponents3` 一次插入全部实例。只改工程图时可只调用 `drawing()`。
+在 Host 的 SolidWorks Python 环境中运行以下批处理。导入阶段用 SwPy `Model.import_file` 把 STEP 导入为普通实体，按 STEP 与原生件修改时间跳过已完成件；装配阶段用 `add_components` 按原点一次插入并固定全部实例。只改工程图时可只调用 `drawing()`。
 
 ```python
 from pathlib import Path

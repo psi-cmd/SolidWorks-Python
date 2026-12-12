@@ -1,6 +1,7 @@
 """Use the same Host namespace as deliver.py to reproduce the A1 sheet."""
 from swpy import drawing as D
 from math import sqrt
+from System import Array, Double
 
 
 def draw_views():

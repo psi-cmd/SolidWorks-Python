@@ -137,6 +137,98 @@ def _place_origin(model, comp, at):
         raise FeatureError(f"placing the origin of {comp.Name2} at {tuple(at)} failed")
 
 
+def _rotation(value):
+    """9 numbers (Transform2 order: the component's X, Y and Z axes in assembly coordinates) from
+    None, 9 numbers or 3 rows of 3."""
+    if value is None:
+        return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    flat = [float(v) for row in value for v in (row if hasattr(row, "__len__") else [row])]
+    if len(flat) != 9:
+        raise ValueError(f"rotation needs 9 numbers or 3 rows of 3, got {value!r}")
+    rows = [flat[0:3], flat[3:6], flat[6:9]]
+    for i in range(3):
+        for j in range(3):
+            dot = sum(a * b for a, b in zip(rows[i], rows[j]))
+            if abs(dot - (i == j)) > 1e-6:
+                raise ValueError(f"rotation is not orthonormal: {value!r}")
+    det = (rows[0][0] * (rows[1][1] * rows[2][2] - rows[1][2] * rows[2][1])
+           - rows[0][1] * (rows[1][0] * rows[2][2] - rows[1][2] * rows[2][0])
+           + rows[0][2] * (rows[1][0] * rows[2][1] - rows[1][1] * rows[2][0]))
+    if det < 0:
+        raise ValueError(f"rotation is a reflection: {value!r}")
+    return flat
+
+
+def add_components(model, items, *, fixed=False):
+    """Insert many components in one native call (IAssemblyDoc.AddComponents3), each placed by its
+    own origin. items: (path, at) or (path, at, rotation) with `at` in SI and `rotation` 9 numbers or
+    3 rows - the component's X, Y and Z axes in assembly coordinates (Transform2 order); the files
+    need not be open. Returns the components in the order given. Nothing is fixed (unlike
+    add_component, where SOLIDWORKS fixes the first one) unless fixed=True fixes them all.
+    Raises FileNotFoundError, or FeatureError if a component is missing or not where asked."""
+    paths, transforms, wanted = [], [], []
+    for item in items:
+        if len(item) not in (2, 3):
+            raise ValueError(f"expected (path, at) or (path, at, rotation), got {item!r}")
+        path = os.path.abspath(item[0])
+        if os.path.splitext(path)[1].lower() not in (".sldprt", ".sldasm"):
+            raise ValueError(f"not a part or assembly: {path}")
+        at = [float(v) for v in item[1]]
+        if len(at) != 3:
+            raise ValueError(f"position needs 3 numbers, got {item[1]!r}")
+        values = _rotation(item[2] if len(item) == 3 else None) + at
+        if not os.path.isfile(path):
+            raise FileNotFoundError(path)
+        paths.append(path)
+        transforms.extend(values + [1.0, 0.0, 0.0, 0.0])
+        wanted.append(values)
+    if not paths:
+        return []
+    from System import Array, Double, String
+    native = _assembly(model)
+    added = list(native.AddComponents3(Array[String](paths), Array[Double](transforms),
+                                       Array[String]([""] * len(paths))) or [])
+    if len(added) != len(paths):
+        raise FeatureError(f"AddComponents3 inserted {len(added)} of {len(paths)} components")
+    for comp, path, values in zip(added, paths, wanted):
+        if os.path.normcase(comp.GetPathName()) != os.path.normcase(path):
+            raise FeatureError(f"{comp.Name2} refers to {comp.GetPathName()}, not {path}")
+        got = list(comp.Transform2.ArrayData)[:12]
+        if max(abs(g - v) for g, v in zip(got, values)) > 1e-9:
+            raise FeatureError(f"{comp.Name2} placed at {got}, not {values}")
+    if fixed:
+        fix(model, added)
+    return added
+
+
+def fix(model, components, fixed=True):
+    """Fix components in place (fixed=False floats them). components: IComponent2, names, or a list
+    of either; already fixed or floating ones are left as they are. Returns the components."""
+    if isinstance(components, str) or not hasattr(components, "__iter__"):
+        components = [components]
+    found = []
+    for item in components:
+        comp = component(model, item) if isinstance(item, str) else item
+        if comp is None:
+            raise FeatureError(f"no component {item!r}")
+        found.append(comp)
+    change = [c for c in found if bool(c.IsFixed()) != bool(fixed)]
+    if change:
+        doc = model.doc
+        doc.ClearSelection2(True)
+        for comp in change:
+            if not comp.Select4(True, None, False):
+                doc.ClearSelection2(True)
+                raise FeatureError(f"cannot select {comp.Name2}")
+        native = _assembly(model)
+        native.FixComponent() if fixed else native.UnfixComponent()
+        doc.ClearSelection2(True)
+        wrong = [c.Name2 for c in change if bool(c.IsFixed()) != bool(fixed)]
+        if wrong:
+            raise FeatureError(f"{'fixing' if fixed else 'floating'} {wrong} failed")
+    return found
+
+
 def bom(model, top_level=True, *, include_excluded=False, parts_only=False):
     """Computed BOM, excluding suppressed and normally BOM-excluded occurrences.
 

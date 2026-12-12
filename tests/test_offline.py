@@ -677,10 +677,33 @@ _U = Untouchable()
     lambda: drawing.add_view(_U, "x.SLDASM", scale=(1, 0)),
     lambda: drawing.add_view(_U, "x.SLDASM", scale=(1, 1.5, 2)),
     lambda: __import__("swpy.assembly").assembly.add_component(_U, "x.SLDPRT", anchor="corner"),
+    lambda: __import__("swpy.assembly").assembly.add_components(_U, [("x.SLDPRT",)]),
+    lambda: __import__("swpy.assembly").assembly.add_components(_U, [("x.step", (0, 0, 0))]),
+    lambda: __import__("swpy.assembly").assembly.add_components(_U, [("x.SLDPRT", (0, 0))]),
+    lambda: __import__("swpy.assembly").assembly._rotation([1, 0, 0, 0, 1, 0]),
+    lambda: __import__("swpy.assembly").assembly._rotation([2, 0, 0, 0, 1, 0, 0, 0, 1]),
+    lambda: __import__("swpy.assembly").assembly._rotation([[1, 0, 0], [0, 1, 0], [0, 0, -1]]),   # mirror
+    lambda: documents.import_file("x.SLDPRT"),
+    lambda: documents.set_color(_U, (1, 0)),
+    lambda: documents.set_color(_U, (1, 0, 2)),
 ])
 def test_drawing_arguments_rejected(call):
     with pytest.raises(ValueError):
         call()
+
+
+def test_rotation_forms():
+    """add_components rotations: None is the identity, 3 rows and 9 numbers are the same matrix."""
+    rot = __import__("swpy.assembly").assembly._rotation
+    assert rot(None) == [1, 0, 0, 0, 1, 0, 0, 0, 1]
+    assert rot([[0, 1, 0], [-1, 0, 0], [0, 0, 1]]) == rot([0, 1, 0, -1, 0, 0, 0, 0, 1]) == [0, 1, 0, -1, 0, 0, 0, 0, 1]
+
+
+def test_missing_component_file():
+    with pytest.raises(FileNotFoundError):
+        __import__("swpy.assembly").assembly.add_components(_U, [("no/such/part.SLDPRT", (0, 0, 0))])
+    with pytest.raises(FileNotFoundError):
+        documents.import_file("no/such/part.step")
 
 
 def test_gtol_symbols_complete():

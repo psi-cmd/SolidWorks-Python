@@ -77,6 +77,77 @@ def open_doc(path, *, configuration=None, read_only=False):
     return model
 
 
+def import_file(path, *, interconnect=False):
+    """Open a neutral CAD file (STEP, IGES, Parasolid, ACIS, ...) as a new, unsaved SOLIDWORKS
+    document; save it with model.save(path). interconnect=False (default) turns 3D Interconnect off
+    for the load, so the geometry becomes plain imported bodies (an 'Imported' feature, editable
+    with SOLIDWORKS tools); True keeps whatever the user preference does (with 3D Interconnect on,
+    a feature linked to the source file). The preference is restored afterwards.
+    Raises FileNotFoundError, ValueError for SOLIDWORKS documents (use open_doc), or FeatureError
+    with the native load errors."""
+    path = os.path.abspath(path)            # LoadFile4 refuses forward slashes
+    if os.path.splitext(path)[1].lower() in _TYPES:
+        raise ValueError(f"{os.path.basename(path)} is a SOLIDWORKS document: use open_doc")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    sw = _sw()
+    toggle = _c.swUserPreferenceToggle_e.swMultiCAD_Enable3DInterconnect
+    before = sw.GetUserPreferenceToggle(toggle)
+    try:
+        if not interconnect and before:
+            sw.SetUserPreferenceToggle(toggle, False)
+        doc, errors = sw.LoadFile4(path, "r", None, 0)
+    finally:
+        if sw.GetUserPreferenceToggle(toggle) != before:
+            sw.SetUserPreferenceToggle(toggle, before)
+    if doc is None:
+        reasons = [k for k, v in _LOAD_ERRORS.items() if errors & v] or [str(errors)]
+        raise FeatureError(f"import {os.path.basename(path)} failed: {', '.join(reasons)}")
+    from swpy.model import Model
+    return Model(doc)
+
+
+_LIGHTING = [0.3, 0.8, 0.25, 0.45, 0.0, 0.0]   # ambient, diffuse, specular, shininess, transparency, emission
+
+
+def _color_target(model, component):
+    if component is None:
+        if "IPartDoc" not in model.doc.interfaces:
+            raise TypeError("a document colour needs a part; pass component= in an assembly")
+        return model.doc
+    if isinstance(component, str):
+        from swpy import assembly
+        found = assembly.component(model, component)
+        if found is None:
+            raise FeatureError(f"no component {component!r}")
+        return found
+    return component
+
+
+def color(model, component=None):
+    """(r, g, b) in 0..1 of a part, or of an assembly component's own colour; None if not set."""
+    values = list(_color_target(model, component).MaterialPropertyValues or [])
+    return tuple(values[:3]) if len(values) >= 3 and min(values[:3]) >= 0 else None
+
+
+def set_color(model, rgb, *, component=None):
+    """Colour a part (the document's colour) or, with component= (IComponent2 or name), one
+    component in an assembly without touching its part. rgb: three numbers in 0..1. The lighting
+    values already there are kept. SOLIDWORKS truncates each channel to 8 bits: returns the colour read back."""
+    rgb = [float(v) for v in rgb]
+    if len(rgb) != 3 or not all(0.0 <= v <= 1.0 for v in rgb):
+        raise ValueError(f"rgb needs three numbers in 0..1, got {rgb!r}")
+    from System import Array, Double
+    target = _color_target(model, component)
+    values = list(target.MaterialPropertyValues or [])
+    lighting = values[3:9] if len(values) >= 9 else list(_LIGHTING)
+    target.MaterialPropertyValues = Array[Double](rgb + lighting)
+    got = color(model, component)
+    if got is None or max(abs(g - v) for g, v in zip(got, rgb)) > 1 / 255 + 1e-9:   # channels are truncated to 8 bits
+        raise FeatureError(f"colour {rgb} not taken (read back {got})")
+    return got
+
+
 def activate(model):
     """Make the document the active window. Returns the model."""
     doc = _sw().ActivateDoc3(model.doc.GetTitle(), False,
