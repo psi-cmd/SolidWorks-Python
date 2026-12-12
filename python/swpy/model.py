@@ -2069,6 +2069,21 @@ class Model:
         from swpy import assembly
         assembly.show_exploded(self, shown, name)
 
+    def geometry_check(self, *, short_edge=1e-4, small_face=1e-4, sliver=1e-4,
+                       knife_angle=math.radians(5)) -> dict:
+        """SOLIDWORKS Utilities geometry check: counts of short edges, small / sliver faces, knife
+        edges and vertices, discontinuous edges and faces."""
+        from swpy import utilities
+        return utilities.geometry_check(self, short_edge=short_edge, small_face=small_face, sliver=sliver,
+                                        knife_angle=knife_angle)
+
+    def compare_geometry(self, modified, *, config="", modified_config="", report=None) -> dict:
+        """SOLIDWORKS Utilities geometry comparison of this (saved) part with `modified` (a Model
+        or a path): unique / modified faces, added / removed volume regions, areas, volumes."""
+        from swpy import utilities
+        return utilities.compare_geometry(self, modified, reference_config=config,
+                                          modified_config=modified_config, report=report)
+
     def recognize_features(self, kinds=("extrude", "revolve", "holes", "fillets"), *, fix_sketches=False,
                            allow_errors=False) -> list:
         """FeatureWorks: rebuild an imported body as features; returns the new feature names."""

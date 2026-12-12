@@ -1145,3 +1145,22 @@ def test_wire_path_topology():
         p([((0, 0, 0), (1, 0, 0)), ((1 + 1e-5, 0, 0), (2, 0, 0))], 1e-8)
     with pytest.raises(ValueError, match="not connected"):                              # two loops
         p([((0, 0, 0), (1, 0, 0)), ((1, 0, 0), (0, 0, 0)), ((5, 0, 0), (6, 0, 0)), ((6, 0, 0), (5, 0, 0))], 1e-8)
+
+
+def test_utilities_compare_report_parsing():
+    from swpy import utilities
+    text = ("Compare Geometry Report Results Face Comparison Reference Part Modified Part Unique Face(s) 2 2 "
+            "Modified Face(s) 4 4 Volume Comparison Volume Type Number of Regions Material Removed 0 "
+            "Material Added 2 Common Volume(s) 1 Mass Properties Parameter Reference Part Modified Part "
+            "Surface Area 5600mm^2 5640mm^2 Volume 5800mm^3 6000mm^3 Center of Gravity (-0mm, 2.03mm, -0mm) "
+            "Modified Face(s) Pair 1 Property Face 43 Face 47 Surface Area 2300mm^2 2280mm^2")
+    got = utilities._parse_compare(text)
+    assert got["faces"] == {"unique": (2, 2), "modified": (4, 4)}
+    assert got["volumes"] == {"removed": 0, "added": 2, "common": 1}
+    assert got["area"] == pytest.approx((5600e-6, 5640e-6))
+    assert got["volume"] == pytest.approx((5800e-9, 6000e-9))
+    with pytest.raises(ValueError):
+        utilities.geometry_check(None, short_edge=0)
+    with pytest.raises(ValueError):
+        utilities.geometry_check(None, knife_angle=4.0)
+

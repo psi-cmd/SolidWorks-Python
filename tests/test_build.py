@@ -8030,3 +8030,44 @@ def test_collision_detection_with_placed_copies(r):
     assert r("left") == 0                  # the collision groups are removed again
     assert r("stayed") == .05
 
+
+# -- Batch 78: SOLIDWORKS Utilities (geometry check, geometry comparison)
+
+def test_utilities_geometry_check_and_compare(r):
+    """A 50 mm wedge rising 3 degrees has one knife edge below a 5 degree threshold and none below
+    2 degrees, and two 2.6 mm edges shorter than 3 mm. A 60 x 40 x 2 plate with a 10 x 10 x 10 boss
+    against the same plate with a 12 mm wide boss: 5800 vs 6000 mm3, the boss's top and three sides
+    modified, two regions of material added, none removed."""
+    r("import math\nfrom swpy import utilities\n"
+      "wg = Model.new_part(units='mm')\nopened.append(wg)\n"
+      "h = .05 * math.tan(math.radians(3))\n"
+      "with wg.sketch(wg.planes.front) as s:\n"
+      "    s.line((0, 0), (.05, 0)); s.line((.05, 0), (.05, h)); s.line((.05, h), (0, 0))\n"
+      "wg.extrude(s, .01)\nwg.save(os.path.join(out, 'knife_wedge.SLDPRT'))\n"
+      "knife5 = wg.geometry_check(knife_angle=math.radians(5), short_edge=.003)\n"
+      "knife2 = wg.geometry_check(knife_angle=math.radians(2))['knife_edges']\n"
+      "def plate(name, w):\n"
+      "    m = Model.new_part(units='mm'); opened.append(m)\n"
+      "    with m.sketch(m.planes.top) as s:\n        s.rect((0, 0), .06, .04)\n"
+      "    m.extrude(s, .002)\n"
+      "    with m.sketch(m.planes.top) as s:\n        s.rect((0, 0), w, .01)\n"
+      "    m.extrude(s, .012)\n"
+      "    return m, m.save(os.path.join(out, name))\n"
+      "pa, path_a = plate('cmp_a.SLDPRT', .01)\npb, path_b = plate('cmp_b.SLDPRT', .012)\n"
+      "diff = pa.compare_geometry(pb)\n"
+      "kept = utilities.compare_geometry(path_a, path_b, report=os.path.join(out, 'cmp_report'))['report']\n"
+      "kept_ok = os.path.isfile(os.path.join(kept, 'gtReport', 'details.htm'))\n"
+      "try:\n    pa.compare_geometry(path_a)\n    same = None\nexcept ValueError as e:\n    same = str(e)\n"
+      "try:\n    pa.compare_geometry(pb, report=kept)\n    again = None\nexcept ValueError as e:\n    again = str(e)\n")
+    k5 = r("knife5")
+    assert k5["knife_edges"] == 1 and k5["short_edges"] == 2
+    assert r("knife2") == 0
+    d = r("diff")
+    assert d["faces"]["modified"] == [4, 4]
+    assert d["volumes"] == {"removed": 0, "added": 2, "common": 1}
+    assert abs(d["volume"][0] - 5800e-9) < 1e-12 and abs(d["volume"][1] - 6000e-9) < 1e-12
+    assert d["report"] is None
+    assert r("kept_ok") is True
+    assert "different" in r("same")
+    assert "exists" in r("again")          # an existing report folder hung the tool: refused
+
