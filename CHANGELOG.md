@@ -42,6 +42,7 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- Dome features: `dome` (raised or reversed, spherical or elliptical).
 - FeatureWorks (`swpy.featureworks`): `recognize_features` rebuilds an imported body as features.
 - SpeedPak: `add_speedpak`, `speedpaks`, `use_speedpak`.
 - Mate references and SmartMates: `add_mate_reference`, `mate_references`, `smart_mate`.

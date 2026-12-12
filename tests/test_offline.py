@@ -731,6 +731,8 @@ _U = Untouchable()
     lambda: __import__("swpy.assembly").assembly.add_speedpak(_U, "geometry", 1.5),
     lambda: __import__("swpy.featureworks").featureworks.recognize_features(_U, ["sweep"]),
     lambda: __import__("swpy.featureworks").featureworks.recognize_features(_U, []),
+    lambda: build.dome(_U, _U, 0),
+    lambda: build.dome(_U, [], .005),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])

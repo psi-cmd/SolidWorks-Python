@@ -1417,6 +1417,11 @@ class Model:
         from swpy import build
         return build.variable_fillet(self,edge,start_radius,end_radius,middle_radius=middle_radius,view=view)
 
+    def dome(self, faces, height, *, reverse=False, elliptical=False) -> "IFeature":
+        """Dome (or, reverse=True, a dent) of `height` m on faces; elliptical for round faces."""
+        from swpy import build
+        return build.dome(self, faces, height, reverse=reverse, elliptical=elliptical)
+
     def shell(self, faces, thickness, outward=False, *, alternate=None) -> "IFeature":
         """Hollow the part with wall thickness, removing faces (a face, a list or a Faces query)."""
         from swpy import build

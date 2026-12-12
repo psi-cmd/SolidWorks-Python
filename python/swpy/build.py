@@ -3062,6 +3062,42 @@ def chamfer(model, items, distance, angle=None, *, distance2=None, distance3=Non
     return _check(feature, "chamfer", "distance too large for the selected edges?")
 
 
+def dome(model, faces, height, *, reverse=False, elliptical=False):
+    """Dome on planar or curved faces: `height` m (the distance of the top above the face; for a
+    circular face and elliptical=False the dome is a spherical cap), reverse=True makes it a
+    dent, elliptical=True an elliptical surface (on circular / elliptical faces). The volume must
+    grow (or shrink when reversed). Returns the Dome feature."""
+    import math
+    if not math.isfinite(height) or height <= 0:
+        raise ValueError("dome height must be positive")
+    items = _as_list(faces)
+    if not items or any("IFace2" not in getattr(f, "interfaces", ()) for f in items):
+        raise ValueError("dome requires face references")
+    doc = model.doc
+    before = doc.FeatureByPositionReverse(0)
+    doc.ClearSelection2(True)
+    volume = model.mass_properties()["volume"]
+    try:
+        if _select(doc, items, mark=1) != len(items):
+            raise FeatureError("dome: face selection failed")
+        doc.InsertDome(float(height), bool(reverse), bool(elliptical))
+    finally:
+        doc.ClearSelection2(True)
+    feature = doc.FeatureByPositionReverse(0)
+    if feature is None or feature == before or feature.GetTypeName2() != "Dome":
+        raise FeatureError("dome failed: the faces need a boundary SOLIDWORKS can dome over", what="dome")
+    _check(feature, "dome")
+    from swpy._interop import sldworks
+    data = sldworks.IDomeFeatureData2(feature.GetDefinition())
+    if abs(data.Height - height) > 1e-9 or bool(data.Elliptical) != bool(elliptical):
+        raise FeatureError(f"dome reads back height {data.Height}, elliptical {data.Elliptical}")
+    change = model.mass_properties()["volume"] - volume
+    if (change <= 0) != bool(reverse):
+        raise FeatureError(f"dome changed the volume by {change} m^3 "
+                           f"({'expected a loss' if reverse else 'expected a gain'})")
+    return feature
+
+
 def shell(model, faces, thickness, outward=False, *, alternate=None):
     """Shell with optional ordered (face, thickness) pairs; lengths in metres."""
     import math

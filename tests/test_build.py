@@ -7902,3 +7902,30 @@ def test_featureworks_rebuilds_imported_bodies(r):
     assert "Revolution" in r("types_ring") or "RevCut" in r("types_ring")
     assert "BaseBody" not in r("left")
 
+
+# -- Batch 75: dome
+
+def test_dome_spherical_cap_dent_and_box(r):
+    """A 5 mm dome on a 40 mm cylinder's top adds a spherical cap (pi h (3a^2 + h^2) / 6); a
+    reversed one on the bottom takes the same away; an elliptical dome on a block top reaches
+    5 mm above it."""
+    r("cyl = Model.new_part(units='mm')\nopened.append(cyl)\n"
+      "with cyl.sketch(cyl.planes.top) as s:\n    s.circle((0, 0), .02)\n"
+      "cyl.extrude(s, .01)\ncyl.save(os.path.join(out, 'dome_cyl.SLDPRT'))\n"
+      "cyl.doc.ClearSelection2(True)\nv0 = cyl.mass_properties()['volume']\n"
+      "top = next(f for f in cyl.faces if abs(f.Normal[1] - 1) < 1e-9)\n"
+      "d1 = cyl.dome(top, .005)\nv1 = cyl.mass_properties()['volume']\n"
+      "bottom = next(f for f in cyl.faces if abs(f.Normal[1] + 1) < 1e-9)\n"
+      "d2 = cyl.dome(bottom, .005, reverse=True)\nv2 = cyl.mass_properties()['volume']\n"
+      "blk = Model.new_part(units='mm')\nopened.append(blk)\n"
+      "with blk.sketch(blk.planes.top) as s:\n    s.rect((0, 0), .04, .03)\n"
+      "blk.extrude(s, .01)\nblk.save(os.path.join(out, 'dome_blk.SLDPRT'))\n"
+      "btop = next(f for f in blk.faces if abs(f.Normal[1] - 1) < 1e-9)\n"
+      "d3 = blk.dome(btop, .005)\n"
+      "ytop = blk.doc.GetBodies2(0, True)[0].GetExtremePoint(0, 1, 0, 0, 0, 0)[2]\n")
+    cap = math.pi * .005 * (3 * .02 ** 2 + .005 ** 2) / 6
+    assert r("v1 - v0") == pytest.approx(cap, rel=1e-4)
+    assert r("v1 - v2") == pytest.approx(cap, rel=1e-4)
+    assert r("[d1.GetTypeName2(), d2.GetTypeName2(), d3.GetTypeName2()]") == ["Dome"] * 3
+    assert r("ytop") == pytest.approx(.015, abs=1e-6)
+
