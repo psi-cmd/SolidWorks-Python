@@ -22,7 +22,7 @@ import math
 import os
 
 M = mm  # noqa: F821  (swpy session globals)
-HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition"
+HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\gearbox"
 PARTS = os.path.join(HERE, "parts")
 asm = Model.new_assembly(units="mm")
 TOL = 1e-6

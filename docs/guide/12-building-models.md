@@ -436,7 +436,7 @@ circular edges) of two gears: b turns teeth_a/teeth_b times as far as a, in the 
 selected axes; `flip=True` for the same sense. A component mounted the other way round has its axis
 reversed, so an internal gear mounted face-down needs no flip. Rotations count relative to the line
 joining the two axes, so planets carried round by a carrier mesh correctly: sun-planet and
-planet-ring gear mates plus a free carrier give the planetary ratio (examples/competition/assembly.py,
+planet-ring gear mates plus a free carrier give the planetary ratio (examples/gearbox/assembly.py,
 11/3 measured). Mate the parts that carry the planet axes to the carrier, not to the housing, or the
 gear chain locks.
 
@@ -605,7 +605,7 @@ print(motion["groups"]["input"]["ratio"], motion["findings"])
   mated only on their axis (circlips, pins, screws, seals) from turning about their own axis.
 * What it does not check: strength, tolerance stacks beyond the nominal model, tilt about axes square
   to the group axis, and whether the declaration itself is right. No findings means the model agrees
-  with the declared reading, not that the design is correct. examples/competition/neighbours.py is the
+  with the declared reading, not that the design is correct. examples/gearbox/neighbours.py is the
   full check of a planetary gearbox.
 
 In assemblies, `model.faces` / `model.edges` cover **all components**, in assembly context: filter them

@@ -6,7 +6,7 @@ import math
 import os
 
 M = mm  # noqa: F821  (swpy session globals)
-OUT = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition\parts"
+OUT = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\gearbox\parts"
 os.makedirs(OUT, exist_ok=True)
 # Drawing material -> (nearest SOLIDWORKS library material, density in g/cm3 used for the table
 # comparison). The library densities differ slightly; the log shows both masses.  # 65Mn, 35, Q235 all ~7.85

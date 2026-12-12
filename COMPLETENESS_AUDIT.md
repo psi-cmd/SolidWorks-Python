@@ -594,7 +594,7 @@ Full plate chain rerun in order: 18/18 passed. Full suite not rerun
 ### Batch 19 — rt43 (driven by a real task)
 
 Task: 12th Gaojiao Cup planetary gearbox, part 1 housing, from the
-competition drawing (examples/competition/housing.py): 2 mm shell revolve,
+competition drawing (examples/gearbox/housing.py): 2 mm shell revolve,
 counterbored and self-tapping bosses, 8 keys, 3 rib sets with mirror,
 45-degree reference plane through the axis and circular patterns. Result
 61.878 cm3, 65.0 g at ABS 1.05 vs 64 g in the parts table; one body, no
@@ -612,7 +612,7 @@ test_rib + new case 2/2; housing script on rt43 identical volume.
 
 Task: the three gears (sun z=24, planet z=20, internal z=64, m=1) had no
 sketch support for involute teeth. Parts built in
-examples/competition/batch_a.py (8 parts, each one body, no feature errors,
+examples/gearbox/batch_a.py (8 parts, each one body, no feature errors,
 rebuild True; mass vs parts table: sun 8.03/8.556 g, planet 5.34/5.23,
 internal 24.64/24.113, input shaft 71.6/68, output shaft 87.4/89, bushing
 14.56/14, planet shaft 3.53/4; seal ring 6.79 vs table 1 g is inconsistent
@@ -631,7 +631,7 @@ Runtime rt44: hashes verified, registered, SOLIDWORKS restarted; on rt44
 
 ### Batch 21 — rt44 (gearbox batch B, no plugin change)
 
-examples/competition/batch_b.py: upper cover (2 mm shell revolve, 8
+examples/gearbox/batch_b.py: upper cover (2 mm shell revolve, 8
 patterned mid-plane ribs with locating tabs, boss sets with spigots),
 planet carrier (spline bore, drafted cast rivet pins), carrier support,
 pulley (hub with square-in-circle bore, four channel spokes built as a
@@ -648,7 +648,7 @@ front; IModelDocExtension.SaveAs3 to .jpg renders the view reliably.
 
 ### Batch 22 — rt45 (gearbox batch C: small parts)
 
-examples/competition/batch_c.py: oil seal, circlip 12, screw ST3.5x12,
+examples/gearbox/batch_c.py: oil seal, circlip 12, screw ST3.5x12,
 washer 8, nut M8 (drawing values). One body each, no feature errors,
 rebuild True; seal, washer and nut volumes equal hand values exactly,
 screw within 0.2%. Mass vs table: circlip 0.60/0.52, screw 1.30/1.19,
@@ -666,7 +666,7 @@ docstring corrected: it named a non-existent reload_swpy()).
 
 ### Batch 23 — rt46 (gearbox assembly)
 
-examples/competition/assembly.py: all 18 parts, 33 components, 77 mates (concentric + coincident
+examples/gearbox/assembly.py: all 18 parts, 33 components, 77 mates (concentric + coincident
 face mates picked by drawing dimensions, plane parallel/angle mates for orientation and gear phase);
 no mate errors, rebuild True, BOM quantities equal table 1. Every component transform was compared
 with the hand-derived axial stack (housing h: cover -51, carrier 6, support 38, planets 21 at r22,
@@ -696,7 +696,7 @@ toolbar layout. Close through pywin32 CloseAllDocuments + ExitApp and wait inste
 | A03 | Gearbox: 8 gear mates (sun-planet 24:20, planet-ring 20:64), carrier/planet/sun orientation by positioning-only mates, support mated to the carrier. Native gear mates count rotation relative to the line of centres (planet-to-carrier test: planet followed the carrier rigidly), so the sun-planet-ring chain gives correct planetary motion once the planet axes are carried by the carrier; with the support mated to the housing the chain locked (OverDefined). The internal gear is mounted face-down, so its mate needs no flip (flip=True gave planet -9.6 instead of +9.6 deg relative to the carrier). Carrier driven -30 deg in 5 deg steps of a temporary angle mate: input/sun/pulley 3.669 (11/3 = 3.667), planet -2.2017 (-2.2), output and support 1.0, internal gear 0. SetTransformAndSolve2 on a geared component returns True but moves nothing; a single 30 deg dimension step left an unconverged state (fixed internal gear reported -28 deg). | 0.07% ratio deviation is solver tolerance; rest pose 0.01 deg off after removing the driver. |
 | A01 | Interference volume 0 is not proof: the planet's dia 24 collar overlaps the internal teeth (34.65 mm3 computed offline from the same outline: annulus r7..12 x 1.5 against the teeth) but read 0.0 at the exact symmetric start pose and 30.4 after a 0.004 deg move. Documented in interference() and the guide. | |
 
-examples/competition/animate.py: carrier 0..90 deg in 3 deg steps (sun 330 = 22 pitches, planets
+examples/gearbox/animate.py: carrier 0..90 deg in 3 deg steps (sun 330 = 22 pitches, planets
 -198 = 11 pitches, so the GIF loops), outer parts hidden, Top view, 30 JPG frames -> gearbox_rotation.gif.
 Open drawing question (unchanged geometry): the planet collar dia 24 sits inside both the sun and the
 internal gear tooth zones (sun 6.8, internal 34.7 mm3 per planet) with the carrier on the cover tabs.
@@ -710,7 +710,7 @@ internal gear tooth zones (sun 6.8, internal 34.7 mm3 per planet) with the carri
 | P1 | Outward normal of a curved face: ISurface.EvaluateAtPoint gives the surface normal first, and the face points the other way when FaceInSurfaceSense() is True (the opposite of what the name suggests). Checked on all 496 planar faces of the gearbox parts against IFace2.Normal; cylinder bores then point to the axis, shaft faces away. Used by neighbours(patches=True). | Not exposed as its own helper. |
 | P0 | IClearanceVerificationMgr.SetComponentsOrFacesToCheck returns (True, 0) for a VARIANT array but registers nothing (GetComponentsOrFacesToCheck None); added to the dispatch-array argument table, now registers both components. | CalculateClearances returned None in every combination tried (CheckClearanceBetween 0/1, threshold 1-50 mm, Faces None or empty; reading CheckClearanceBetween back gave the other value), and afterwards interference detection on the same document returned [] until it was reopened. Not wrapped; neighbours() uses ClosestDistance instead. |
 
-Gearbox neighbour analysis (examples/competition/neighbours.py, report neighbours.md): parts grouped by
+Gearbox neighbour analysis (examples/gearbox/neighbours.py, report neighbours.md): parts grouped by
 motion (stationary, input, carrier, 4 planets); every contact between groups is a journal, thrust face,
 seal lip or gear mesh, and every moving group has stops both ways (axial gaps up to 0.5 mm count as end
 float), radial support and a drive. Two readings were corrected on its evidence:
@@ -736,7 +736,7 @@ with the other mates on the part, with the same arguments.
 | P1 | IFeature.GetSpecificFeature2() on a component's reference plane taken in assembly context (component_planes) returns an IRefPlane whose release after its part document has closed takes SOLIDWORKS down: create it (with or without reading .Transform), close the assembly, then close the part -> RPC_E_CALL_FAILED, reproduced every time; forcing gc.collect() and System.GC.Collect()/WaitForPendingFinalizers() before closing avoids it, a plain angle mate on the same planes does not trigger it. motion_check takes the default planes' normals from the component transform instead. Found as a crash in the test teardown. | The proxy does not release RCWs deterministically; other part-internal objects reached through assembly-context features may behave the same. |
 | P1 | IDragOperator (BeginDrag/Drag/EndDrag, every TransformType/DragMode tried) moved only the dragged component, and the next rebuild put it back; IComponent2.SetTransformAndSolve2 returned True and changed nothing for constrained or gear-coupled components, and moved the whole assembly when given the fixed housing. Restoring Transform2 of every component after a gear-driven move left the gears out of phase by 0.77 mm. Mechanisms are therefore driven by a temporary angle mate and turned back the same way. | Not wrapped. |
 
-Gearbox design check (examples/competition/neighbours.py, report neighbours.md) rewritten on swpy.analysis:
+Gearbox design check (examples/gearbox/neighbours.py, report neighbours.md) rewritten on swpy.analysis:
 the old script's motion-group bookkeeping became declarations (groups, interface rules, press fits, torque
 locks). Driving the carrier 2 degrees: frame still, every group rigid, input 3.6667 (11/3) and planets
 -3.2 (64/20) per carrier turn about their own pins, back in place. New findings the old script did not
@@ -931,7 +931,7 @@ drawing finds them.
 
 ### Batch 42 — rt56 (raw COM most used by scripts: documents, units, material, deleting features)
 
-Chosen from the raw calls left in examples/competition and the tests: every script created parts with
+Chosen from the raw calls left in examples/gearbox and the tests: every script created parts with
 NewDocument + the default template and set MMGS with SetUserPreferenceInteger, closed documents with
 CloseDoc, computed mass from its own density table, and deleted features with Select2 + DeleteSelection2.
 
@@ -1040,19 +1040,19 @@ CloseDoc, computed mass from its own density table, and deleted features with Se
 
 | ID | Implemented / verified | Remaining |
 | --- | --- | --- |
-| A04/N02 assembly drawing | `examples/competition/drawing.py`: A2, 1:1, GB frame (25 / 10 mm) and a 180 x 56 title block of our own (merged cells, thick border; the installed 'a2 - gb' format has an English title block), section A-A over the left half, top view moved to the upper right as reference view B with its viewing arrow (RemoveAlignment + Position); an earlier layout was A2 GB format at 1:1.5 with full section A-A with 12 components uncut, top view, balloons 1-18 numbered as table 1, GB parts list on the title block (header at the bottom), overall height 221.6 mm (= the assembly box, -139.7..81.9) and pulley dia 150, technical requirements, title block notes. Plugin findings: CreateSectionViewAt5 ignores ExcludedComponents (IDrSection.SetExcludedComponents takes them: hatches 52 -> 44 on the gearbox, 2 fewer for two pins in the test); NewSheet3 rounds the scale to integers and the first view rescales the sheet (swAutomaticScaling3ViewDrawings), ISheet.SetScale keeps 1:1.5; BOM balloons keep the BOM number whatever custom text SetBomBalloonText is given (returns True), so own numbers are note balloons (SetBalloon) attached to the same entity, whose leader then ends at the same point; GetVisibleEntities2(None) on an assembly view misses most components, and component edges are in part space; a sheet selected by name is deleted by DeleteSelection2, not EditDelete; after automatic view scaling the first view keeps the rescaled sheet's scale (UseSheetScale set back); unconstrained sheet-sketch lines print blue, fixed ones black. Live test: block + two pins (scale 1:1.5 kept, components mapped 20 mm x 2/3 apart, 2 hatches fewer, note balloons beside the view, table widths / FangSong). | GB gear and thread conventions (SOLIDWORKS draws real teeth), fit dimensions from the part drawings, part 9 redesign drawing (question 5). |
+| A04/N02 assembly drawing | `examples/gearbox/drawing.py`: A2, 1:1, GB frame (25 / 10 mm) and a 180 x 56 title block of our own (merged cells, thick border; the installed 'a2 - gb' format has an English title block), section A-A over the left half, top view moved to the upper right as reference view B with its viewing arrow (RemoveAlignment + Position); an earlier layout was A2 GB format at 1:1.5 with full section A-A with 12 components uncut, top view, balloons 1-18 numbered as table 1, GB parts list on the title block (header at the bottom), overall height 221.6 mm (= the assembly box, -139.7..81.9) and pulley dia 150, technical requirements, title block notes. Plugin findings: CreateSectionViewAt5 ignores ExcludedComponents (IDrSection.SetExcludedComponents takes them: hatches 52 -> 44 on the gearbox, 2 fewer for two pins in the test); NewSheet3 rounds the scale to integers and the first view rescales the sheet (swAutomaticScaling3ViewDrawings), ISheet.SetScale keeps 1:1.5; BOM balloons keep the BOM number whatever custom text SetBomBalloonText is given (returns True), so own numbers are note balloons (SetBalloon) attached to the same entity, whose leader then ends at the same point; GetVisibleEntities2(None) on an assembly view misses most components, and component edges are in part space; a sheet selected by name is deleted by DeleteSelection2, not EditDelete; after automatic view scaling the first view keeps the rescaled sheet's scale (UseSheetScale set back); unconstrained sheet-sketch lines print blue, fixed ones black. Live test: block + two pins (scale 1:1.5 kept, components mapped 20 mm x 2/3 apart, 2 hatches fewer, note balloons beside the view, table widths / FangSong). | GB gear and thread conventions (SOLIDWORKS draws real teeth), fit dimensions from the part drawings, part 9 redesign drawing (question 5). |
 
 ### Batch 58 — assembly drawing fixes from competition 13 (indexing head)
 
 | ID | Implemented / verified | Remaining |
 | --- | --- | --- |
-| N01/N02 drawing views | Found reviewing `examples/competition13` (A1 drawing at 2:3). (1) View scales: `add_view(scale=2/3)` wrote `ScaleDecimal` and the label read "0.666667 : 1"; scales are now set through `IView.ScaleRatio` (a number becomes its nearest small fraction, a pair such as (1, 1.5) is kept), labels read 2:3 / 1:1.5, sections inherit the ratio; live 1/3 -> [1, 3], (1, 1.5) -> [1, 1.5]. (2) Section hatching: every part had the same direction, adjacent parts indistinguishable. `IFaceHatch.Face` gives no component (GetComponent None, not selectable in the view, visible-face matching only hits parts at the origin), and the setters of `Pattern`, `PatternId` and `Definition` throw NotImplementedException, so per-component hatching of our own is out of reach. `IDrSection.SetAutoHatch(True)` (SOLIDWORKS auto hatching, now `section_view(auto_hatch=True)` by default) alternates the direction (0 / 90 deg on top of the 45 deg pattern) between touching components only: live, two blocks side by side get two angles with it and one without; pins standing apart keep the block's direction. On the indexing head housing / flanges / base alternate in both sections (PDF checked). The pattern still follows each part's material (ANSI32 steel, ANSI33 bronze); `UseMaterialHatch=False` keeps it, and the part preference swMaterialPropertyCrosshatchPattern is accepted but not taken up by the drawing. (3) `balloons(layout="sides")`: ordering the column by leader-end height crossed leaders when ends bunched at different depths (A-A bottom left, 10 balloons); slots are now assigned by 2-opt on total leader length (a crossing pair is always longer than the swapped pair). Offline: 300 random bunches, the height order crossed, the assignment never; the A-A column no longer crosses (PDF). | GB single-line metal pattern (needs per-material hatch), simplified gear representation, leader ends SOLIDWORKS attaches to nearly the same point. |
+| N01/N02 drawing views | Found reviewing `examples/indexing_head` (A1 drawing at 2:3). (1) View scales: `add_view(scale=2/3)` wrote `ScaleDecimal` and the label read "0.666667 : 1"; scales are now set through `IView.ScaleRatio` (a number becomes its nearest small fraction, a pair such as (1, 1.5) is kept), labels read 2:3 / 1:1.5, sections inherit the ratio; live 1/3 -> [1, 3], (1, 1.5) -> [1, 1.5]. (2) Section hatching: every part had the same direction, adjacent parts indistinguishable. `IFaceHatch.Face` gives no component (GetComponent None, not selectable in the view, visible-face matching only hits parts at the origin), and the setters of `Pattern`, `PatternId` and `Definition` throw NotImplementedException, so per-component hatching of our own is out of reach. `IDrSection.SetAutoHatch(True)` (SOLIDWORKS auto hatching, now `section_view(auto_hatch=True)` by default) alternates the direction (0 / 90 deg on top of the 45 deg pattern) between touching components only: live, two blocks side by side get two angles with it and one without; pins standing apart keep the block's direction. On the indexing head housing / flanges / base alternate in both sections (PDF checked). The pattern still follows each part's material (ANSI32 steel, ANSI33 bronze); `UseMaterialHatch=False` keeps it, and the part preference swMaterialPropertyCrosshatchPattern is accepted but not taken up by the drawing. (3) `balloons(layout="sides")`: ordering the column by leader-end height crossed leaders when ends bunched at different depths (A-A bottom left, 10 balloons); slots are now assigned by 2-opt on total leader length (a crossing pair is always longer than the swapped pair). Offline: 300 random bunches, the height order crossed, the assignment never; the A-A column no longer crosses (PDF). | GB single-line metal pattern (needs per-material hatch), simplified gear representation, leader ends SOLIDWORKS attaches to nearly the same point. |
 
 ### Batch 59 — interface problems reported by competition 13
 
 | ID | Implemented / verified | Remaining |
 | --- | --- | --- |
-| D/A interfaces | From `examples/competition13/README.md`. (1) Materials: SetMaterialPropertyName2 with an empty database refuses '1.0503 (C45)' and '0.6015 (EN-GJL-150)' (only in 'SolidWorks DIN Materials'); `set_material` now passes the one database listing the name. Live: densities read back from mass properties 7800 / 7250 / 8300 kg/m3 for C45, EN-GJL-150, Tin Bearing Bronze; an unknown name still raises. (2) Images: a part behind a newer document saved as background only (lightest pixel 212/255); `export` of .jpg/.png/.bmp/.tif activates and redraws the document, then reactivates the previous one. Live: the block shows, the newer document is active afterwards. (3) Placement: AddComponent5 puts the bounding-box centre at the given point (a corner-origin block's origin at -20, -10, -5 mm for (0, 0, 0)); `add_component(anchor="origin")` moves it so the origin is there, unfixing and refixing the first component. Live: (0, 0, 0) and (100, 20, 0) mm exact, first fixed, default unchanged (80, 10, -5). The default stays the native centre: existing assemblies and tests rely on it. (4) drive: IMeasure folds plane angles into 0..90 deg (a pair at 100 deg reads 80), and an angle mate at that value flipped a phased gear pair; drive raised and left the parts moved. It now tries the supplement after restoring the transforms. Live, 2:3 gear pair at phases 30/100/160/200/250/320 deg: every 10 deg drive completes, driven / driving exactly -2/3, only the original mates remain (tests at 100 and 250). | Distance drivers with the same sign ambiguity (not seen). |
+| D/A interfaces | From `examples/indexing_head/README.md`. (1) Materials: SetMaterialPropertyName2 with an empty database refuses '1.0503 (C45)' and '0.6015 (EN-GJL-150)' (only in 'SolidWorks DIN Materials'); `set_material` now passes the one database listing the name. Live: densities read back from mass properties 7800 / 7250 / 8300 kg/m3 for C45, EN-GJL-150, Tin Bearing Bronze; an unknown name still raises. (2) Images: a part behind a newer document saved as background only (lightest pixel 212/255); `export` of .jpg/.png/.bmp/.tif activates and redraws the document, then reactivates the previous one. Live: the block shows, the newer document is active afterwards. (3) Placement: AddComponent5 puts the bounding-box centre at the given point (a corner-origin block's origin at -20, -10, -5 mm for (0, 0, 0)); `add_component(anchor="origin")` moves it so the origin is there, unfixing and refixing the first component. Live: (0, 0, 0) and (100, 20, 0) mm exact, first fixed, default unchanged (80, 10, -5). The default stays the native centre: existing assemblies and tests rely on it. (4) drive: IMeasure folds plane angles into 0..90 deg (a pair at 100 deg reads 80), and an angle mate at that value flipped a phased gear pair; drive raised and left the parts moved. It now tries the supplement after restoring the transforms. Live, 2:3 gear pair at phases 30/100/160/200/250/320 deg: every 10 deg drive completes, driven / driving exactly -2/3, only the original mates remain (tests at 100 and 250). | Distance drivers with the same sign ambiguity (not seen). |
 
 ### Batch 60 — sheet-scale frame (competition 13 regenerated)
 

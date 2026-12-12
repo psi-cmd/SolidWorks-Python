@@ -9,7 +9,7 @@ import math
 import os
 from swpy import drawing as D, swconst as C
 
-HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition"
+HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\gearbox"
 ASM = os.path.join(HERE, "gearbox.SLDASM")
 OUT = os.path.join(HERE, "gearbox_drawing")
 MM = 1e-3

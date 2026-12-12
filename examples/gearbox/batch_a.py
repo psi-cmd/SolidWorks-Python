@@ -7,7 +7,7 @@ import math
 import os
 
 M = mm  # noqa: F821  (swpy session globals)
-OUT = os.path.join(os.path.dirname(r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition\x"), "parts")
+OUT = os.path.join(os.path.dirname(r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\gearbox\x"), "parts")
 os.makedirs(OUT, exist_ok=True)
 # Drawing material -> (nearest SOLIDWORKS library material, density in g/cm3 used for the table
 # comparison). The library densities differ slightly; the log shows both masses.

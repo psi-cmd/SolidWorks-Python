@@ -51,7 +51,7 @@ All notable changes to this project are documented here. The format follows
 - `curve_edges(feature)`: current edges of a projected (reference) curve after rebuilds where
   `IReferenceCurve.GetSegments` returns None (SOLIDWORKS keeps the first wrapper): persistent IDs recorded
   by `projected_curve` and the wire body of the surviving edges, also when the curve splits.
-- **Assembly drawings** (worked through on the competition gearbox, `examples/competition/drawing.py`):
+- **Assembly drawings** (worked through on the competition gearbox, `examples/gearbox/drawing.py`):
   `section_view(exclude=)` leaves shafts, pins and fasteners uncut; `balloons(numbers=, style=, layout="sides")`
   numbers balloons from your own parts list (GB underline style) in columns that keep leaders apart;
   `table(widths=, row_height=, text_height=, font=, merge=, border=)` for a GB parts list and title block;

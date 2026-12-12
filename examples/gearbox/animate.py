@@ -7,7 +7,7 @@
 import math
 import os
 
-HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition"
+HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\gearbox"
 FRAMES = os.path.join(HERE, "frames")
 STEP = 3
 os.makedirs(FRAMES, exist_ok=True)

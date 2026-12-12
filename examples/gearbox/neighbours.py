@@ -15,7 +15,7 @@ import os
 from swpy import analysis
 
 M = mm  # noqa: F821  (swpy session globals)
-HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition"
+HERE = r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\gearbox"
 PATH = os.path.join(HERE, "gearbox.SLDASM")
 asm = Model.open(PATH)  # noqa: F821  (the open document if it is already open)
 

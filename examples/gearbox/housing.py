@@ -123,7 +123,7 @@ rib_hub = housing.rib(s, 1 * M)
 housing.circular_pattern([rib_hub], axis, 4)
 
 housing.material = "ABS"                                   # library ABS: 1.02 g/cm3
-housing.save(r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\competition\housing.SLDPRT")
+housing.save(r"C:\Users\longbang-cmd\projects\SolidWorks-Python\examples\gearbox\housing.SLDPRT")
 mass = housing.mass
 log.update(volume_cm3=mass["volume"] / (10 * M) ** 3,
            abs_mass_g=round(mass["volume"] * 1.05e6, 1),          # ABS ~1.05 g/cm3; table 1 says 64 g
