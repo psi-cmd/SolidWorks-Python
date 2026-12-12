@@ -43,7 +43,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - Draft and undercut analysis (`draft_analysis`, `undercut_analysis`), zebra stripes (`zebra`) and
-  collision detection with placed copies of components (`collides`).
+  collision detection with placed copies of components (`collides`, and the overlapping pairs
+  from `collisions`).
 - Weld symbols (`weld_symbol`), general tables in parts and assemblies (`table`), flat pattern views
   and bend tables (`flat_pattern_view`, `bend_table`).
 - Dome features: `dome` (raised or reversed, spherical or elliptical).

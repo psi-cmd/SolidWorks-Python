@@ -1873,6 +1873,11 @@ class Model:
         from swpy import assembly
         return assembly.collides(self, moves, contact=contact)
 
+    def collisions(self, moves) -> list:
+        """Assembly: the component pairs that would overlap with components placed elsewhere."""
+        from swpy import assembly
+        return assembly.collisions(self, moves)
+
     def weld_symbol(self, entity, symbol="FILL", left="", right="", *, contour="none", other_side=None,
                     field=None, all_around=False) -> "IWeldSymbol":
         """ISO weld symbol on an edge / face / sketch segment (part, assembly or drawing view)."""

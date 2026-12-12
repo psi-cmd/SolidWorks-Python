@@ -746,6 +746,7 @@ _U = Untouchable()
     lambda: __import__("swpy.render").render.zebra(_U, colors=((0, 0, 0),)),
     lambda: assembly.collides(_U, {}),
     lambda: assembly.collides(_U, {"a-1": (0, 0)}),
+    lambda: assembly.collisions(_U, {}),
     lambda: documents.set_color(_U, (1, 0)),
     lambda: documents.set_color(_U, (1, 0, 2)),
 ])

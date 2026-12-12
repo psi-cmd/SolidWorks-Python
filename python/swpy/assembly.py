@@ -1009,6 +1009,32 @@ def collides(model, moves, *, contact=False):
     16-number transform (rotation 3 x 3, translation, scale, 0, 0, 0, as IMathTransform.ArrayData).
     The components do not move: SOLIDWORKS' collision detection checks the placed copies against
     each other and against the rest. contact=True counts touching faces as a collision."""
+    def query(cdm):
+        found = cdm.IsCollisionPresent(bool(contact))
+        if found < 0:
+            raise FeatureError("collision detection needs two groups")
+        return found == 1
+    return _collision_query(model, moves, query)
+
+
+def collisions(model, moves):
+    """Which components would collide (overlap) with components moved to new places, `moves` as
+    for `collides`: [{'components': (name, name), 'penetrating': True}, ...]. Touching faces are
+    not reported (ICollisionDetectionManager.GetCollisions with contact counted read no collision
+    even for an overlap; use collides(contact=True) for touching)."""
+    def query(cdm):
+        count, found = cdm.GetCollisions(False, None)
+        if count < 0:
+            raise FeatureError("collision detection needs two groups")
+        return [{"components": tuple(x.Name2 for x in (c.GetComponents() or [])),
+                 "penetrating": bool(c.IsPenetrating())} for c in list(found or [])[:count]]
+    return _collision_query(model, moves, query)
+
+
+def _collision_query(model, moves, query):
+    """Place `moves` in fresh collision groups, run `query(manager)` once and remove the groups.
+    A placement answers one query: the first GetCollisions / IsCollisionPresent takes the result,
+    later ones read no collision (or a stale one), so every query gets its own groups."""
     if not moves:
         raise ValueError("give at least one component to move")
     placed = []
@@ -1047,7 +1073,7 @@ def collides(model, moves, *, contact=False):
             if g.SetComponents(dispatch_array([c])) != 0:
                 raise FeatureError(f"cannot put {c.Name2} in a collision group")
             # IMathTransform objects must go as a VT_DISPATCH array; a VARIANT array reads as a
-            # size mismatch. (ICollisionDetectionManager.GetCollisions brought SOLIDWORKS down.)
+            # size mismatch.
             if g.ApplyTransforms(dispatch_array([mu.CreateTransform(where)])) != 0:
                 raise FeatureError(f"cannot place {c.Name2} for collision detection")
         if rest:
@@ -1058,16 +1084,11 @@ def collides(model, moves, *, contact=False):
         if len(groups) < 2:
             raise ValueError("collision detection needs two groups: move a component of an assembly "
                              "with other components, or move two")
-        found = cdm.IsCollisionPresent(bool(contact))
-        if found < 0:
-            raise FeatureError("collision detection failed")
-        return found == 1
+        return query(cdm)
     finally:
-        for g in groups:
-            try:
-                cdm.RemoveGroup(g)
-            except Exception:
-                pass
+        while cdm.GetGroupCount() > 0:      # RemoveGroup takes the group's index
+            if not cdm.RemoveGroup(0):
+                break
         cdm.SetAssembly(None)
 
 

@@ -8018,8 +8018,15 @@ def test_collision_detection_with_placed_copies(r):
       "y, z = list(c2.Transform2.ArrayData)[10:12]\n"
       "got = [ca.collides({c2: (x, y, z)}, contact=k) for x in (.05, .02, .01) for k in (False, True)]\n"
       "by_name = ca.collides({c2.Name2: (.01, y, z)})\n"
+      "pairs = [ca.collisions({c2: (x, y, z)}) for x in (.05, .02, .01)]\n"
+      "left = __import__('swpy.documents').documents._sw().GetCollisionDetectionManager().GetGroupCount()\n"
       "stayed = round(list(c2.Transform2.ArrayData)[9], 9)\n")
     assert r("got") == [False, False, False, True, True, True]
     assert r("by_name") is True
+    apart, touch, overlap = r("pairs")
+    assert apart == touch == []             # only overlaps are listed
+    assert [sorted(row["components"]) for row in overlap] == [["collide_cube-1", "collide_cube-2"]]
+    assert overlap[0]["penetrating"] is True
+    assert r("left") == 0                  # the collision groups are removed again
     assert r("stayed") == .05
 
