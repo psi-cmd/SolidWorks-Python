@@ -1595,7 +1595,8 @@ class Model:
         return drawing.create_drawing(self, template, views, units=units)
 
     def add_view(self, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, config=None) -> "IView":
-        """Drawing: insert a named model view at a sheet position (m)."""
+        """Drawing: insert a named model view at a sheet position (m); scale: a number or a pair
+        (1, 1.5), shown as a ratio in the view label."""
         from swpy import drawing
         return drawing.add_view(self, model_path, view, at, scale=scale, config=config)
 
@@ -1624,11 +1625,14 @@ class Model:
         from swpy import drawing
         return drawing.views(self)
 
-    def section_view(self, view, line, at, label="A", *, flip=False, exclude=None) -> "IView":
+    def section_view(self, view, line, at, label="A", *, flip=False, exclude=None,
+                     auto_hatch=True) -> "IView":
         """Drawing: full section of `view` along line=(p1, p2) (model points or sheet positions), at `at`;
-        `exclude` components (or names) are shown uncut."""
+        `exclude` components (or names) are shown uncut; `auto_hatch` alternates the hatch direction
+        between components."""
         from swpy import drawing
-        return drawing.section_view(self, view, line, at, label, flip=flip, exclude=exclude)
+        return drawing.section_view(self, view, line, at, label, flip=flip, exclude=exclude,
+                                    auto_hatch=auto_hatch)
 
     def detail_view(self, view, center, radius, at, label="B", *, scale=None) -> "IView":
         """Drawing: detail of `view` in a circle (centre: model point or sheet position, radius: model m)."""

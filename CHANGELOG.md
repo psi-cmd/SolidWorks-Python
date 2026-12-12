@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Drawing view scales are stored as ratios: `add_view(scale=2/3)` or `scale=(1, 1.5)` labels the view 2:3 /
+  1:1.5 (it was written as a decimal and labelled "0.666667 : 1"; sections and details inherit it).
+- `section_view` turns on SOLIDWORKS auto hatching (`auto_hatch=True`): adjacent components get different
+  hatch directions, as GB/ISO assembly drawings require; every part had shared one direction.
+- `balloons(layout="sides")` assigns the balloons to the column slots by shortest total leader length, so
+  no two leaders cross; the height order alone crossed them when leader ends bunched at different depths
+  (indexing head, competition 13).
 - Drawing sheets keep their scale: `add_sheet(scale=(1, 1.5))` was rounded to 1:2 by SOLIDWORKS, and the
   first view rescaled the sheet when automatic view scaling is on.
 - `view_edges` of an assembly view returns the edges of every visible component (the native call with no

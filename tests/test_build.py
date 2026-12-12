@@ -2605,7 +2605,10 @@ def test_drawing_assembly_section_balloons_sheet(r):
     30 mm tall at x 60 / 80. A sheet at 1:1.5 keeps that scale after its first view (automatic view
     scaling had made it 1:2); the first sheet is deleted. view_edges of the front view covers all three
     components, and pin points mapped through their components lie 20 mm x 2/3 apart. A section at
-    y = 10 hatches the block and both pins; with the pins excluded, two hatches fewer. Balloons with
+    y = 10 hatches the block and both pins; with the pins excluded, two hatches fewer. Two blocks
+    side by side, cut: auto hatching gives the touching pair two directions, without it one (pins
+    standing apart keep the block's direction: only adjacent components alternate). View scales 1/3 and (1, 1.5)
+    are stored as ratios (the label shows 1:3, 1:1.5, not 0.333333:1). Balloons with
     own numbers are notes, not BOM balloons, one per part, in columns beside the view. A general
     table takes column widths, row height and FangSong for Chinese text; a title-block table merged
     cells and a thick border. The GB frame is 25 / 10 mm in; a section view moves off its parent's
@@ -2638,8 +2641,22 @@ def top_centre(name):
     return D.to_sheet(front, e.GetCurve().CircleParams[:3], D.entity_component(e))
 c1, c2 = top_centre('spin-1'), top_centre('spin-2')
 s1 = sd.section_view(front, ((-.1, .01, 0), (.2, .01, 0)), (.12, .25), 'A')
-s2 = sd.section_view(front, ((-.1, .01, 0), (.2, .01, 0)), (.3, .25), 'B', exclude=['spin'])
+s2 = sd.section_view(front, ((-.1, .01, 0), (.2, .01, 0)), (.3, .25), 'B', exclude=['spin'], auto_hatch=False)
 hatches = [s1.GetFaceHatchCount(), s2.GetFaceHatchCount()]
+auto = [s1.GetSection().GetAutoHatch(), s2.GetSection().GetAutoHatch()]
+pair = Model(sw.NewDocument(atpl, 0, 0, 0))
+opened.append(pair)
+pair.add_component(dpath)
+pair.add_component(dpath, at=(.04, 0, 0))
+ppath = pair.save(os.path.join(out, 'pair.SLDASM'))
+pd = pair.create_drawing('gb', views=None, units='mm')
+opened.append(pd)
+pf = pd.add_view(ppath, '*Front', (.15, .1), scale=(1, 2))
+angles = [sorted({round(h.Angle, 6) for h in pd.section_view(pf, ((-.1, .01, 0), (.2, .01, 0)), at, k,
+                                                             auto_hatch=k == 'A').GetFaceHatches()})
+          for at, k in (((.15, .2), 'A'), ((.3, .2), 'B'))]
+third = sd.add_view(apath, '*Top', (.35, .16), scale=1 / 3)
+ratios = [list(third.ScaleRatio), list(sd.add_view(apath, '*Right', (.38, .16), scale=(1, 1.5)).ScaleRatio)]
 excluded = sorted(c.Name2 for c in s2.GetSection().GetExcludedComponents())
 balls = sd.balloons(front, layout='sides', style='underline', numbers={'dblk': '1', 'spin': '2'})
 box = list(front.GetOutline())
@@ -2662,6 +2679,10 @@ arrow = sd.view_arrow((.3, .2), 'B').GetText()
     assert abs(c2[0] - c1[0]) == pytest.approx(.02 * 2 / 3) and c1[1] == pytest.approx(c2[1])
     h1, h2 = r("hatches")
     assert h1 - h2 == 2 and r("excluded") == ["spin-1", "spin-2"]
+    assert r("auto") == [True, False]
+    a1, a2 = r("angles")
+    assert len(a1) == 2 and len(a2) == 1       # touching blocks: two directions with auto hatching, one without
+    assert r("ratios") == [[1.0, 3.0], [1.0, 1.5]]
     assert sorted(r("balls")) == [["1", "dblk-1"], ["2", "spin-1"]] or sorted(r("balls")) == [["1", "dblk-1"], ["2", "spin-2"]]
     box = r("box")
     assert r("kinds") == [False, False] and all(x < box[0] or x > box[2] for x in r("xs"))

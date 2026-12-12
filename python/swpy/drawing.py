@@ -158,10 +158,26 @@ def create_drawing(model, template=None, views="standard", *, units=None):
     return drawing
 
 
-def add_view(model, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, config=None):
-    """Insert a named model view ('*Front', '*Top', '*Isometric' ...) at a sheet position (m)."""
-    if scale is not None and scale<=0:
+def _scale_pair(scale):
+    """A view scale as (numerator, denominator): a pair such as (1, 1.5) is kept as given, a number
+    becomes its nearest small fraction (2/3 -> (2, 3))."""
+    if isinstance(scale, (tuple, list)):
+        if len(scale) != 2:
+            raise ValueError("a view scale pair is (numerator, denominator)")
+        num, den = (float(v) for v in scale)
+    else:
+        num, den = _ratio(float(scale)) if scale > 0 else (float(scale), 1.0)
+    if num <= 0 or den <= 0:
         raise ValueError("view scale must be positive")
+    return num, den
+
+
+def add_view(model, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, config=None):
+    """Insert a named model view ('*Front', '*Top', '*Isometric' ...) at a sheet position (m).
+    scale: the view's own scale, a number (2/3) or a pair (1, 1.5); the view label shows it as the
+    ratio ('1:1.5', '2:3'), not as a decimal. Default: the sheet scale."""
+    if scale is not None:
+        scale = _scale_pair(scale)
     sheet = _drawing(model).GetCurrentSheet()
     kept = list(sheet.GetProperties2())[2:4]
     v = _drawing(model).CreateDrawViewFromModelView3(model_path, view, at[0], at[1], 0)
@@ -179,8 +195,11 @@ def add_view(model, model_path, view="*Front", at=(0.1, 0.1), *, scale=None, con
         if v.ReferencedConfiguration != config:
             raise FeatureError(f"view configuration {config!r} unavailable")
     if scale is not None:
+        from System import Array, Double
         v.UseSheetScale = False
-        v.ScaleDecimal = scale
+        v.ScaleRatio = Array[Double](list(scale))
+        if [round(x, 9) for x in v.ScaleRatio] != [round(x, 9) for x in scale]:
+            raise FeatureError(f"setting view scale {scale[0]:g}:{scale[1]:g} failed")
     return v
 
 
@@ -390,13 +409,16 @@ def _components_named(view, items):
     return out
 
 
-def section_view(model, view, line, at, label="A", *, flip=False, exclude=None):
+def section_view(model, view, line, at, label="A", *, flip=False, exclude=None, auto_hatch=True):
     """Full section of `view` cut along `line` = (p1, p2), two points the cut passes through (model points
     or sheet positions); the cut is extended across the whole view. Placed at sheet position `at` (lined
     up with the parent, as SOLIDWORKS does); `flip` looks the other way. `exclude`: assembly components
     (or their names, see `_components_named`) shown uncut, as drawing standards want shafts, pins and
     fasteners cut along their axis. Raises FeatureError, leaving no view behind, if the cut misses the
-    model (nothing hatched). Returns the section IView."""
+    model (nothing hatched). `auto_hatch` (default on, assemblies): SOLIDWORKS alternates the
+    hatch direction between components so adjacent parts are told apart, as drawing standards require
+    (the pattern still follows each material; the API cannot set a face hatch's pattern).
+    Returns the section IView."""
     excluded = _components_named(view, exclude) if exclude else []
     (ax, ay), (bx, by) = to_sheet(view, line[0]), to_sheet(view, line[1])
     dx, dy = bx - ax, by - ay
@@ -436,6 +458,12 @@ def section_view(model, view, line, at, label="A", *, flip=False, exclude=None):
             _delete(model, sec)
             raise FeatureError(f"section {label}-{label}: excluding {len(excluded)} components failed")
         model.doc.ForceRebuild3(False)
+    if auto_hatch and view.GetVisibleComponents():
+        section = sec.GetSection()
+        section.SetAutoHatch(True)
+        model.doc.ForceRebuild3(False)
+        if not section.GetAutoHatch():
+            raise FeatureError(f"section {label}-{label}: auto hatching was not accepted")
     return sec
 
 
@@ -858,9 +886,9 @@ def balloons(model, view, *, layout="square", style=None, numbers=None, gap=0.01
     your own, no BOM needed; a component without a number (None) gets no balloon. SOLIDWORKS keeps BOM
     numbers in its balloons (custom text is accepted and not shown), so these become note balloons
     with the same position and leader end. layout 'sides' (not native) puts the balloons in a column
-    left and right of the view, `gap` (m) out, each column ordered by the height of its leader ends and
-    at least `pitch` (m) apart, so no two leaders cross. Returns (text, component name) for every
-    balloon."""
+    left and right of the view, `gap` (m) out, slots at the heights of the leader ends and at least
+    `pitch` (m) apart, each balloon in the slot that keeps the leaders from crossing.
+    Returns (text, component name) for every balloon."""
     sides = layout == "sides"
     if sides:
         layout = "square"
@@ -923,29 +951,53 @@ def balloons(model, view, *, layout="square", style=None, numbers=None, gap=0.01
     return out
 
 
+def _uncrossed(ends, slots):
+    """Assign leader ends (x, y) to balloon slots (x, y), one each, so that no two leaders cross:
+    start from the top-to-bottom order and swap pairs while that shortens the leaders; a shortest
+    assignment has no crossings (two crossing leaders are always longer than the swapped pair).
+    Returns the slot index of every end."""
+    def d(a, b):
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+    order = sorted(range(len(ends)), key=lambda i: -ends[i][1])
+    ranked = sorted(range(len(slots)), key=lambda k: -slots[k][1])
+    pick = [0] * len(ends)
+    for i, k in zip(order, ranked):
+        pick[i] = k
+    better = True
+    while better:
+        better = False
+        for i in range(len(ends)):
+            for j in range(i + 1, len(ends)):
+                a, b = pick[i], pick[j]
+                if d(ends[i], slots[b]) + d(ends[j], slots[a]) < d(ends[i], slots[a]) + d(ends[j], slots[b]) - 1e-12:
+                    pick[i], pick[j] = b, a
+                    better = True
+    return pick
+
+
 def _balloon_columns(view, annotations, gap, pitch):
     """Move balloons into a column each side of the view: a balloon goes to the side of its leader end,
-    the column keeps the leader ends' top-to-bottom order, at least `pitch` apart."""
+    the slots follow the leader ends' heights, at least `pitch` apart, and the balloons take the slots
+    that keep their leaders from crossing."""
     x0, y0, x1, y1 = _outline(view)
     mid = (x0 + x1) / 2
     columns = {-1: [], 1: []}
     for a in annotations:
         lp = list(a.GetLeaderPointsAtIndex(0) or [])
         end = lp[-3:-1] if len(lp) >= 3 else list(a.GetPosition())[:2]
-        columns[1 if end[0] >= mid else -1].append((end[1], a))
+        columns[1 if end[0] >= mid else -1].append((end, a))
     for side, items in columns.items():
-        items.sort(key=lambda t: -t[0])
+        if not items:
+            continue
         x = (x1 + gap) if side > 0 else (x0 - gap)
-        y = None
-        for want, a in items:
+        ys, y = [], None
+        for want in sorted((e[1] for e, _ in items), reverse=True):
             y = want if y is None else min(want, y - pitch)
-            a.SetPosition2(x, y, 0)
-        # Pushed below the view? Shift the column back up, keeping the spacing.
-        low = min((it[1].GetPosition()[1] for it in items), default=y0)
-        if low < y0:
-            for _, a in items:
-                px, py = list(a.GetPosition())[:2]
-                a.SetPosition2(px, py + (y0 - low), 0)
+            ys.append(y)
+        shift = max(0.0, y0 - ys[-1])          # pushed below the view: move the column back up
+        slots = [(x, v + shift) for v in ys]
+        for (_, a), k in zip(items, _uncrossed([e for e, _ in items], slots)):
+            a.SetPosition2(slots[k][0], slots[k][1], 0)
 
 
 def sheet_formats():

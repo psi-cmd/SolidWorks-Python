@@ -671,6 +671,9 @@ _U = Untouchable()
     lambda: drawing.view_arrow(_U, (0, 0), " "),
     lambda: build.curve_sketch(_U, []),
     lambda: build.curve_sketch(_U, [object()]),
+    lambda: drawing.add_view(_U, "x.SLDASM", scale=0),
+    lambda: drawing.add_view(_U, "x.SLDASM", scale=(1, 0)),
+    lambda: drawing.add_view(_U, "x.SLDASM", scale=(1, 1.5, 2)),
 ])
 def test_drawing_arguments_rejected(call):
     with pytest.raises(ValueError):
@@ -1007,6 +1010,38 @@ def test_modeler_bodies_rejected():
         geometry.sweep_body(Untouchable(), [_Feat(), _Feat()], _Feat())
     with pytest.raises(ValueError):
         geometry.sweep_body(Untouchable(), _Feat(), None)
+
+
+def test_view_scale_pairs():
+    assert drawing._scale_pair(2 / 3) == (2.0, 3.0)
+    assert drawing._scale_pair((1, 1.5)) == (1.0, 1.5)
+    assert drawing._scale_pair(2) == (2.0, 1.0)
+
+
+def _crossing(p, q, r, s):
+    def o(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    return o(p, q, r) * o(p, q, s) < 0 and o(r, s, p) * o(r, s, q) < 0
+
+
+def test_balloon_leaders_uncrossed():
+    """Leader ends bunched at different depths (the A-A case of the indexing head): the height order
+    alone crosses leaders; the assignment leaves none crossing and uses every slot once."""
+    import random
+    rnd = random.Random(7)
+    plain = 0
+    for _ in range(300):
+        n = rnd.randint(2, 12)
+        ends = [(rnd.uniform(.05, .12), rnd.uniform(.10, .13)) for _ in range(n)]
+        slots = [(0.0, .13 - i * .006) for i in range(n)]
+        pick = drawing._uncrossed(ends, slots)
+        assert sorted(pick) == list(range(n))
+        assert not any(_crossing(ends[i], slots[pick[i]], ends[j], slots[pick[j]])
+                       for i in range(n) for j in range(i + 1, n))
+        order = sorted(range(n), key=lambda i: -ends[i][1])
+        plain += any(_crossing(ends[a], slots[ia], ends[b], slots[ib])
+                     for ia, a in enumerate(order) for ib, b in enumerate(order) if ia < ib)
+    assert plain > 0                       # the old height-order layout did cross
 
 
 def test_wire_path_topology():

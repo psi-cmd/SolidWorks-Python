@@ -625,7 +625,7 @@ print(drawing.export(os.path.join(out, "plate.pdf")))
 | Method | Does |
 |---|---|
 | `create_drawing(template=None, views="standard", *, units=None)` | New drawing of a **saved** part/assembly. `template`: a path or a name from `drawing.drawing_templates()` (`"gb"`, `"iso"` ...); `units`: `"mm"`, `"inch"` ... (the installed standard templates use inches). `views`: `"standard"`, `"first_angle"`, a list like `["*Front", "*Isometric"]`, or `None`. Returns a `Model` |
-| `add_view(model_path, view="*Front", at=(x, y))` | Add a named view at a sheet position (m) |
+| `add_view(model_path, view="*Front", at=(x, y), *, scale=None)` | Add a named view at a sheet position (m); `scale` 2/3 or (1, 1.5) is labelled as that ratio |
 | `add_sheet(name, size, template=...)` | New sheet; `template` a `.slddrt` path or a name from `drawing.sheet_formats()` such as `"a3 - gb"` |
 | `sheets()` / `views()` | Sheet names / views of the active sheet (`IView`) |
 
@@ -653,7 +653,7 @@ d.title_block(DrawnBy="Li", Material="ABS")                              # {prop
 
 | Method | Does |
 |---|---|
-| `section_view(view, line, at, label="A", *, flip=False)` | Full section along the line through two points, extended across the view. Raises `FeatureError` (and leaves no view) if nothing is cut |
+| `section_view(view, line, at, label="A", *, flip=False, exclude=None, auto_hatch=True)` | Full section along the line through two points, extended across the view; auto hatching gives adjacent components different hatch directions. Raises `FeatureError` (and leaves no view) if nothing is cut |
 | `detail_view(view, center, radius, at, label="B", *, scale=None)` | Detail circle; `scale` absolute, default twice the parent's |
 | `dimension(view, *entities, at=None, kind="smart")` | One or two edges/faces/vertices; `kind` `smart`, `horizontal`, `vertical`, `diameter`, `radius`. Returns the `IDisplayDimension`; `drawing.dimension_value(dd)` is its SI value |
 | `model_items(view=None, kinds=("dimensions",))` | Insert model dimensions (`all_dimensions`, `notes`, `cosmetic_threads`, `hole_callouts`); duplicates across views removed |
