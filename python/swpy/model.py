@@ -1410,10 +1410,11 @@ class Model:
         from swpy import assembly
         return assembly.component(self, name)
 
-    def add_component(self, path, at=(0.0, 0.0, 0.0), config="") -> "IComponent2":
-        """Insert a part/assembly file at a position (SI); opens it silently if needed."""
+    def add_component(self, path, at=(0.0, 0.0, 0.0), config="", *, anchor="center") -> "IComponent2":
+        """Insert a part/assembly file at a position (SI); opens it silently if needed. anchor:
+        'center' puts the bounding-box centre at `at` (native), 'origin' the component's origin."""
         from swpy import assembly
-        return assembly.add_component(self, path, at, config)
+        return assembly.add_component(self, path, at, config, anchor=anchor)
 
     def component_planes(self, component) -> "Planes":
         """Front/Top/Right planes of a component, for mates."""

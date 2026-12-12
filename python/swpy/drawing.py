@@ -262,6 +262,9 @@ def views(model):
     return out
 
 
+_IMAGES = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
+
+
 def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warning="warn"):
     """Save a copy in the format given by the extension (.step .x_t .igs .stl .pdf .dxf .dwg .png .jpg
     .3mf .sldprt ...). Drawings export all sheets to PDF by default. Returns the path.
@@ -269,7 +272,9 @@ def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warnin
     options (format settings, set for this export only): STEP {"ap": 203 or 214}; STL {"binary":
     bool, "units": "mm"/"cm"/"m"/"inch", "quality": "coarse"/"fine"}. Native warnings (e.g. a model
     with rebuild errors exports its last good geometry) go out as SaveWarning; on_warning="raise"
-    makes them a FeatureError, "ignore" drops them."""
+    makes them a FeatureError, "ignore" drops them. Images (.jpg .png .bmp .tif) are the document's
+    window as it is shown: the document is brought to the front and redrawn first (one behind another
+    document saved as an empty background), the previously active document comes back afterwards."""
     if on_warning not in _ON_WARNING:
         raise ValueError(f"on_warning must be one of {_ON_WARNING}")
     path = os.path.abspath(path)
@@ -294,6 +299,17 @@ def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warnin
             raise FeatureError("PDF sheet selection failed")
     flags = _c.swSaveAsOptions_e.swSaveAsOptions_Silent | _c.swSaveAsOptions_e.swSaveAsOptions_Copy
     previous = [get() for get, _, _ in prefs]
+    restore = None
+    if os.path.splitext(path)[1].lower() in _IMAGES:
+        # An image is the document's window: a document behind another one saved as background only
+        # (competition 13 batch screenshots). Bring it to the front and draw it first.
+        sw = _sw()
+        active = sw.ActiveDoc
+        if active is None or active.GetTitle() != model.doc.GetTitle():
+            restore = active
+            model.doc.Visible = True
+            sw.ActivateDoc3(model.doc.GetTitle(), False, 0, 0)
+        model.doc.GraphicsRedraw2()
     try:
         for _, set_, value in prefs:
             set_(value)
@@ -302,6 +318,8 @@ def export(model, path, all_sheets=True, *, sheets=None, options=None, on_warnin
     finally:
         for (_, set_, _), value in zip(prefs, previous):
             set_(value)
+        if restore is not None:
+            _sw().ActivateDoc3(restore.GetTitle(), False, 0, 0)
     if not ok:
         reasons = [k for k, v in _SAVE_ERRORS.items() if errors & v] or [str(errors)]
         raise FeatureError(f"export to {os.path.basename(path)} failed: {', '.join(reasons)}")

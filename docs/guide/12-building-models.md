@@ -402,7 +402,7 @@ print([m.GetTypeName2() for m in asm.mates()])
 
 | Method | Does |
 |---|---|
-| `add_component(path, at=(x, y, z), config="")` | Insert a part/assembly file (opened silently if needed); returns the component |
+| `add_component(path, at=(x, y, z), config="", *, anchor="center")` | Insert a part/assembly file (opened silently if needed); returns the component. SOLIDWORKS puts the centre of the bounding box at `at`; `anchor="origin"` puts the part origin there |
 | `components(top_level=True)` / `component(name)` | Components (`IComponent2`) / one by name (`"pin-1"`) |
 | `mate(a, b, kind="coincident", align="closest", flip=False, distance=0, angle=0, ratio=None, pitch=None, plane=None, position="center")` | Mate two entities; kinds: `coincident`, `concentric`, `parallel`, `perpendicular`, `tangent`, `distance`, `angle`, `gear` (`ratio=(teeth_a, teeth_b)`), `screw` and `rack_pinion` (`pitch=` travel per revolution), and the advanced `width`, `slot`, `symmetric`, `hinge`, `linear_coupler`, `universal_joint`, `profile_center`, `lock`, `cam`, see below. A mate SOLIDWORKS refuses is removed again |
 | `component_linear_pattern(components, direction, count, spacing, *, reverse=False, direction2=None, count2=1, spacing2=0, reverse2=False)` | Copies of components along an edge or axis (counts include the seed), optionally in a second direction |

@@ -674,6 +674,7 @@ _U = Untouchable()
     lambda: drawing.add_view(_U, "x.SLDASM", scale=0),
     lambda: drawing.add_view(_U, "x.SLDASM", scale=(1, 0)),
     lambda: drawing.add_view(_U, "x.SLDASM", scale=(1, 1.5, 2)),
+    lambda: __import__("swpy.assembly").assembly.add_component(_U, "x.SLDPRT", anchor="corner"),
 ])
 def test_drawing_arguments_rejected(call):
     with pytest.raises(ValueError):

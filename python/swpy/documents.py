@@ -191,19 +191,27 @@ def material(model, configuration=None):
 
 def set_material(model, name, *, database=None, configuration=None):
     """Assign a material by name (None removes it) in the active configuration, a named one, a list,
-    or 'all'. database: e.g. 'SOLIDWORKS Materials' (default: search every database). SOLIDWORKS
+    or 'all'. database: e.g. 'SOLIDWORKS Materials' (default: the database that has the name, if only
+    one does; otherwise the native search, which leaves out some databases). SOLIDWORKS
     ignores unknown names silently: the result is read back and an unknown name raises ValueError
     with every configuration's material restored."""
     _part(model)
     configs = _configs(model, configuration)
+    target = database
+    if name is not None and database is None:
+        # An empty database name searches only some databases: names from 'SolidWorks DIN Materials'
+        # such as '1.0503 (C45)' were refused. A name in exactly one database goes with that database.
+        found = {m["database"] for m in materials() if m["name"] == name}
+        if len(found) == 1:
+            target = found.pop()
     before = {config: model.doc.GetMaterialPropertyName2(config) for config in configs}
     for config in configs:
-        model.doc.SetMaterialPropertyName2(config, "" if name is None else database or "", name or "")
+        model.doc.SetMaterialPropertyName2(config, "" if name is None else target or "", name or "")
         got = model.doc.GetMaterialPropertyName2(config)
         if name is None:
             ok = not got[0]
         else:
-            ok = got[0] == name and (database is None or got[1].lower() == database.lower())
+            ok = got[0] == name and (target is None or got[1].lower() == target.lower())
         if not ok:
             for c, (old_name, old_db) in before.items():
                 model.doc.SetMaterialPropertyName2(c, old_db, old_name)

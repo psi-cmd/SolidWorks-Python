@@ -65,8 +65,16 @@ def component(model, name):
     return next((c for c in components(model, False) if c.Name2 == name), None)
 
 
-def add_component(model, path, at=(0.0, 0.0, 0.0), config=""):
-    """Insert a part or assembly file at a position (SI). The file is opened silently if needed."""
+_ANCHORS = ("center", "origin")
+
+
+def add_component(model, path, at=(0.0, 0.0, 0.0), config="", *, anchor="center"):
+    """Insert a part or assembly file at a position (SI). The file is opened silently if needed.
+    anchor: what goes to `at` - 'center', the centre of the component's bounding box (what SOLIDWORKS
+    does), or 'origin', the component's own origin (so model coordinates carry over; the first
+    component, fixed by SOLIDWORKS, stays fixed)."""
+    if anchor not in _ANCHORS:
+        raise ValueError(f"anchor must be one of {_ANCHORS}")
     from swpy import _host
     sw = _host._sw
     path = os.path.abspath(path)
@@ -99,7 +107,34 @@ def add_component(model, path, at=(0.0, 0.0, 0.0), config=""):
             sw.ActivateDoc3(model.doc.GetTitle(), False, 0, 0)
     if comp is None:
         raise FeatureError(f"adding {os.path.basename(path)} failed")
+    if anchor == "origin":
+        _place_origin(model, comp, at)
     return comp
+
+
+def _place_origin(model, comp, at):
+    """Move a newly inserted component (no mates yet) so its origin is at `at`, rotation kept."""
+    from System import Array, Double
+    from swpy import _host
+    data = list(comp.Transform2.ArrayData)
+    if max(abs(data[9 + i] - at[i]) for i in range(3)) <= 1e-12:
+        return
+    native, doc = _assembly(model), model.doc
+    fixed = comp.IsFixed()
+    if fixed:
+        doc.ClearSelection2(True)
+        comp.Select4(False, None, False)
+        native.UnfixComponent()
+        doc.ClearSelection2(True)
+    data[9:12] = [float(v) for v in at]
+    ok = comp.SetTransformAndSolve2(_host._sw.GetMathUtility().CreateTransform(Array[Double](data)))
+    if fixed:
+        comp.Select4(False, None, False)
+        native.FixComponent()
+        doc.ClearSelection2(True)
+    got = list(comp.Transform2.ArrayData)[9:12]
+    if not ok or max(abs(g - v) for g, v in zip(got, at)) > 1e-9 or comp.IsFixed() != fixed:
+        raise FeatureError(f"placing the origin of {comp.Name2} at {tuple(at)} failed")
 
 
 def bom(model, top_level=True, *, include_excluded=False, parts_only=False):
@@ -1091,11 +1126,23 @@ def _measure(model, a, b):
         doc.ClearSelection2(True)
 
 
+def _restore(model, comps, before):
+    """Put components back at recorded transforms (after a temporary mate moved them)."""
+    from System import Array, Double
+    from swpy import _host
+    mu = _host._sw.GetMathUtility()
+    for c in comps:
+        if c.Name2 in before and not c.IsFixed() and not c.IsSuppressed():
+            c.SetTransformAndSolve2(mu.CreateTransform(Array[Double](before[c.Name2])))
+    model.doc.EditRebuild3()
+
+
 def drive(model, driver, to=None, *, by=None, step=None, track=()):
     """Move a mechanism by stepping a distance or angle mate - the way motion passes through gear,
     screw, rack-pinion and limit mates (moving a component directly does not). `driver` is a distance
     or angle mate of the assembly, or a pair (a, b) of planes or planar faces: a temporary mate at their
-    measured distance (parallel) or angle is added and deleted afterwards. Give the target value `to`
+    measured distance (parallel) or angle is added and deleted afterwards (for an angle past 90 deg,
+    which IMeasure folds back, the supplement is used: whichever leaves every part in place). Give the target value `to`
     (m or rad, the mate's own value) or the change `by`. Steps of `step` (default 1 mm / 5 deg).
     At the first step the mate solver cannot meet (a limit, a locked rotation, a jammed gear chain:
     a mate gets an error) the mate goes back to the last good value and driving stops; the mechanism is
@@ -1115,14 +1162,24 @@ def drive(model, driver, to=None, *, by=None, step=None, track=()):
         a, b = driver
         parallel, distance, angle = _measure(model, a, b)
         kind = "distance" if parallel else "angle"
-        value = max(distance, 0.0) if parallel else angle
-        before = {c.Name2: list(c.Transform2.ArrayData) for c in components(model, top_level=False)}
-        temp = mate(model, a, b, kind, distance=value, angle=value)
-        # IMeasure gives angles to 8 decimals: the mate at that value turns the part by up to ~5e-9
-        moved = [n for n, c in ((c.Name2, c) for c in components(model, top_level=False))
-                 if n in before and max(abs(p - q) for p, q in zip(before[n], c.Transform2.ArrayData)) > 1e-7]
-        if moved:
+        # IMeasure folds angles into 0..90 deg, and the angle mate is unsigned: at the measured value
+        # a pair turned past 90 deg (a gear train with a phase angle) jumps to the mirrored pose. Of the
+        # measured angle and its supplement exactly one keeps every part where it is.
+        values = [max(distance, 0.0)] if parallel else [angle] + ([math.pi - angle] if angle > 1e-9 else [])
+        comps = components(model, top_level=False)
+        before = {c.Name2: list(c.Transform2.ArrayData) for c in comps}
+        moved = []
+        for value in values:
+            temp = mate(model, a, b, kind, distance=value, angle=value)
+            # IMeasure gives angles to 8 decimals: the mate at that value turns the part by up to ~5e-9
+            moved = [c.Name2 for c in comps if c.Name2 in before
+                     and max(abs(p - q) for p, q in zip(before[c.Name2], c.Transform2.ArrayData)) > 1e-7]
+            if not moved:
+                break
             _delete(model, temp)
+            temp = None
+            _restore(model, comps, before)
+        if moved:
             raise FeatureError(f"drive: the driving mate moved {', '.join(moved)}; mate the pair yourself")
         driver = temp
     try:

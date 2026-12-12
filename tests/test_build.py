@@ -2330,6 +2330,114 @@ def test_gear_mate_rejects_bad_ratio(r):
     assert None not in r("messages") and len(r("messages")) == 4
 
 
+# -- Batch 59: interface problems found by competition 13 (indexing head)
+
+OFFSET_BLOCK = (NEW_PART.format(name="offb") + "opened.append(offb)\n"
+                "with offb.sketch(offb.planes.front) as s:\n    s.rect((.02, .01), .02, .02)\n"
+                "offb.extrude(s, .01)\n")
+
+
+def test_material_found_in_its_database(r):
+    """'1.0503 (C45)' is only in 'SOLIDWORKS DIN Materials': with no database the native search
+    refused it ('unknown material', similar: '1.0503 (C45)'). The name now goes with the one database
+    that has it; the density read back from the mass properties is the library's 7800 kg/m3, EN-GJL-150
+    7250. A name in no database still raises."""
+    r(OFFSET_BLOCK + "got = {}\n"
+      "for nm in ('1.0503 (C45)', '0.6015 (EN-GJL-150)', 'Tin Bearing Bronze'):\n"
+      "    offb.set_material(nm)\n"
+      "    m = offb.mass\n"
+      "    got[nm] = [*offb.doc.GetMaterialPropertyName2(''), m['mass'] / m['volume']]\n"
+      "try:\n    offb.set_material('No such steel 123')\n    bad = None\nexcept ValueError as e:\n    bad = str(e)\n")
+    got = r("got")
+    assert got["1.0503 (C45)"][1].lower() == "solidworks din materials" and got["1.0503 (C45)"][2] == pytest.approx(7800)
+    assert got["0.6015 (EN-GJL-150)"][1].lower() == "solidworks din materials" and got["0.6015 (EN-GJL-150)"][2] == pytest.approx(7250)
+    assert got["Tin Bearing Bronze"][1].lower() == "solidworks materials" and got["Tin Bearing Bronze"][2] == pytest.approx(8300)
+    assert r("bad") and "unknown material" in r("bad")
+
+
+def test_image_export_of_a_document_behind_another(r):
+    """A part behind a newer document saved as an empty background (lightest pixel 212 of 255, no
+    part). export now brings it forward and redraws it: the 20 x 20 mm block shows (pixels darker than
+    the blank background), and the other document is active again afterwards."""
+    r(OFFSET_BLOCK + "offb.doc.ShowNamedView2('*Isometric', 7)\noffb.doc.ViewZoomtofit2()\n"
+      + NEW_PART.format(name="front_doc") + "opened.append(front_doc)\n"
+      "img = offb.export(os.path.join(out, 'behind.jpg'))\n"
+      "still_front = sw.ActiveDoc.GetTitle() == front_doc.doc.GetTitle()\n"
+      "import clr\nclr.AddReference('System.Drawing')\nfrom System.Drawing import Bitmap\n"
+      "bmp = Bitmap(img)\n"
+      "lum = [bmp.GetPixel(x, y).GetBrightness() for x in range(0, bmp.Width, 16) for y in range(0, bmp.Height, 16)]\n"
+      "bmp.Dispose()\ndark = sum(v < .75 for v in lum) / len(lum)\n")
+    assert r("still_front") is True
+    assert r("dark") > .05
+
+
+def test_add_component_origin_anchor(r):
+    """A block whose origin is a corner (centre at 20, 10, 5 mm): SOLIDWORKS puts the box centre at the
+    insertion point (origin at -20, -10, -5 mm); anchor='origin' puts the origin there, also for the
+    first component, which stays fixed."""
+    r(OFFSET_BLOCK + "bpath = offb.save(os.path.join(out, 'offb.SLDPRT'))\n"
+      "tpl = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly)\n"
+      "oa = Model(sw.NewDocument(tpl, 0, 0, 0))\nopened.append(oa)\n"
+      "c1 = oa.add_component(bpath, anchor='origin')\n"
+      "c2 = oa.add_component(bpath, at=(.1, .02, 0), anchor='origin')\n"
+      "c3 = oa.add_component(bpath, at=(.1, .02, 0))\n"
+      "t = [list(c.Transform2.ArrayData)[9:12] for c in (c1, c2, c3)]\n"
+      "fixed = [c1.IsFixed(), c2.IsFixed()]\n")
+    t = r("t")
+    assert t[0] == pytest.approx([0, 0, 0], abs=1e-12) and t[1] == pytest.approx([.1, .02, 0], abs=1e-12)
+    assert t[2] == pytest.approx([.08, .01, -.005], abs=1e-12)
+    assert r("fixed") == [True, False]
+
+
+@pytest.mark.parametrize("phase", [100, 250])
+def test_drive_gear_pair_past_ninety_degrees(r, phase):
+    """Gears 2:3 with the driving gear turned 100 / 250 deg from the base plane before the gear mate.
+    IMeasure folds the angle into 0..90 deg (100 reads 80), and a temporary angle mate at that value
+    flipped both gears to the mirrored pose: drive raised and left them there. It now takes the
+    supplement when the measured value moves parts (putting them back first): a 10 deg drive completes,
+    the driven gear turns -2/3 as far, and only the original three mates remain."""
+    r(f"""
+tpl = sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplatePart)
+def gpart(name, circles, h):
+    p = Model(sw.NewDocument(tpl, 0, 0, 0))
+    with p.sketch(p.planes.top) as s:
+        for c, rad in circles:
+            s.circle(c, rad)
+    p.extrude(s, h)
+    path = p.save(os.path.join(out, name + '.SLDPRT'))
+    sw.CloseDoc(p.doc.GetTitle())
+    return path
+bp = gpart('phbase{phase}', [((0, 0), .01), ((.03, 0), .01)], .01)
+rp = gpart('phring{phase}', [((0, 0), .02), ((0, 0), .01)], .005)
+pa = Model(sw.NewDocument(sw.GetUserPreferenceStringValue(swconst.swUserPreferenceStringValue_e.swDefaultTemplateAssembly), 0, 0, 0))
+opened.append(pa)
+base = pa.add_component(bp)
+g1 = pa.add_component(rp, at=(0, .05, 0))
+g2 = pa.add_component(rp, at=(.03, .05, 0))
+def face(c, x=None):
+    return [f for f in pa.faces.radius(.01) if f.GetComponent() == c and (x is None or abs(f.GetSurface().CylinderParams[0] - x) < 1e-9)][0]
+pa.mate(face(g1), face(base, 0.), 'concentric')
+pa.mate(face(g2), face(base, .03), 'concentric')
+from System import Array, Double
+t = math.radians({phase})
+d = list(g1.Transform2.ArrayData)
+pa.transform_component(g1, sw.GetMathUtility().CreateTransform(Array[Double]([math.cos(t), 0, -math.sin(t), 0, 1, 0, math.sin(t), 0, math.cos(t)] + d[9:12] + [1, 0, 0, 0])))
+pa.mate(face(g1), face(g2), 'gear', ratio=(2, 3))
+def turn(c):
+    d = c.Transform2.ArrayData
+    return math.degrees(math.atan2(d[2], d[0]))
+t1, t2 = turn(g1), turn(g2)
+res = pa.drive((pa.component_planes(g1).right, pa.component_planes(base).right), by=math.radians(10), step=math.radians(5))
+d1 = (turn(g1) - t1 + 540) % 360 - 180
+d2 = (turn(g2) - t2 + 540) % 360 - 180
+mates = [m.GetTypeName2() for m in pa.mates()]
+""")
+    assert r("res['complete']") is True
+    assert abs(r("d1")) == pytest.approx(10, abs=1e-6)
+    assert r("d2") / r("d1") == pytest.approx(-2 / 3, abs=1e-9)
+    assert r("mates") == ["MateConcentric", "MateConcentric", "MateGearDim"]
+
+
 def test_multisheet_drawing_and_pdf(r):
     r(NEW_PART.format(name="drawpart")+"opened.append(drawpart)\n"
       "with drawpart.sketch(drawpart.planes.front) as s:\n    s.rect((0,0),.02,.03)\n"

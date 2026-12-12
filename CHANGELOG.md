@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `set_material(name)` without a database uses the database that has the name: names from 'SolidWorks DIN
+  Materials' such as '1.0503 (C45)' were refused by the native search.
+- Image exports (.jpg/.png/.bmp/.tif) bring the document to the front and redraw it first: a document
+  behind another one was saved as an empty background. The active document is restored.
+- `drive((plane, plane), ...)` takes the supplement of the measured angle when the temporary angle mate at
+  the measured value would move parts (IMeasure folds angles past 90 deg; a phased gear pair jumped to
+  its mirror pose and drive raised). Parts moved by a rejected try are put back.
 - Drawing view scales are stored as ratios: `add_view(scale=2/3)` or `scale=(1, 1.5)` labels the view 2:3 /
   1:1.5 (it was written as a decimal and labelled "0.666667 : 1"; sections and details inherit it).
 - `section_view` turns on SOLIDWORKS auto hatching (`auto_hatch=True`): adjacent components get different
@@ -27,6 +34,8 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- `add_component(..., anchor="origin")`: the component origin goes to `at` (SOLIDWORKS places the
+  bounding-box centre there; a part whose origin is a corner landed off by half its size).
 - `curve_sketch(items)`: a linked 3D sketch of sketch segments or edges (SketchUseEdge3), so
   `boundary_surface` can take more than one multi-segment curve (a second segment group crashes SOLIDWORKS, R5b).
 - `geometry.wire_body([curves...], merge=)`: wire bodies from several curves or edges forming one path or
