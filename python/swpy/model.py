@@ -452,7 +452,8 @@ class Model:
         items restricts the calculation to native bodies/components. A coordinate
         system feature or IMathTransform changes the reported centre coordinates.
         Clear the selection first; native selection interaction has caused
-        process exits on SW 2026 SP4.1. This method does not change selection.
+        process exits on SW 2026 SP4.1. Explicit items temporarily populate the
+        native selection list; it is cleared on exit.
         """
         from swpy.com import dispatch_array
         from swpy.build import _as_list
@@ -469,16 +470,20 @@ class Model:
         mp.UseSystemUnits = True
         mp.IncludeHiddenBodiesOrComponents = include_hidden
         mp.AccuracyLevel = level
-        if items is not None:
-            mp.SelectedItems = dispatch_array(items)
-        if coordinate_system is not None:
-            transform = coordinate_system.GetDefinition().Transform if "IFeature" in coordinate_system.interfaces else coordinate_system
-            if not mp.SetCoordinateSystem(transform):
-                raise FeatureError("mass property coordinate system failed")
-        if not mp.Recalculate():
-            raise FeatureError("mass property calculation failed")
-        return {"mass":mp.Mass,"volume":mp.Volume,"area":mp.SurfaceArea,
-                "center":Vec(mp.CenterOfMass),"density":mp.Density}
+        try:
+            if items is not None:
+                mp.SelectedItems = dispatch_array(items)
+            if coordinate_system is not None:
+                transform = coordinate_system.GetDefinition().Transform if "IFeature" in coordinate_system.interfaces else coordinate_system
+                if not mp.SetCoordinateSystem(transform):
+                    raise FeatureError("mass property coordinate system failed")
+            if not mp.Recalculate():
+                raise FeatureError("mass property calculation failed")
+            return {"mass":mp.Mass,"volume":mp.Volume,"area":mp.SurfaceArea,
+                    "center":Vec(mp.CenterOfMass),"density":mp.Density}
+        finally:
+            if items is not None:
+                self.doc.ClearSelection2(True)
 
     def bodies(self, solid=True, *, include_hidden=False) -> list:
         """Solid (or surface, solid=False) bodies, as IBody2 proxies. For assemblies: the bodies of all
@@ -1584,6 +1589,16 @@ class Model:
         """Weldment: triangular gusset between two planar member faces (legs d1, d2)."""
         from swpy import weldments
         return weldments.gusset(self, face1, face2, thickness, d1, d2, location=location, sides=sides)
+
+    def cosmetic_weld_bead(self, faces, other_faces, size) -> list:
+        """Weldment: cosmetic seams between two face sets, size in metres; no solid material."""
+        from swpy import weldments
+        return weldments.cosmetic_weld_bead(self, faces, other_faces, size)
+
+    def fillet_weld_bead(self, faces, other_faces, size, *, edge_count=1) -> "IFeature":
+        """Weldment: full-length, one-sided solid fillet weld, without penetration."""
+        from swpy import weldments
+        return weldments.fillet_weld_bead(self, faces, other_faces, size, edge_count=edge_count)
 
     def cut_list(self) -> list:
         """Weldment cut list: [{"name", "quantity", "length", "description", "material", "bodies",

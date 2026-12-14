@@ -2106,7 +2106,13 @@ def test_mass_properties_scope(r):
       "massscope.doc.ClearSelection2(True)\n"
       "q=min(massscope.bodies(),key=lambda q:q.GetBodyBox()[0])\n"
       "total=massscope.mass_properties()\n"
-      "scoped=massscope.mass_properties(q,coordinate_system=cs,accuracy='higher')")
+      "scoped=massscope.mass_properties(q,coordinate_system=cs,accuracy='higher')\n"
+      "after_scoped=massscope.doc.SelectionManager.GetSelectedObjectCount2(-1)\n"
+      "total_again=massscope.mass_properties()\n"
+      "try:\n    massscope.mass_properties(q,coordinate_system=object())\nexcept AttributeError:\n    scope_failed=True\nelse:\n    scope_failed=False\n"
+      "after_failed_scope=massscope.doc.SelectionManager.GetSelectedObjectCount2(-1)")
+    assert r("after_scoped==after_failed_scope==0 and scope_failed") is True
+    assert r("total_again['volume']") == pytest.approx(.000016)
     assert r("rejected and before==after==1") is True
     assert r("total['volume']") == pytest.approx(.000016)
     assert r("scoped['volume']") == pytest.approx(.000012)
@@ -6138,6 +6144,103 @@ def test_weldment_trim_caps_gusset(r):
     assert nends == 3 and v2 - v1 == pytest.approx(3 * .036 * .036 * .005, rel=1e-9)
     assert v3 - v2 == pytest.approx(.06 * .06 / 2 * .005, rel=1e-9)
     assert qty == nb == 6                                                  # 2 members, 3 caps, 1 gusset
+
+
+def test_cosmetic_weld_bead(r):
+    """Native 24 mm seam, unchanged volume, rebuild/reopen and rejected solid joint."""
+    r(
+      "wt=Model.new_part(units='mm')\n"
+      'opened.append(wt)\n'
+      'with wt.sketch(wt.planes.front) as s:\n'
+      '    s.line((-.1,0),(.1,0))\n'
+      '    s.line((0,0),(0,.2))\n'
+      'segs=[x for x in s.feature.GetSpecificFeature2().GetSketchSegments() if not x.ConstructionGeometry]\n'
+      'for seg in segs:\n'
+      "    wt.structural_member([seg],'iso','square tube','40 x 40 x 4')\n"
+      'bar=next(b for b in wt.bodies() if b.GetBodyBox()[3]-b.GetBodyBox()[0]>.15)\n'
+      'up=next(b for b in wt.bodies() if b.GetBodyBox()[4]-b.GetBodyBox()[1]>.15)\n'
+      'wt.weldment_trim(up,bar)\n'
+      'top=next(f for f in wt.faces.planar() if f.Normal[1]>.99 and abs(f.GetBox()[1]-.02)<1e-6 and f.GetBox()[3]-f.GetBox()[0]>.15)\n'
+      'side=next(f for f in wt.faces.planar() if f.Normal[0]>.99 and abs(f.GetBox()[0]-.02)<1e-6 and f.GetBox()[4]>.15)\n'
+      'edge_candidates=[e for e in side.GetEdges() if abs(e.GetStartVertex().GetPoint()[1]-.02)<1e-8 and abs(e.GetEndVertex().GetPoint()[1]-.02)<1e-8]\n'
+      'from swpy.build import FeatureError\n'
+      "before=wt.mass['volume']\n"
+      'bead=wt.cosmetic_weld_bead(top,side,.003)[0]\n'
+      'name=bead.Name\n'
+      'def cosmetic_check():\n'
+      '    d=wt.feature(name).GetDefinition()\n'
+      '    refs=d.GetReferenceEdges()\n'
+      "    return dict(size=d.BeadSize,edges=[(e.GetStartVertex().GetPoint(),e.GetEndVertex().GetPoint()) for e in refs],volume=wt.mass['volume'],bodies=len(wt.bodies()))\n"
+      'a=cosmetic_check()\n'
+      'assert wt.doc.SelectionManager.GetSelectedObjectCount2(-1)==0\n'
+      "assert abs(a['volume']-before)<1e-12 and a['bodies']==2\n"
+      "assert a['size']==.003 and len(a['edges'])==1\n"
+      "assert abs(math.dist(*a['edges'][0])-.024)<1e-9\n"
+      'assert wt.doc.ForceRebuild3(False)\n'
+      'b=cosmetic_check()\n'
+      "assert abs(b['volume']-before)<1e-12 and b['size']==.003\n"
+      'top=next(f for f in wt.faces.planar() if f.Normal[1]>.99 and abs(f.GetBox()[1]-.02)<1e-6 and f.GetBox()[3]-f.GetBox()[0]>.15)\n'
+      'side=next(f for f in wt.faces.planar() if f.Normal[0]>.99 and abs(f.GetBox()[0]-.02)<1e-6 and f.GetBox()[4]>.15)\n'
+      'try:\n'
+      '    wt.fillet_weld_bead(top,side,.003)\n'
+      'except FeatureError as e:\n'
+      '    refusal=str(e)\n'
+      'else:\n'
+      '    raise AssertionError("expected native geometric refusal")\n'
+      'assert wt.doc.SelectionManager.GetSelectedObjectCount2(-1)==0\n'
+      "assert abs(wt.mass['volume']-before)<1e-12\n"
+      "path=wt.save(os.path.join(out,'cosmetic-weld.SLDPRT'))\n"
+      'bead=top=side=bar=up=s=segs=seg=edge_candidates=None\n'
+      'opened.remove(wt)\n'
+      'wt.close(discard=True)\n'
+      'wt=Model.open(path)\n'
+      'opened.append(wt)\n'
+      'c=cosmetic_check()\n'
+      "assert c['size']==.003 and c['bodies']==2\n"
+      "assert abs(c['volume']-before)<1e-12\n"
+      "assert abs(math.dist(*c['edges'][0])-.024)<1e-9\n"
+    )
+
+
+def test_fillet_weld_bead(r):
+    """One-sided solid weld on the installed vendor example, including rebuild/reopen."""
+    r(
+      'import glob, shutil\n'
+      "samples=glob.glob(os.path.join(os.environ.get('PUBLIC',r'C:\\Users\\Public'),'Documents','SOLIDWORKS','SOLIDWORKS *','samples','tutorial','weldments','weldment_box2.sldprt'))\n"
+    )
+    if not r("bool(samples)"):
+        pytest.skip("installed weldment_box2.sldprt sample unavailable")
+    r(
+      "path=os.path.join(out,'solid-weld.SLDPRT')\n"
+      'shutil.copyfile(sorted(samples)[-1],path)\n'
+      'box=Model.open(path)\n'
+      'opened.append(box)\n'
+      'doc=box.doc\n'
+      'doc.ClearSelection2(True)\n'
+      'points=[(.0412896304482,.02548020566445,0),(.09804264728081,.015,8.069730266129e-4),(.01364526875011,.08738481720087,.01330055827532)]\n'
+      'marks=[1,2,4]\n'
+      "assert all(doc.Extension.SelectByID2('','FACE',*p,True,m,None,0) for p,m in zip(points,marks))\n"
+      'faces=[doc.SelectionManager.GetSelectedObject6(1,m) for m in marks]\n'
+      "pre=box.mass['volume']\n"
+      'fb=box.fillet_weld_bead(faces[0],faces[1:],.003)\n'
+      'fn=fb.Name\n'
+      "assert fb.GetTypeName2()=='WeldBeadFeat'\n"
+      'assert doc.SelectionManager.GetSelectedObjectCount2(-1)==0\n'
+      "v=box.mass['volume']\n"
+      'assert abs(v-pre-2.204973639620758e-7)<1e-10\n'
+      'assert doc.ForceRebuild3(False)\n'
+      "assert abs(box.mass['volume']-v)<1e-12\n"
+      'assert box.feature(fn).GetErrorCode2(False)[0]==0\n'
+      'box.save()\n'
+      'fb=faces=doc=None\n'
+      'opened.remove(box)\n'
+      'box.close(discard=True)\n'
+      'box=Model.open(path)\n'
+      'opened.append(box)\n'
+      "assert abs(box.mass['volume']-v)<1e-12\n"
+      'assert box.feature(fn).GetErrorCode2(False)[0]==0\n'
+      'assert len(box.bodies())==32\n'
+    )
 
 
 # ------------------------------------------------------------------ curve / sketch / table patterns

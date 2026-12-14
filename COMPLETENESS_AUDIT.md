@@ -121,7 +121,7 @@ added after rt20 (N, H, E, I, X) carry none.
 | U02 P1 | surface_revolve | partial | B2 | Further direction/end modes. |
 | U03 P1 | surface_sweep | partial | B16, B54 | Orientation as for sweep (B54). End matching, tangent-to-faces alignment, circular profile reverse/bidirectional, scope. |
 | U04 P1 | surface_loft | partial | B2, B54 | Tangent to faces from model edges (B54). Weights, curvature ends and guide influence: a surface loft has no feature data (GetDefinition None), so they cannot be set. Direction-vector ends. |
-| U05 P0 | fill_surface | done | B4, B36 | Per-edge contact/tangent, constraint sketches, merge and solid (B36). Curvature refused (built as tangent). Not exposed: optimize verified only to create (P2). |
+| U05 P0 | fill_surface | done | B4, B36 | Per-edge contact/tangent, constraint sketches, merge and solid (B36). Curvature refused (native G2 unreliable; see U05 follow-up). Not exposed: optimize verified only to create (P2). |
 | U06 P1 | planar_surface | untouched | — | Independent edges, disconnected contours, noncoplanar rejection. |
 | U07 P1 | surface_offset | untouched | — | Surface feature selection, curved/multiple faces, failures, zero offset. |
 | U08 P1 | surface_extend | partial | B15 | Nonplanar target surface, multiple edges, other curved extensions. |
@@ -178,13 +178,13 @@ added after rt20 (N, H, E, I, X) carry none.
 | --- | --- | --- | --- | --- |
 | M01 P1 | faces/edges queries, Vec, Planes | untouched | — | Multibody, assembly transformed entities, empty/invalid query, partial selection. |
 | M02 P1 | bodies/features/title/path/type checks | partial | B9 | Wire/all body types, nested assembly traversal. |
-| M03 P1 | mass | partial | B9 | Selected-body path had native process exits; see batch 9 before extending. |
+| M03 P1 | mass | partial | B9 | Selected-body scope clears its temporary selection on exit; raw SelectedItems=None crashes natively (R7 follow-up). Historical enumeration crash remains unresolved. |
 | M04 P1 | dims/globals/rebuild/batch | partial | B10, B54 | Inactive-config read without activation done (B54; a native false 0 is checked by activation). Suppressed dimensions, failed rebuild, invalid values, equation rollback, scoped Add3 (returned -1, not exposed). |
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
 | M06 P1 | new/open/activate/close, units, material, delete_features | done | B42, B59 | Material names found in the one database that lists them (B59). Left: per-body material (IBody2.SetMaterialProperty returned 1 and changed nothing in a first probe), assembly component materials, custom material databases. |
 | M07 P1 | configurations: derived, info, rename, description/comment/BOM part number, parameters; design tables | done | B48 | Linked (external) design tables, InsertFamilyTableOpen (returned False for every file tried), deleting table rows, configuration-specific properties beyond $PRP. Display states: row X02. |
 | F17 P1 | curve / sketch / table / fill patterns | partial | B51, R2, B55 | Circular, polygon and perforated fill layouts done (B55). Instance-count mode and seed cuts are ignored natively (not offered); non-face boundaries; curve second direction, skip lists, vary sketch. |
-| W01 P1 | weldments: structural members, trim, end caps, gussets, cut list | done | B50 | Fillet / cosmetic weld beads (no native result), custom profiles, sub-weld folders, end-cap chamfer and inward caps, polygon gussets. |
+| W01 P1 | weldments: structural members, trim, end caps, gussets, cut list, cosmetic/solid weld beads | partial | B50, E6 | Cosmetic edge/path modes; solid intermittent/staggered, penetration, two-sided, tangent propagation and geometry-admissibility boundaries; custom profiles, sub-weld folders, end-cap chamfer and inward caps, polygon gussets. |
 | A01 P1 | components / mates / bom / interference | partial | B9, B23, B25, B26, B54, B64 | Nested tree, lightweight/resolved/suppressed state, virtual components done (B54); neighbours / contact facts (B25, B26); remove, replace, hide (B64, row X01). Interference bodies not returned; lightweight is per referenced file and does not take while that file is open in a window; editing file-based components in place. |
 | A02 P1 | add_component / add_components | partial | B9, B31, B59, B62, B64 | `anchor="origin"` (B59), batch insert with rotations, fixed, per-item configuration and box-centre anchor (B62, B64). The assembly is active again after insertion (B31). Left: constrained transforms, SmartMates on insertion. |
 | A03 P1 | mate / drive | partial | B11, B24, B31, B43 | Limits and LockRotation are held by the mate solver under `drive` (B31). Gear (B24), screw and rack-pinion (B31), width, slot, symmetric, hinge, linear coupler, universal joint, profile center, lock (B43) done. Cam: CreateMate and AddMate5 crash SOLIDWORKS (B43); path: no CreateMateData; hinge angle limits not exposed. drive tries the supplementary angle where IMeasure folds plane angles to 0..90 deg (B59). Motion studies: A08 (B45). |
@@ -1397,6 +1397,306 @@ mistaken for fully audited complete features.
 | A04 P2 | create_drawing/add_view / Create1stAngleViews2/Create3rdAngleViews2/CreateDrawViewFromModelView3 | Existing drawing view/PDF tests. T: first-angle, named views, multiple sheets, unsaved model. G: sheet size/template config, view scale/config/orientation and derived views (section/detail/projection as separate operations). |
 | A05 P2 | sheets/views | T: multiple sheets, active sheet, empty/hidden views and traversal order. G: explicit sheet creation/activation separate. |
 | A06 P1 | save/export / Save3, Extension.SaveAs, PDF SetSheets | Existing saved model/export/PDF tests. T: selected/current sheet, non-PDF formats advertised in docstring, warnings, errors and paths. G: selected PDF sheets, export data/options, referenced-document and format-specific options; do not advertise unverified export formats as regression-tested. |
+
+### U05 follow-up (2026-12-14)
+
+SOLIDWORKS 2026 SP4.1: native InsertFillSurface2 receives the requested
+per-edge Int32 G2 values correctly; runtime observations follow the order
+through the geometry request into CATSurfacicGeoOperators.dll. The public
+swpy G2 refusal is retained, but its reason is native unreliability, not
+an unconditional conversion to tangent.
+
+Two observed failure mechanisms:
+- Vertical cylinders and stadium walls: native steep-slope branch in
+  +0x19910 reduces solver order from 2 to 1 (status field +1372 = 2).
+  Paired G1/G2 samples match; the stadium straight-wall fill does not meet
+  curvature continuity.
+- Conical supports: solver order remains 2. Initial normal check correctly
+  rejects the plane (14.036 degrees for the 5 mm drop fixture). Constraint
+  generation +0x15740 leaves the tangent-zero flag +1413 set on the G2 path,
+  unlike G1; +0x1b350 sets +1272 = 1 and returns the initial plane without
+  a deformation result. The G2 path's transverse normal curvature is near
+  zero (480 observed calls in three G2 runs, max abs 6.796e-13 in native
+  units), consistent with a cone's generator direction. The G2 path fails
+  to account for the normal mismatch in its zero-deformation decision.
+  G1 area 1274.567540 mm2, G2 area 1256.637061 mm2 (planar disk); normal
+  dot minima 0.999991609 and 0.970142500. Rebuild repeats the result.
+  Not a proof that every G2 input fails, or that bypassing the early
+  return would yield a correct G2 surface.
+
+Evidence: independent native probes in
+Documents/Codex/2026-12-12/new-chat-2/outputs/u05 and
+StrataRE/.scratch/cone-g2-reclaim-regression/continuous-probe.json plus
+cmd-09-measure.json. The final joint capture covered eight functions,
+six solves, 8784 events, zero drops, all 4392 ENTER/LEAVE pairs intact.
+No vendor patch or private state mutation. G0/G1 public behavior unchanged;
+no G2 recipe established. Original batch records retain historical evidence.
+
+### R7 follow-up (2026-12-14)
+
+SOLIDWORKS 2026 SP4.1, isolated PID 36768, two solids of 12000 and
+4000 mm3. The first control Census covered sldapiu/sldprtu: 62 hit
+functions, 1253 entries, 45181 not evaluated. All 62 hit pseudocodes
+available. Joint nine-function probe: 60 events, complete, no drops.
+
+SelectedItems is a view of the document selection list, not private
+mass-property storage. Native setter sldapiu+0x4a4de0 modifies the
+SelectionManager; getter +0x4a2eb0 and calculation +0x4a6ed0 read
+that list. Setting a body changes the selection, but the cached
+volume changes only on Recalculate. Clearing the document selection
+restores the whole-part calculation (16000 mm3); assigning a valid
+empty VT_DISPATCH array does not clear a selected body. The wrapper
+previously left its temporary selection behind despite its documented
+contract. Fix: preserve the empty-input-selection requirement, and
+ClearSelection2(True) in finally when explicit items were supplied.
+No changes to unscoped calculations or raw COM access.
+
+Live source-level check: the isolated driver initially loaded rt41,
+whose generic setter still called hasattr/getters. Execute the current
+repo's mass_properties and current metadata-based COM setter in that
+disposable process without changing installed runtime. Ten alternating
+scoped calculations returned correct volumes, zero remaining selections
+and two enumerable bodies each; subsequent whole-part volume correct.
+A Python exception after scope assignment also left zero selections.
+Full current-runtime deployment/regression remains to be done.
+
+One targeted raw API crash trial, after the safe tests: set a valid body
+then assign SelectedItems=None using current metadata-based setter.
+Probe observed a complete normal setter call (VT 8201, nonnull array),
+then entries to +0x4a7d00 and +0x4a4de0 with VT_EMPTY (0) and null
+array, neither returned; test process exited. Six events retained,
+INTERRUPTED, zero drops. Static implementation calls SafeArrayAccessData
+and unconditionally reads array->rgsabound[0].cElements before testing
+the HRESULT. This explains a reproducible null-array crash; subsequent independent Windows Application Error (Event 1000) for PID
+36768 records 0xc0000005 at sldapiu+0x4a4e84. On-disk disassembly
+confirms MOVSXD RDI,DWORD PTR [R13+0x18], immediately after
+SafeArrayAccessData and before TEST EAX,EAX. R13 was loaded from
+the incoming variant payload (+8); the earlier probe measured NULL. Do not clear via SelectedItems=None.
+Independent crash Trace repeat in PID 89320 (same two-solid fixture):
+Census RETURN_SITE_COUNT + maxEventsPerThread 100000 on sldapiu/sldprtu.
+After confirmed target exit, first stop failed with SESSION_INVALIDATED
+because frida-inject exited before reply; second stop recovered the held
+shared-memory result, INTERRUPTED. 357 committed entries across five
+threads, no omitted or uncommitted entries. Main action thread 98604
+has 329 entries, last two at +0x4a7d00 and +0x4a4de0 (positions
+327, 328), agreeing with the earlier Probe and Windows fault offset.
+42 observed functions; unassessed functions cannot be treated as absent.
+Trace is function-entry order, not an exception context. StrataRE commit
+104326ef fixes terminal RPC exit races; Host docs commit 2e33116.
+Post-restart repeat (PID 36352): first stop recovered 365 entries, six
+threads, zero omissions/uncommitted entries; main thread again had 329
+entries ending at the same two RVAs. Evidence: StrataRE/.scratch/
+r7-first-stop-regression/crash-trace.json.
+Evidence: StrataRE/.scratch/r7-crash-trace/crash-trace.json.
+
+The historical getter/clear crash may be this path, but its exact
+arguments are unknown. The historical post-calculation enumeration
+crash is not reproduced or explained. Do not generalize this finding
+to every R7 crash or relax the existing empty-selection restriction.
+Disposition: defer the historical intermittent enumeration crash until
+a reproducible case is available; do not block unrelated capabilities.
+The null-array crash and selection cleanup are established separately.
+
+Evidence: StrataRE/.scratch/r7-mass-properties/{cmd-02-control.json,
+cmd-03-selection.json,cmd-04-wrapper.json,cmd-06-current-source.json,
+selection-probe.json,null-before.json,null-probe.json}. Only disposable
+test document/process used; workspace closed. No vendor binary patches.
+
+### R8 follow-up (2026-12-14)
+
+Historical B52 closed-corner exit with dozens of open documents: no
+original exception context; same operation succeeded after restart.
+Bounded live comparison on 2026 SP4.1, disposable PID 73132, rt41
+add-in with current repository Python source (confirmed swpy.__file__).
+The attempted rt55 add-in load failed before any document creation;
+its empty PID 45072 was stopped after ExitApp did not finish. No
+registration or installed-runtime change.
+
+Use the exact 60 x 40 x 2 mm sheet-metal plate / two 15 mm flanges
+fixture from test_closed_corner, overlap with 0.5 mm gap. At one
+document and again at ten open documents, both returned CornerFeat,
+type 2, end positions 60 / 37.5 mm, volume 7549.612978 mm3. No crash.
+Same shared Census owner, sldapiu/sldprtu RETURN_SITE_COUNT + Trace:
+4252 versus 2798 entries, 152 versus 141 observed functions (137
+common), no omitted/uncommitted entries. 58465 of 161010 requested
+functions not evaluated in each window; not a complete execution trace.
+
+External process-handle sampling after each of eight additional
+simple extruded parts: private memory grew from 2734.60 to 6620.27 MiB
+(~486 MiB/open part in this workload), GDI 1537 to 3276, USER 1829
+to 3033. Ten-document corner pre/post private MiB 7086.96/7317.34,
+GDI 3482/3484, USER 3156/3158. After closing all ten owned documents
+and dropping Python/CLR references: 1980.64 MiB, 1201 GDI, 1663 USER.
+After releasing the Census owner: 1700.61 MiB, 4150 handles.
+Three further uninstrumented create/close cycles (zero open documents
+after each): 2055.73, 2138.91, 2215.78 MiB; 4347, 4479, 4616 handles.
+GDI remained 1201. Retained process resources grow even without
+instrumentation, but this short run cannot distinguish permanent leaks
+from caches or prove resource exhaustion caused the historical exit.
+Historical B17 measured ~9943 GDI / 9907 USER during cascading
+document failures. The open-document growth here is consistent with
+that resource-pressure hypothesis.
+
+No deliberate exhaustion test: stop after ten documents; no reason
+to force a system-wide resource failure for this intermittent case.
+Keep the existing closed_corner implementation and geometric regression.
+Close test-owned documents promptly, use fresh test processes for long
+runs as needed, and retain Trace and resource counters if the failure
+recurs. R8 remains historical intermittent, not independently reproduced
+or a proven native corner-specific bug. No new public wrapper policy.
+Evidence: StrataRE/.scratch/r8-resource/{control-trace.json,
+loaded-trace.json,trace-comparison.json,cmd-*-resource.json,sample-*.json,
+cmd-02-control.json,cmd-12-loaded.json,cmd-13-close-docs.json}.
+
+### E4/E5 follow-up (2026-12-14)
+
+E4: isolated SW 2026 SP4.1 PID 55472, rt41 add-in with current
+repository Python source, disposable drawing. Reflect IGtol signature:
+SetFrameSymbols2(Int16, String, Boolean, String, Boolean, String,
+String, String, String). Integer symbol/material arguments reproduce
+the Python binding type mismatch before a native call. Create position
+frame with the working integer API, then GetFrameSymbols2 returns
+<GTOL-POSI>, <MOD-MMC>, and four empty strings. Installed
+lang/english/gtol97.sym confirms library and symbol identifiers.
+On the same frame, historical <IGTOL-POSITION> maps to numeric 0
+despite string readback; <GTOL-POSI> maps to 23, <GTOL-PARA> to 22,
+<GTOL-FLAT> to 15, <GTOL-PERP> to 21. MMC maps to 1, LMC to 3;
+diameter flag and frame values preserved. Repeating position restores
+the original numeric symbols. The defect in this reproduction was
+argument type and symbol identifier, not native symbol mapping.
+Integer-based public geometric_tolerance is already correct; no new
+string-based wrapper required. Native semantic readback verified,
+not a new rendered drawing/PDF comparison.
+
+E5: on the fresh drawing sheet with no revision table, first
+InsertRevisionTable2 returned a table and sheet.RevisionTable was
+nonnull. The identical second insert returned None while the existing
+table remained. Existing dt.revision then produced A/B with the two
+descriptions and approved LB on A. Supports the existing one-table
+per-sheet wrapper; historical first-insert-None-with-side-effect not
+reproduced. Keep the property re-read rather than require a nonnull
+return. No additional production changes. Both disposable documents
+closed; process exit requested.
+
+Evidence: StrataRE/.scratch/e4-e5-drawing/cmd-01-setup.json,
+cmd-02-strings.json, cmd-03-revision.json, cmd-04-close.json.
+No binary reverse engineering required: reflection, native API
+differential, installed symbol library. E1 already implemented (B57);
+E2 already mitigated by current reference reacquisition (C12/D12);
+E3 native stale wire analysis recorded under R6. E6 weld beads are
+the next unresolved native-result investigation.
+
+### E6 / W01 follow-up (2026-12-14)
+
+Native weld bead investigation on isolated SW 2026 SP4.1 PID 78228,
+rt41 add-in with current repository Python source. Read the installed
+sldworksapi.chm examples and reflected IFeatureManager signatures.
+T-joint: two ISO 40 x 40 x 4 square tubes, perpendicular 200 mm
+members; trim upright to crossbar, reference edge at x=y=20 mm,
+z=-12..12 mm. Same entities and 3 mm size, no model change between
+the two cosmetic calls:
+
+- InsertCosmeticWeldBead2(0, dispatch face arrays, 0.003) with an empty
+  selection: None, no feature or body change. With weld-from mark 4
+  and weld-to mark 8 (as documented), both counts=1, it returns an
+  array containing Weld Bead1 (CosmeticWeldBead). Reference edge
+  endpoints match the 24 mm seam, BeadSize=.003, folder TotalLength=24
+  in the mm document, TotalNumber=1. Solid volume unchanged at
+  203222.650001478 mm3, two solid bodies. Forced rebuild and save/reopen
+  preserve size, length, reference geometry and volume. This is a
+  reproducible selection-contract failure, not a missing native
+  capability. Narrow face-mode wrapper is feasible; edge/path mode and
+  other settings not yet verified. No public wrapper added in this
+  investigation.
+
+- InsertFilletBeadFeature3 on the T-joint with the documented full
+  length, one-sided, no penetration, 3 mm parameters and Int32
+  deselection array: None, zero added volume/bodies/features, whether
+  using both faces in one set or separated sets with marks 1/2.
+  Installed official weldment_box2.sldprt copied to scratch (not
+  modified in place). Selected the three API example coordinates
+  with marks 1/2/4, dispatched one face and the other two as the two
+  arrays. Same scalar parameters produce Fillet Bead5 (WeldBeadFeat),
+  added solid volume 220.497363962 mm3, 32 total bodies after creation,
+  error code 0. This was a direct call on the copied sample, not the
+  complete example macro. ForceRebuild3 and save/reopen retained the
+  feature, error code, body count and total volume. No independent
+  exact volume prediction for the complex sample. Therefore the API
+  is not generally broken; exact geometry-admissibility boundary is
+  not established and a generic fillet wrapper is not yet verified.
+
+StrataRE: shared Census RETURN_SITE_COUNT + per-thread Trace on
+sldapiu/sldprtu captured 44/83 observed functions and 1150/1471 entries
+for the cosmetic fail/success windows respectively, including model
+state reads. Fillet failure: 92 functions/2041 entries. Batch inspect
+identified sldapiu+0x86af00 API_SelectionSwitch and +0x86ac30 dispatch
+to sldfuiu InsertFilletBeadFeature2. Census of sldfuiu: 15 hit
+functions/30 entries. Batch inspect identified +0x41a9c0 (parameter
+consumption/command), +0x416620 (feature creation/finishAddingFeature,
+abort on failed utStatus), +0x417bc0 (copy weld data). Joint Probe of
+all three, failure and official success, captured all six entry/return
+events each, zero drops. Same scalar payload, failure returns null and
+status data nonnull; success returns feature and null status data.
+SLDMFCU static inspect of utStatus_c constructor, assignment, and
+status-data initialization established message ID at data+8 and severity
+at data+24. Final two-function Probe on the reopened T-joint (4 events,
+zero drops) measured message ID 17218, severity 2. Read-only LoadStringW
+via runtime.eval found matching message in both sldresu.dll and
+sldfeaturetranslationsu.dll: "Fillet weld bead failed due to geometric
+conditions." This localizes the rejection to native geometric feature
+creation, not COM argument binding. It does not prove which geometric
+condition failed or whether the T-joint ought to be accepted.
+
+Evidence: StrataRE/.scratch/e6-weld-beads, cmd-*.json, census-*.json,
+fillet-probe.json, official-fillet-probe.json, fillet-status.json,
+fillet-status-resource.json, fillet-result.SLDPRT and
+cosmetic-result.SLDPRT. Tool-use notes in tool-use.md. All experiments
+used disposable documents; no vendor binary changes and no new public
+wrapper or installed-runtime change.
+
+### E6 implementation follow-up (2026-12-14)
+
+Added Model.cosmetic_weld_bead(faces, other_faces, size) returning
+a list of native features; face mode, marks 4/8, dispatch arrays.
+Added Model.fillet_weld_bead(faces, other_faces, size, edge_count=1)
+for the tested full-length, one-sided, no-penetration solid weld,
+using the native face sets, marks 1/2, typed Int32 edge flags, with
+all requested intersecting edges included. Both activate their model,
+validate face sets and positive finite size before selection, and
+clear selection in finally. Geometry refusal becomes FeatureError;
+no synthetic solid substitute or unsupported-geometry guarantee.
+Explicit edge_count is the caller's native intersection count (not
+computed by the wrapper); only count=1 verified. Other modes pending.
+
+Live source-runtime verification (isolated PID 93896, rt41 add-in,
+current repository Python package): cosmetic T-joint one seam of
+24 mm, 3 mm size, unchanged two solids and volume; same after
+rebuild and reopen. The solid T-joint rejection raises FeatureError
+and leaves selection empty and volume unchanged. Official copied
+weldment_box2 sample: Fillet Bead5, added 220.497363962 mm3, 32 bodies,
+zero feature error, rebuild and reopen preserve volume and body count.
+Two permanent targeted live pytest cases passed (19.09 s); 547
+offline cases passed. The sample regression skips if the installed
+tutorial part is absent. No vendor sample edits, no deployment.
+Evidence: StrataRE/.scratch/e6-wrapper-regression/pytest-live.log,
+cmd-01-setup.json, cmd-02-fillet.json.
+
+### E7 follow-up (2026-12-14)
+
+Rechecked the original InsertSheetMetalJog angle-unit anomaly on
+isolated SW 2026 SP4.1 PID 92792, rt41 add-in and current repository
+Python source. Same 60 x 40 x 2 mm plate, same one-line sketch and
+fixed point, R1, 5 mm inside offset. Raw pi/2: None, no added feature,
+original box [0,0,-2,60,40,0] mm. Raw 90: also None (return value is
+not a success criterion), adds Jog2 / Jog, box [0,0,-7,60,36.7168,0]
+mm, volume preserved at 4800 mm3. Flatten recovers the original
+box; fold and forced rebuild retain the jog box. Current jog()
+already uses math.degrees(angle) at the native boundary. Existing
+three live test_jog parameterizations (90 inside/outside and 45
+inside) all passed in 21.46 s. No production change needed.
+Evidence: StrataRE/.scratch/e7-jog/cmd-01-raw.json, pytest-live.log.
+Public API differential is decisive here; no binary reverse
+engineering or independent debugger needed.
 
 ### R2 follow-up (2026-12-07)
 

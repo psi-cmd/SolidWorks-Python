@@ -50,7 +50,7 @@ Pythonic wrapper around an `IModelDoc2` (a proxy or a raw COM object). In script
 | `globals` | [`Globals`](#class-globals) - equation-manager global variables |
 | `props` | [`Props`](#class-props) - custom properties (`props.config(name)` for a configuration) |
 | `mass` | `dict` with `mass` (kg), `volume` (m³), `area` (m²), `center` (`Vec`), `density` (kg/m³) |
-| `mass_properties(items=None, *, include_hidden=True, coordinate_system=None, accuracy="medium")` | Explicit SI mass properties (`IMassProperty2`), same keys as `mass`. `items` restricts it to bodies/components; `coordinate_system` (a coordinate-system feature or `IMathTransform`) changes the reported centre; `accuracy` is `"lower"`, `"medium"` or `"higher"`. The selection must be empty (else `FeatureError`); the method does not change it |
+| `mass_properties(items=None, *, include_hidden=True, coordinate_system=None, accuracy="medium")` | Explicit SI mass properties (`IMassProperty2`), same keys as `mass`. `items` restricts it to bodies/components; `coordinate_system` (a coordinate-system feature or `IMathTransform`) changes the reported centre; `accuracy` is `"lower"`, `"medium"` or `"higher"`. The selection must be empty (else `FeatureError`); explicit items temporarily populate it and the method clears it on exit |
 | `configurations()`, `active_configuration` | Names of the document's configurations; name of the active one |
 | `add_configuration(name, *, activate=True, comment="", description="", parent=None)`, `activate_configuration(name)`, `delete_configuration(name)` | Create a configuration (derived from `parent` if given) (name must be non-empty and unique, else `ValueError`); activate one (`KeyError` if missing; reacquire features and topology afterwards); delete an inactive one (the active one cannot be deleted) |
 | `configuration_info(name=None)`, `rename_configuration(old, new)`, `update_configuration(name, *, description=, comment=, part_number=)` | `{"name", "description", "comment", "part_number", "parent", "children", "derived", "active"}` (default the active configuration); rename (the active one too; names must be unique); set description, comment, BOM part number (`None`: the document name) |
@@ -582,6 +582,8 @@ the `Model` methods:
 | `Model.weldment_trim(bodies, boundary, *, gap=0.0)` | Trim/extend bodies to bodies or faces (a body in both lists is refused) |
 | `Model.end_cap(faces, thickness, *, offset=0.0)` | End caps on open member ends, outward, inset by `offset` |
 | `Model.gusset(face1, face2, thickness, d1, d2, *, location="middle", sides="both")` | Triangular gusset between two planar member faces meeting at an edge |
+| `Model.cosmetic_weld_bead(faces, other_faces, size)` | Cosmetic welds between two nonempty face sets; returns a list of weld features; no added solid material |
+| `Model.fillet_weld_bead(faces, other_faces, size, *, edge_count=1)` | Full-length one-sided solid fillet, no penetration, all specified intersecting edges included; native geometry restrictions apply |
 | `Model.cut_list()` | Updated cut list: `[{"name", "quantity", "length" (m, at the document's display precision), "description", "material", "bodies", "properties"}]` |
 
 ## swpy.analysis

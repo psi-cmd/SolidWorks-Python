@@ -303,7 +303,7 @@ def test_gear_outline_rejects(args, kw):
     lambda m: build.extrude(m, object(), .01, both=True, end2="next", offset2=.001),
     lambda m: build.extrude(m, object(), .01, both=True, until2=object(), translate2=True),
     lambda m: build.extrude(m, object(), .01, both=True, end2="side"),
-    lambda m: build.fill_surface(m, [_Edge()], continuity="curvature"),              # built as tangent
+    lambda m: build.fill_surface(m, [_Edge()], continuity="curvature"),              # native G2 is unreliable
     lambda m: build.ruled_surface(m, object(), .01, mode="tapered", angle=.5),         # reference needed
     lambda m: build.ruled_surface(m, object(), .01, mode="tapered", reference=object()),  # angle needed
     lambda m: build.ruled_surface(m, object(), .01, mode="tapered", reference=object(), angle=-.5),
@@ -791,6 +791,11 @@ from swpy import weldments  # noqa: E402
     lambda: weldments.gusset(_U, E, E, .005, .06, .06, sides="left"),
     lambda: weldments.gusset(_U, E, E, 0, .06, .06),
     lambda: weldments.gusset(_U, None, E, .005, .06, .06),
+    lambda: weldments.cosmetic_weld_bead(_U, [], E, .003),
+    lambda: weldments.cosmetic_weld_bead(_U, E, E, 0),
+    lambda: weldments.cosmetic_weld_bead(_U, E, E, float("nan")),
+    lambda: weldments.fillet_weld_bead(_U, None, E, .003),
+    lambda: weldments.fillet_weld_bead(_U, E, E, -1),
 ])
 def test_weldment_arguments_rejected(call):
     with pytest.raises(ValueError):

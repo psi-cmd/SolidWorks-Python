@@ -1,5 +1,5 @@
 """Weldments: structural members from SOLIDWORKS' weldment profile library, trim/extend, end caps,
-gussets and the cut list. Used through `Model`.
+gussets, cosmetic and solid fillet weld beads, and the cut list. Used through `Model`.
 
     with frame.sketch(frame.planes.front) as s:
         s.rect((0, 0), 400*mm, 300*mm)
@@ -192,6 +192,73 @@ def gusset(model, face1, face2, thickness, d1, d2, *, location="middle", sides="
         float(thickness), GUSSET_SIDES[sides], GUSSET_LOCATIONS[location], False, float(d1), float(d2),
         0.0, 0.0, 0.0, False, 0.0, 0, False, False, False, dispatch_array([face1, face2]))
     return _check(f, "gusset", hint="the faces must be planar and meet at an edge")
+
+
+def _bead_faces(faces, other_faces, size):
+    """Validate the shared face-set contract before changing selection."""
+    if not math.isfinite(size) or size <= 0:
+        raise ValueError("weld bead size must be positive and finite")
+    from swpy.build import _unique
+    sets = []
+    for items in (faces, other_faces):
+        items = _as_list(items)
+        if not items or any("IFace2" not in getattr(f, "interfaces", ()) for f in items):
+            raise ValueError("give two nonempty sets of faces")
+        sets.append(_unique(items))
+    if any(f in sets[1] for f in sets[0]):
+        raise ValueError("a face cannot be in both weld bead sets")
+    return sets
+
+
+def cosmetic_weld_bead(model, faces, other_faces, size):
+    """Cosmetic weld between two face sets, size in metres. Returns a list of
+    weld features (one or more seams); does not add solid material.
+    Face mode only. SOLIDWORKS determines the weld path from the faces.
+    """
+    a, b = _bead_faces(faces, other_faces, size)
+    from swpy.build import _marked
+    from swpy.com import dispatch_array
+    model.activate()
+    doc = model.doc
+    try:
+        _marked(doc, a, 4, False)
+        _marked(doc, b, 8, True)
+        result = doc.FeatureManager.InsertCosmeticWeldBead2(
+            0, dispatch_array(a), dispatch_array(b), float(size))
+        if not result:
+            raise FeatureError("cosmetic weld bead failed: SOLIDWORKS found no weld path")
+        return [_check(f, "cosmetic weld bead") for f in result]
+    finally:
+        doc.ClearSelection2(True)
+
+
+def fillet_weld_bead(model, faces, other_faces, size, *, edge_count=1):
+    """Solid, full-length, one-sided fillet weld without penetration.
+    Two intersecting face sets; edge_count is the number of intersecting
+    edges selected for welding (all included). Size in metres.
+    SOLIDWORKS may reject the joint geometry even when a cosmetic bead
+    succeeds. Returns the feature; other weld types are not wrapped.
+    """
+    a, b = _bead_faces(faces, other_faces, size)
+    if isinstance(edge_count, bool) or not isinstance(edge_count, int) or edge_count < 1:
+        raise ValueError("edge_count must be a positive integer")
+    from System import Array, Int32
+    from swpy.build import _marked
+    from swpy.com import dispatch_array
+    model.activate()
+    doc = model.doc
+    try:
+        _marked(doc, a, 1, False)
+        _marked(doc, b, 2, True)
+        size = float(size)
+        f = doc.FeatureManager.InsertFilletBeadFeature3(
+            0, size, size, 2, size, 2 * size, 0, size, size, 2, size, 0,
+            edge_count, Array[Int32]([0] * edge_count), 0, None,
+            dispatch_array(a), dispatch_array(b))
+        return _check(f, "fillet weld bead",
+                      hint="check intersecting faces and edge count; native geometry may be unsuitable")
+    finally:
+        doc.ClearSelection2(True)
 
 
 def _number(text, scale):

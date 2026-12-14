@@ -689,8 +689,19 @@ frame.cut_list()   # [{"name": "TUBE, SQUARE 40.00 X 40.00 X 4.00<1>", "quantity
 
 `weldment_trim(bodies, boundary)` trims members made in separate features against each other,
 `end_cap(faces, 5*mm, offset=2*mm)` closes open ends and `gusset(face1, face2, 5*mm, 60*mm, 60*mm)` adds a
-triangular plate where two members meet. Fillet beads are not available: InsertFilletBeadFeature3 and
-InsertCosmeticWeldBead2 made nothing for the faces of two touching members.
+triangular plate where two members meet.
+
+```python
+beads = frame.cosmetic_weld_bead(face1, face2, 3*mm)
+solid = frame.fillet_weld_bead(solid_faces1, solid_faces2, 3*mm, edge_count=1)  # suitable joint
+```
+
+The cosmetic method creates one or more non-solid weld features from two face sets (a single
+face or a list each). The solid method creates a full-length, one-sided fillet weld without
+penetration, including all `edge_count` intersecting edges (caller supplies the count; one edge verified). Both clear their temporary
+selection on success or failure. A cosmetic seam does not imply that the same joint admits
+a solid weld: SOLIDWORKS rejects some geometries. A rejected creation raises `FeatureError`.
+Face mode only for cosmetic welds; edge/path mode and other solid weld settings are not wrapped.
 
 ## Holes, threads and standard parts
 
@@ -749,7 +760,7 @@ second distance and the conic.
 
 `fill_surface(edges, continuity=[...])` takes "contact" or "tangent" per boundary edge, in the
 order given. Tangency needs a smooth boundary: across sharp corners (an open box) SOLIDWORKS
-silently makes a plane. "curvature" is refused - SOLIDWORKS builds exactly the tangent surface.
+silently makes a plane. "curvature" is refused: on SOLIDWORKS 2026 SP4.1, native G2 can downgrade to G1 on steep walls or return a non-tangent plane on conical supports.
 `constraints=[sketch]` makes the fill pass through the sketch curves; `merge=True` knits it into
 the adjacent surface and `solid=True` turns a closed result into a solid.
 
@@ -798,7 +809,7 @@ scales about a selected native coordinate system.
 `Model.helix(sketch, pitch=None, revolutions=None, *, height=None, spiral=False, ...)`
 takes exactly two of pitch, height and revolutions. Planar spiral takes pitch
 and revolutions. Fill continuity expands a scalar mode into a native integer
-array; tangency is verified per edge, curvature is refused (built as tangent).
+array; tangency is verified per edge, curvature is refused because native G2 is unreliable.
 
 ### Selected sketch definition, power trim and variable-pitch helices
 
@@ -923,7 +934,7 @@ on exit, including nested exceptions.
 `Model.mass_properties(items=None, include_hidden=True, coordinate_system=None,
 accuracy="medium")` uses IMassProperty2 with SI units and explicit recalculation.
 Accuracy accepts lower/medium/higher. Clear the selection before calling;
-this method does not modify selection. Use current body references after
+explicit item scope temporarily populates native selection and clears it on exit. Use current body references after
 topology changes. See audit Batch 9 for native selection/lifetime process
 exit evidence. Legacy Model.mass retains its previous implementation.
 

@@ -1463,7 +1463,7 @@ def fill_surface(model, boundaries, *, resolution: int = 2, continuity=None,
 
     Default uses sketch/edge selection. Explicit options take boundary edges:
     continuity "contact" or "tangent", one value or one per edge in order
-    ("curvature" is refused: SOLIDWORKS builds it as tangent). faces are the
+    ("curvature" is refused: native G2 is unreliable and may not even satisfy G1). faces are the
     supporting faces (by default the edges' own). constraints are sketches the
     surface must pass through. merge knits the fill into the adjacent surface;
     with solid=True a closed result becomes a solid. Tangency needs a smooth
@@ -1479,8 +1479,8 @@ def fill_surface(model, boundaries, *, resolution: int = 2, continuity=None,
         values = [continuity or "contact"] * len(edges) if continuity is None or isinstance(continuity, str)             else list(continuity)
         if len(values) != len(edges):
             raise ValueError("one continuity value per boundary edge required")
-        if "curvature" in values:   # verified: the same surface as tangent, not curvature continuous
-            raise ValueError("SOLIDWORKS builds curvature continuity as tangent; use 'tangent'")
+        if "curvature" in values:   # native solver can downgrade to G1 or return a non-tangent plane
+            raise ValueError("Native Fill Surface curvature continuity is unreliable; SOLIDWORKS may downgrade to G1 or return a non-tangent surface")
         if any(v not in kinds for v in values):
             raise ValueError("continuity must be 'contact' or 'tangent'")
         curves = []
