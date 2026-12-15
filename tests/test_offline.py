@@ -1055,11 +1055,19 @@ def test_conic_rejected(args):
     dict(layout="hexagonal"), dict(layout="polygon", sides=2), dict(layout="polygon", sides=4.0),
     dict(stagger=.5), dict(layout="perforated", stagger=0.), dict(layout="perforated", stagger=math.pi),
     dict(spacing=0.), dict(margin=-.001), dict(loop_spacing=math.inf),
+    dict(count=0), dict(count=2.0), dict(count=True), dict(count=3, layout="perforated"),
+    dict(seed_cut=("circle", .004)),                       # seed cut with features
+    dict(features=None), dict(features=None, seed_cut=("hexagon", .004)),
+    dict(features=None, seed_cut=("circle", 0.)), dict(features=None, seed_cut=("circle", math.nan)),
+    dict(features=None, seed_cut="circle"), dict(features=None, seed_cut=("polygon", .004), sides=2),
+    dict(features=None, seed_cut=("circle", .004), seed_rotation=.5), dict(seed_rotation=.5),
+    dict(features=None, seed_cut=("square", .004), seed_rotation=math.inf),
 ])
 def test_fill_pattern_layout_rejected(kw):
     spacing = kw.pop("spacing", .02)
+    features = kw.pop("features", [_Feat()])
     with pytest.raises(ValueError):
-        build.fill_pattern(Untouchable(), [_Feat()], _Face(), _Edge(), spacing, **kw)
+        build.fill_pattern(Untouchable(), features, _Face(), _Edge(), spacing, **kw)
 
 
 def test_replace_face_and_freeform_rejected():

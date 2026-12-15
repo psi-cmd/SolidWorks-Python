@@ -2748,12 +2748,19 @@ def curve_pattern(model, features, curve, count, spacing=None, *, reverse=False,
 
 
 FILL_LAYOUTS = {"circular": 0, "square": 1, "polygon": 2, "perforated": 3}
+# seed-cut shape -> (CreateSeedCutType, FillPatternFeatureData property of its size). All four set
+# one stored size, the shape's circumradius: circle diameter, square side, diamond diagonal,
+# polygon outer (corner) radius.
+FILL_SEED_CUTS = {"circle": (1, "Diameter"), "square": (2, "Dimension"), "diamond": (3, "Diagonal"),
+                  "polygon": (4, "OuterRadius")}
 
 
 def fill_pattern(model, features, boundary, direction, spacing, *, margin=0., loop_spacing=None,
                  geometry=False, layout: Literal["square", "circular", "polygon", "perforated"] = "square",
-                 sides: int = 6, stagger: float | None = None):
-    """Fill pattern of existing features inside a planar face, oriented by a linear edge.
+                 sides: int = 6, stagger: float | None = None, count: int | None = None,
+                 seed_cut: tuple | None = None, seed_rotation: float = 0.):
+    """Fill pattern of existing features (or of a seed cut) inside a planar face, oriented by a
+    linear edge.
 
     layout: 'square' (rows `loop_spacing` apart, copies `spacing` apart along each row),
     'circular' (rings `loop_spacing` apart round the seed, copies about `spacing` apart on each
@@ -2763,12 +2770,39 @@ def fill_pattern(model, features, boundary, direction, spacing, *, margin=0., lo
     2 spacing cos(stagger) apart). All distances are metres; loop_spacing
     defaults to spacing. The seed is retained; SOLIDWORKS determines the instance count from the
     boundary, seed position, spacing and margin (copies within `margin` of the boundary are left
-    out). The native instance-count mode and seed cuts are not offered: SOLIDWORKS ignores their
-    count, size, sides and rotation.
+    out).
+
+    count: instances per loop instead of the target spacing (circular, square and polygon
+    layouts; the innermost loop round the seed gets `count` copies, outer loops are spaced to
+    match). seed_cut: (shape, size) cuts a new seed through the boundary's body instead of copying
+    features (features=None), placed by SOLIDWORKS at the boundary face's centre: ('circle',
+    diameter), ('square', side), ('diamond', diagonal) or ('polygon', corner radius) with `sides`
+    sides (the polygon layout's own `sides`, one native setting); seed_rotation turns the shape
+    (radians). SOLIDWORKS's FeatureFillPattern and CreateFeature drop the spacing type and every
+    seed size, and its spacing-type flag is the inverse of swPatternLayoutSpacingType_e (0 is
+    instances per loop), so these are applied to the made feature through ModifyDefinition.
     """
-    features = _as_list(features)
-    if not features or any(f is None for f in features):
-        raise ValueError("give the features to pattern")
+    features = [] if features is None else _as_list(features)
+    if seed_cut is None and (not features or any(f is None for f in features)):
+        raise ValueError("give the features to pattern (or a seed_cut)")
+    if seed_cut is not None:
+        if features:
+            raise ValueError("a seed cut replaces the features: give features=None")
+        if (not isinstance(seed_cut, tuple) or len(seed_cut) != 2 or seed_cut[0] not in FILL_SEED_CUTS
+                or not isinstance(seed_cut[1], (int, float)) or not math.isfinite(seed_cut[1])
+                or seed_cut[1] <= 0):
+            raise ValueError(f"seed_cut is (shape, size > 0) with shape one of {', '.join(FILL_SEED_CUTS)}")
+        if seed_cut[0] == "polygon" and (not isinstance(sides, int) or sides < 3):
+            raise ValueError("a polygon seed cut needs sides >= 3")
+    if not math.isfinite(seed_rotation):
+        raise ValueError("seed_rotation must be finite")
+    if seed_rotation and (seed_cut is None or seed_cut[0] == "circle"):
+        raise ValueError("seed_rotation turns a square, diamond or polygon seed cut")
+    if count is not None:
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError("count (instances per loop) must be an int >= 1")
+        if layout == "perforated":
+            raise ValueError("the perforated layout has no instance count (SOLIDWORKS ignores it)")
     if boundary is None or direction is None:
         raise ValueError("give a planar boundary face and a direction edge")
     if layout not in FILL_LAYOUTS:
@@ -2789,18 +2823,43 @@ def fill_pattern(model, features, boundary, direction, spacing, *, margin=0., lo
     if "IEdge" not in direction.interfaces or not direction.GetCurve().IsLine():
         raise ValueError("fill pattern direction must be a straight edge")
     doc = model.doc
+    seed_type = FILL_SEED_CUTS[seed_cut[0]][0] if seed_cut else 0
     try:
-        _marked(doc, features, 4, False)
-        _marked(doc, boundary, 16384)
+        if features:
+            _marked(doc, features, 4, False)
+            _marked(doc, boundary, 16384)
+        else:
+            _marked(doc, boundary, 16384, False)
         _marked(doc, direction, 1)
         # FeatureFillPattern rather than CreateFeature(FillPatternFeatureData): the feature data
-        # drops PatternLayoutPolygonSides (B55); every setting here is an argument.
+        # drops PatternLayoutPolygonSides (B55). The seed-cut type is honoured, its size is not.
         feature = doc.FeatureManager.FeatureFillPattern(
             FILL_LAYOUTS[layout], 0, float(spacing), float(math.radians(60) if stagger is None else stagger),
-            float(margin), float(loop_spacing), 0, int(sides), 0, 0, 0., 0., 0., 0., 0, 0., 0.,
-            False, bool(geometry))
+            float(margin), float(loop_spacing), 0, int(sides), 1 if seed_type else 0, seed_type,
+            0., 0., 0., 0., 0, 0., 0., False, bool(geometry))
     finally:
         doc.ClearSelection2(True)
+    feature = _pattern_made(model, feature, "fill pattern")
+    if count is None and seed_cut is None:
+        return feature
+
+    # Not modify_feature: AccessSelections returns False for fill patterns, and the commit needs no
+    # selection access.
+    try:
+        data = _check(feature.GetDefinition(), "fill pattern definition")
+        if count is not None:
+            data.LayoutSpacingType = 0   # native 0 = instances per loop (the enum's TargetSpacing)
+            data.NoOfInstances = count
+        if seed_cut is not None:
+            setattr(data, FILL_SEED_CUTS[seed_cut[0]][1], float(seed_cut[1]))
+            if seed_rotation:
+                data.Rotation = float(seed_rotation)
+        if not feature.ModifyDefinition(data, doc, None):
+            raise FeatureError("fill pattern: SOLIDWORKS refused the count or seed size", what="fill pattern")
+    except Exception:
+        _delete_feature(doc, feature)
+        doc.ForceRebuild3(False)
+        raise
     return _pattern_made(model, feature, "fill pattern")
 
 

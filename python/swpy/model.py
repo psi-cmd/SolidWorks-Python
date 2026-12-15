@@ -1386,15 +1386,20 @@ class Model:
     def fill_pattern(self, features, boundary, direction, spacing, *, margin=0.,
                      loop_spacing=None, geometry=False,
                      layout: Literal["square", "circular", "polygon", "perforated"] = "square",
-                     sides: int = 6, stagger: float | None = None) -> "IFeature":
-        """Fill pattern of existing features on a planar face, oriented by a straight edge. layout:
-        square rows, circular or regular-polygon (`sides`) rings round the seed, or perforated
-        (staggered rows, `stagger` radians, default 60 degrees). Distances (spacing, margin and
-        loop_spacing) are metres; the native API determines the count."""
+                     sides: int = 6, stagger: float | None = None, count: int | None = None,
+                     seed_cut: tuple | None = None, seed_rotation: float = 0.) -> "IFeature":
+        """Fill pattern of existing features (or of a seed cut) on a planar face, oriented by a
+        straight edge. layout: square rows, circular or regular-polygon (`sides`) rings round the
+        seed, or perforated (staggered rows, `stagger` radians, default 60 degrees). Distances
+        (spacing, margin and loop_spacing) are metres. count: instances per loop instead of the
+        target spacing (not perforated). seed_cut: ('circle', diameter), ('square', side),
+        ('diamond', diagonal) or ('polygon', corner radius) with features=None, cut at the face's
+        centre; seed_rotation in radians."""
         from swpy import build
         return build.fill_pattern(self, features, boundary, direction, spacing, margin=margin,
                                   loop_spacing=loop_spacing, geometry=geometry, layout=layout,
-                                  sides=sides, stagger=stagger)
+                                  sides=sides, stagger=stagger, count=count, seed_cut=seed_cut,
+                                  seed_rotation=seed_rotation)
 
     def sketch_pattern(self, features, sketch, *, centroid=True, geometry=False) -> "IFeature":
         """Pattern to the points of a sketch (the seed's centroid lands on each)."""

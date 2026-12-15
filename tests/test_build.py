@@ -7221,6 +7221,47 @@ def test_fill_pattern_layouts(r, layout, options, rings):
     assert r("p.rebuild(force=True)") is True
 
 
+def test_fill_pattern_count_and_seed_cut(r):
+    # Instances per loop: circular, seed at the plate centre, 3 copies on the first ring (r 20 mm)
+    # 120 degrees apart. Seed cuts (no seed feature) at the face centre on a square layout, 20 mm
+    # apart with a 4 mm margin: 15 cuts in a 5 x 3 grid; the size is the requested one (SOLIDWORKS's
+    # own calls leave r 4 / side 5.66 / ...), the square turned by seed_rotation.
+    r(DRIVEN_PLATE +
+      "p, h = plate((0, 0))\n"
+      "top = lambda p: max(p.faces.planar(), key=lambda f: f.GetBox()[2] if abs(f.Normal[2]) > .99 else -1)\n"
+      "p.fill_pattern(h, top(p), bottom(p), .02, margin=.004, layout='circular', count=3)\n"
+      "ring = sorted(round(math.degrees(math.atan2(y, x)) % 360, 3) for x, y in centres(p)"
+      " if abs(math.hypot(x, y) - .02) < 1e-6)\n"
+      "cuts = {}\n"
+      "for shape, size, rot in (('circle', .01, 0.), ('square', .006, math.radians(30)),"
+      " ('diamond', .01, 0.), ('polygon', .005, 0.)):\n"
+      "    q = Model.new_part(units='mm')\n    opened.append(q)\n"
+      "    with q.sketch(q.planes.front) as s:\n        s.rect((0, 0), .1, .08)\n"
+      "    q.extrude(s, .005)\n"
+      "    v0 = q.mass['volume']\n"
+      "    q.fill_pattern(None, top(q), bottom(q), .02, margin=.004, seed_cut=(shape, size), seed_rotation=rot,"
+      " sides=5)\n"
+      "    holes = [l for l in top(q).GetLoops() if not l.IsOuter()]\n"
+      "    walls = [f for f in q.faces.planar() if abs(f.Normal[2]) < 1e-9 and max(abs(c) for c in f.GetBox()[:2]) < .01]\n"
+      "    cuts[shape] = [len(holes), (v0 - q.mass['volume']) / 15 / .005,"
+      " sorted(round(math.degrees(math.atan2(f.Normal[1], f.Normal[0])) % 90, 3) for f in walls),"
+      " [round(c.GetSurface().CylinderParams[6], 9) for c in q.faces.cylindrical()][:1]]\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__\n"
+      "e_perf = err(lambda: p.fill_pattern(h, top(p), bottom(p), .02, layout='perforated', count=3))\n")
+    ring = r("ring")
+    assert len(ring) == 3
+    assert [(b - a) for a, b in zip(ring, ring[1:])] == pytest.approx([120, 120], abs=1e-2)   # centres to 1 um
+    cuts = r("cuts")
+    assert cuts["circle"][0] == 15 and cuts["circle"][1] == pytest.approx(math.pi * .005 ** 2, rel=1e-9)
+    assert cuts["circle"][3] == [pytest.approx(.005, abs=1e-9)]
+    assert cuts["square"][0] == 15 and cuts["square"][1] == pytest.approx(.006 ** 2, rel=1e-9)
+    assert len(cuts["square"][2]) == 4 and cuts["square"][2] == pytest.approx([30] * 4, abs=1e-3)
+    assert cuts["diamond"][0] == 15 and cuts["diamond"][1] == pytest.approx(.01 ** 2 / 2, rel=1e-9)
+    assert cuts["polygon"][0] == 15
+    assert cuts["polygon"][1] == pytest.approx(2.5 * .005 ** 2 * math.sin(math.radians(72)), rel=1e-9)
+    assert r("e_perf") == "ValueError"
+
+
 def test_fill_pattern_perforated(r):
     # Seed 15 mm in from the bottom-left corner; staggered rows: each copy's neighbours in the next row
     # are 20 mm away at +-`stagger` from x, so a row's copies are 2 x 20 cos(stagger) apart, the next

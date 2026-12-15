@@ -99,8 +99,8 @@ added after rt20 (N, H, E, I, X) carry none.
 | F01 P0 | extrude | done | B1, B32, B40 | Up to next/body, through all (one way and both), second direction up to surface and negative start offset (B32); second-direction offset/translate, vertex, body and next (B40). Not exposed: selected contours, assembly options (P2). |
 | F02 P0 | cut | done | B2, B22, B32, B40 | Direction auto-found (B22, B32); up to body, negative start offset (B32); second direction to a vertex or through next (B40). Up to next = through next for cuts; second-direction surface ends refused natively (B40). Not exposed: assembly options (P2). |
 | F03 P0 | revolve | done | B2, B33, B40 | Up to surface/vertex, offset, until2, both to one target, thin walls, external-axis cuts (B33); second direction to a vertex or offset surface, feature scope (B40). Sketch points refused natively (B40). |
-| F04 P1 | sweep | partial | B16, B54 | Wall modes, thin cut, start/end tangency, tangent-to-adjacent-faces alignment, circular profile reverse/bidirectional, scope. Orientation (guide, two guides, minimum twist, direction vector) and end-face alignment done (B54); twist with guides refused (SOLIDWORKS drops the guides). |
-| F05 P1 | loft | partial | B16, B54 | Cut combinations, direction-vector ends, per-guide tangency (SetGuideTangencyType accepted, reads back 0, no change), analytical weight semantics, exact profile fidelity. One-end weights, tangent/curvature to faces and guide influence done (B54). |
+| F04 P1 | sweep | partial | B16, B54 | Wall modes, thin cut, start/end tangency, tangent-to-adjacent-faces alignment, circular profile reverse/bidirectional, scope. Orientation (guide, two guides, minimum twist, direction vector) and end-face alignment done (B54); twist with guides refused (SOLIDWORKS drops the guides; confirmed 2026-12-15 as a native product rule, see debug/g10/F04_SWEEP_TWIST_GUIDES.md: the sweep PM's twist handler shows "No guide curve allowed for this option. Remove all guide curves before selecting this option?" and clears the guide list, while the API stores the guide unvalidated and the rebuild ignores it; the refusal is correct). |
+| F05 P1 | loft | partial | B16, B54 | Cut combinations, direction-vector ends, per-guide tangency (SetGuideTangencyType accepted, reads back 0, no change; root cause traced 2026-12-14 with strata-embedded in sldapiu.dll, see debug/g10/F05_GUIDE_TANGENCY.md: the setter is gated off while AccessSelections has the part rolled back, the getter and apiLoftModifier both rebuild the guide moWireContact_c with a constructor that zeroes the flag, so ModifyDefinition discards it before uoBlendData_c::iStoreToFeature; with the flag forced at store it persists but the geometry is still unchanged; UI control 2026-12-15: Normal To Profile is only offered for a planar 2D guide, Direction Vector needs a reference and angle that the API cannot set, and on a 2D guide the UI changes the volume while the same forced flag through the API does not, so the API also misses the UI's matching-vector update; Census UI-vs-API 2026-12-15: the UI builds a moDirectionSpec_c and installs it on the guide's moContact_c through uoBlendData_c::setGuideMatchingDirection (condition 4 for normal-to-profile, 8 for direction vector), and the API never does this, so +0xF0 is only a label; possible workaround is driving the loft PM through Win32 messages, which reproduces the UI result), analytical weight semantics, exact profile fidelity. One-end weights, tangent/curvature to faces and guide influence done (B54). |
 | F06 P1 | rib | partial | B13, B19, B54 | Material side auto-picked (B19); draft in/out, from sketch or wall (B54). Other rib extents, ReferenceEdgeIndex. |
 | F07 P0 | fillet / variable_fillet / face_fillet | done | B15, B36 | Asymmetric with face choice, conic rho/radius, curvature continuous (B36). Not exposed: variable radius on curved edges or with several controls, partial-edge fillets, overflow/corner options (P2). |
 | F08 P1 | chamfer | done | B41 | Angle and two-distance sides with distance_face, vertex chamfer, propagation, multiple edges, oversized (plane cut) (B41). Equal-distance type not exposed (no effect natively). |
@@ -183,7 +183,7 @@ added after rt20 (N, H, E, I, X) carry none.
 | M05 P2 | props | partial | B17 | Locale date format, IPS units, Host result rendering handled in tests. Left: suppressed/missing links, save/reopen, cut-list scope. |
 | M06 P1 | new/open/activate/close, units, material, delete_features | done | B42, B59 | Material names found in the one database that lists them (B59). Left: per-body material (IBody2.SetMaterialProperty returned 1 and changed nothing in a first probe), assembly component materials, custom material databases. |
 | M07 P1 | configurations: derived, info, rename, description/comment/BOM part number, parameters; design tables | done | B48 | Linked (external) design tables, InsertFamilyTableOpen (returned False for every file tried), deleting table rows, configuration-specific properties beyond $PRP. Display states: row X02. |
-| F17 P1 | curve / sketch / table / fill patterns | partial | B51, R2, B55 | Circular, polygon and perforated fill layouts done (B55). Instance-count mode and seed cuts are ignored natively (not offered); non-face boundaries; curve second direction, skip lists, vary sketch. |
+| F17 P1 | curve / sketch / table / fill patterns | partial | B51, R2, B55 | Circular, polygon and perforated fill layouts done (B55). Instance count per loop and seed cuts (circle, square, diamond, polygon; size and rotation) done 2026-12-15 by making the pattern and then ModifyDefinition (native calls ignore them; root cause traced 2026-12-15, see debug/g10/F17_FILL_PATTERN.md: slduiu auModelDoc_c::iApiFeatureAreaPattern, reached by both FeatureFillPattern and CreateFeature, never copies the spacing type, seed-cut flag or seed sizes into its new dialog data; the native spacing flag is also the inverse of swPatternLayoutSpacingType_e, 0 = instances per loop; fill_pattern(count=, seed_cut=, seed_rotation=) uses it; perforated has no count; a polygon seed's sides are the layout's sides (one field); CreateSeedCutPolygonSides and InnerRadius setters do not work; the earlier CreateDefinition crash was the rt41 Com.__setattr__ reading get_FeaturesToPatternType on a null sub-object); non-face boundaries; curve second direction, skip lists, vary sketch. |
 | W01 P1 | weldments: structural members, trim, end caps, gussets, cut list, cosmetic/solid weld beads | partial | B50, E6 | Cosmetic edge/path modes; solid intermittent/staggered, penetration, two-sided, tangent propagation and geometry-admissibility boundaries; custom profiles, sub-weld folders, end-cap chamfer and inward caps, polygon gussets. |
 | A01 P1 | components / mates / bom / interference | partial | B9, B23, B25, B26, B54, B64 | Nested tree, lightweight/resolved/suppressed state, virtual components done (B54); neighbours / contact facts (B25, B26); remove, replace, hide (B64, row X01). Interference bodies not returned; lightweight is per referenced file and does not take while that file is open in a window; editing file-based components in place. |
 | A02 P1 | add_component / add_components | partial | B9, B31, B59, B62, B64 | `anchor="origin"` (B59), batch insert with rotations, fixed, per-item configuration and box-centre anchor (B62, B64). The assembly is active again after insertion (B31). Left: constrained transforms, SmartMates on insertion. |
@@ -1697,6 +1697,65 @@ inside) all passed in 21.46 s. No production change needed.
 Evidence: StrataRE/.scratch/e7-jog/cmd-01-raw.json, pytest-live.log.
 Public API differential is decisive here; no binary reverse
 engineering or independent debugger needed.
+
+### F09 follow-up (2026-12-14)
+
+Reproduced the alternate-face addition defect in isolated SW 2026
+SP4.1 PID 76880, rt41 add-in/current repository Python package.
+An unrelated SW PID 6164 was not attached or used. Parent geometry:
+20 x 30 x 20 mm block, open +Z, wall 2 mm, +X alternate 3 mm.
+Initial 4980 mm3; existing index 0 edit to 5 mm yields 5916 mm3,
+as predicted by the cavity dimensions. During AccessSelections
+reacquire the +Y face from the rolled-back parent, and obtain the
+existing +X face from MultipleThicknessFaces. Both valid planar
+parent faces. Assign [old,+Y] using a dispatch array, then set
+indices 0/1 to .003/.004. Face count becomes 2 but thickness
+readback is [.003,0]; ModifyDefinition reports success, error
+code 0, volume 4440 instead of 5520 mm3. A subsequent freshly
+obtained definition also fails to set index 1. One later wrapper
+commit was refused with a modeler-limit message; after rebuild
+the malformed shell remains 4440 mm3. A fresh creation with the
+existing shell(alternate=...) protocol, 3/4 mm, gives 5520 mm3
+and the same volume after forced rebuild. No null-array test
+was attempted (known crash).
+
+StrataRE Census on sldapiu: control 83 observed functions/621
+entries, treatment 78/656, 87 distinct functions batch inspected.
+44685 of 132711 functions not evaluated in each window; no omitted
+or uncommitted Trace entries. Static evidence, sldapiu build
+0b49965b538d26d5b6520e9b73453181917e07557c41352687b4a4606c0ed5ca:
++63f770 dispatch setter delegates to +63f5b0, which deletes/rebuilds
+face array at FeatureData+200 (count +216) without changing numeric
+thickness array. +63ed20 index setter and +63e880 getter use separate
+dynamic double array via dispatch this-128 -> uoShellData+120 -> +8
+and amDynamicArrayCount; the getter defaults to zero, setter ignores
+out-of-range positive index. SLDMGU +1ec50 static inspection confirms
+the dynamic array element count at data-16. Joint FunctionProbe of
++63f5b0 and +63ed20: 12 entry/leave records, no dropped events.
+Control count 1/length 1 and first value .005 -> .0045. List setter
+count 1 -> 2, length 1 -> 1, first value .003 unchanged. Subsequent
+index setters (including freshly reacquired data) still see
+count 2/length 1. Index fields incorrectly requested I32 memory
+decode on integer register bases, hence UNREADABLE; call order and
+Python inputs establish the indices, not those failed reads. All
+face counts, array lengths and first-element observations succeeded.
+Thus this is a native independent-array synchronization defect,
+not stale COM face proxies, indexing convention or marshaling.
+The dispatch setter also dereferences SAFEARRAY before testing
+the access HRESULT, consistent with the historical null-array
+crash; this crash was not independently reproduced here.
+
+Keep existing edit_shell restriction: existing thickness values
+only, no adding/removing alternate faces. Recreate with the verified
+creation API if changing the face set is appropriate; recreation
+does not guarantee preservation of dependent references. No native
+memory writes, binary patching, or production API change. Exact
+internal repair path / UI edit equivalence not established.
+Evidence: StrataRE/.scratch/f09-shell-edit/{cmd-01-setup.json,
+cmd-02-control.json,cmd-03-add-face.json,cmd-04-second-edit.json,
+array-probe.json,cmd-06-correct-creation.json,census-*.json,
+native-code.json,tool-use.md}. Owned documents closed and isolated
+process exit requested.
 
 ### R2 follow-up (2026-12-07)
 

@@ -73,7 +73,7 @@ methods.
 | `linear_pattern(features, direction, count, spacing, reverse=False, geometry=False, *, direction2=None, count2=1, spacing2=0, reverse2=False, seed_only2=False, skip=None)` | One/two-direction feature pattern |
 | `circular_pattern(features, axis, count, angle=None, reverse=False, geometry=False, *, equal_spacing=True, count2=None, angle2=None, equal_spacing2=True, symmetric=False, skip=None)` | Circular pattern by total span or increment; second direction or symmetric mirror |
 | `curve_pattern(features, curve, count, spacing=None, *, reverse=False, geometry=False, alignment="tangent", method="transform")` | Pattern along a curve; equal spacing with `spacing=None` |
-| `fill_pattern(features, boundary, direction, spacing, *, margin=0., loop_spacing=None, geometry=False, layout="square", sides=6, stagger=None)` | Fill of existing features on a planar face, oriented by a straight edge. `layout` (`build.FILL_LAYOUTS`): `"square"` rows, `"circular"` rings round the seed `loop_spacing` apart with copies about `spacing` apart, `"polygon"` regular `sides`-gon rings, `"perforated"` staggered rows (neighbours in the next row `spacing` away at +-`stagger` rad, default 60 deg). All lengths in metres; count determined by SOLIDWORKS. The instance-count mode and seed cuts are not offered: SOLIDWORKS ignores their count, size, sides and rotation |
+| `fill_pattern(features, boundary, direction, spacing, *, margin=0., loop_spacing=None, geometry=False, layout="square", sides=6, stagger=None, count=None, seed_cut=None, seed_rotation=0.)` | Fill of existing features (or of a seed cut) on a planar face, oriented by a straight edge. `layout` (`build.FILL_LAYOUTS`): `"square"` rows, `"circular"` rings round the seed `loop_spacing` apart with copies about `spacing` apart, `"polygon"` regular `sides`-gon rings, `"perforated"` staggered rows (neighbours in the next row `spacing` away at +-`stagger` rad, default 60 deg). All lengths in metres; count determined by SOLIDWORKS unless `count` (instances per loop; not perforated). `seed_cut` (`build.FILL_SEED_CUTS`) with `features=None`: `("circle", diameter)`, `("square", side)`, `("diamond", diagonal)` or `("polygon", corner radius)` with `sides` sides, cut at the face centre and turned by `seed_rotation` rad. Count and seed size are applied through ModifyDefinition because SOLIDWORKS's own calls drop them |
 | `replace_face(faces, surface)` | Replace faces with a sheet body (or a surface feature's body); the neighbouring faces extend or trim to it. The sheet stays in the part |
 | `freeform(face, height)` | Push (`height` > 0, m) or pull a four-sided planar face's centre along its outward normal into a smooth bump; the edges stay. Only the centre point: SOLIDWORKS' Freeform point calls are a journal of interactive dragging and do not place other points predictably |
 | `parting_line(edges, pull, *, flip=False)`, `shut_off_surface(edges)`, `parting_surface(distance, *, mode="perpendicular", angle=0.0, reverse=False, knit=True, smooth=None)`, `tooling_split(sketch, cavity_depth, core_depth, *, interlock=None)`, `mold_surface_bodies()` | Mold tools, see [swpy.mold](#swpymold) |
@@ -163,9 +163,12 @@ curve's end with some or none of them; swpy removes it and raises `FeatureError`
 copies"). For fill patterns, select an existing seed feature, a planar face and a straight
 direction edge, e.g. `plate.fill_pattern(hole, top_face, bottom_edge, 20*mm, margin=4*mm)`;
 `layout="circular"` / `"polygon"` (with `sides`) put rings round the seed, `"perforated"`
-staggers the rows. The number of copies is determined by the native fill calculation.
-SOLIDWORKS ignores a target instance count and the size of seed cuts, so neither is offered;
-non-face boundaries have not been validated.
+staggers the rows. The number of copies is determined by the native fill calculation unless
+`count` asks for that many instances per loop. `seed_cut=("circle", 6*mm)` (with `features=None`)
+cuts a new seed at the face centre instead of copying a feature. SOLIDWORKS's own fill calls drop
+the count and every seed size, and its spacing-type flag is the inverse of the documented enum, so
+swpy makes the pattern first and sets them through ModifyDefinition. Non-face boundaries have not
+been validated.
 
 For subtraction, pass the tool bodies as `bodies` and the retained target as `main`.
 
