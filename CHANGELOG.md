@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+The fork's own version line starts here. Everything since 0.2.0 is listed below, including the
+headless runtime first released as host-v0.2.0.3 on 2026-12-04.
+
 ### Changed
 - `view_edges(view, component)` finds a component's edges in a section view (it shows its own copies
   of the components, and the assembly's component gave none); a component name works too.

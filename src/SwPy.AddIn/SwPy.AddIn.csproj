@@ -7,7 +7,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>HostSolidWorks.Runtime.Probe2</AssemblyName>
     <RootNamespace>SwPy</RootNamespace>
-    <Version>0.2.0.3</Version>
+    <Version>0.3.0</Version>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- Oldest supported SOLIDWORKS interop; newer SW versions accept it. -->

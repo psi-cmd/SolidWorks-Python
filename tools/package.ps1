@@ -12,7 +12,8 @@ if (Test-Path $build) { Remove-Item $build -Recurse -Force }
 dotnet build (Join-Path $root 'src/SwPy.AddIn/SwPy.AddIn.csproj') -c Release "-p:SwInstallDir=$SwInstallDir" -o $build --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Runtime build failed' }
 $dll = 'HostSolidWorks.Runtime.Probe2.dll'
-$version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $build $dll)).Version.ToString()
+# Assembly versions always have four parts; the release uses the project's three (SemVer).
+$version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $build $dll)).Version.ToString(3)
 $source = git -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve source revision' }
 $dirty = [bool](git -C $root status --porcelain --untracked-files=normal)
