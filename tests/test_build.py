@@ -7192,6 +7192,53 @@ def test_freeform_centre(r, height):
     assert r("e_zero") == "ValueError"
 
 
+@pytest.mark.parametrize("outline,face,points", [
+    # 40 x 24 rectangle turned 30 deg (Freeform frame from the first edge), top face
+    ("rot", "top", [((-4, -6), 4), ((6, 8), -2), ((12, -2), 3)]),
+    # trapezoid, top face
+    ("trap", "top", [((-6, -5), 3.5), ((8, 6), 2), ((0, 8), -1.5)]),
+    # axis-aligned 40 x 30 block, side face x = 20 (frame = the plane's UV)
+    ("rect", "side", [((20, -8, 3), 4), ((20, 6, 7), 2.5)]),
+])
+def test_freeform_points(r, outline, face, points):
+    # The deformed face passes through every point + height * outward normal; the boundary stays.
+    import math
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    rot = [(5 + c * x - s_ * y, 3 + s_ * x + c * y) for x, y in ((-20, -12), (20, -12), (20, 12), (-20, 12))]
+    corners = {"rot": rot, "trap": [(-20, -12), (25, -12), (12, 14), (-8, 14)],
+               "rect": [(-20, -15), (20, -15), (20, 15), (-20, 15)]}[outline]
+    pts = [((p[0], p[1], 10) if len(p) == 2 else p, h) for p, h in points]
+    normal = (0, 0, 1) if face == "top" else (1, 0, 0)
+    r(NEW_PART.format(name="ffp") + "opened.append(ffp)\n"
+      "from swpy import geometry as geo\n"
+      "with ffp.sketch(ffp.planes.front) as s:\n"
+      f"    s.polyline([(x*mm,y*mm) for x,y in {corners!r}])\n"
+      "ffp.extrude(s,10*mm)\n"
+      f"face=ffp.faces.normal({normal}).largest()\n"
+      f"pts=[([c*mm for c in p],h*mm) for p,h in {pts!r}]\n"
+      "def err(f):\n    try:\n        f()\n    except Exception as e:\n        return type(e).__name__\n"
+      "e_off=err(lambda: ffp.freeform(face,points=[([c+.001*n for c,n in zip(pts[0][0],face.Normal)],.002)]))\n"
+      "e_out=err(lambda: ffp.freeform(face,points=[([c+.05*abs(n-1) for c,n in zip(pts[0][0],face.Normal)],.002)]))\n"
+      "v0=ffp.mass['volume']\n"
+      "f=ffp.freeform(face,points=pts)\n"
+      f"n={normal}\n"
+      "def reach(p):\n"
+      "    hs=geo.ray_intersections(ffp,ffp.bodies(),[[p[i]+n[i]*.05 for i in range(3)]],[[-x for x in n]])\n"
+      "    return max(sum(h['point'][i]*n[i] for i in range(3)) for h in hs)/mm\n"
+      "got=[reach(p) for p,h in pts]\n"
+      "want=[(sum(p[i]*n[i] for i in range(3))+h)/mm for p,h in pts]\n"
+      f"corners=[(x*mm,y*mm,10*mm) for x,y in {corners!r}]\n"
+      "cen=[sum(p[i] for p in corners)/4 for i in range(3)]\n"
+      "mids=[[(a[i]+b[i])/2 for i in range(3)] for a,b in zip(corners,corners[1:]+corners[:1])]\n"
+      "edge_z=[reach([m[i]+(cen[i]-m[i])*.0002 for i in range(3)]) for m in mids] if n==(0,0,1) else []\n")
+    assert r("f.GetTypeName2()") == "PPGordonFeature"
+    assert r("got") == pytest.approx(r("want"), abs=5e-3)  # native fit: trapezoid within 2.3 um
+    assert r("edge_z") == pytest.approx([10] * len(r("edge_z")), abs=2e-2)
+    assert r("e_off") == "ValueError"
+    assert r("e_out") == "ValueError"
+    assert r("ffp.doc.ForceRebuild3(False)") is True
+
+
 @pytest.mark.parametrize("layout,options,rings", [
     # seed at the plate centre; ring radius (mm) -> angles (deg) of the copies on it
     ("circular", "", {20: [0, 60, 120, 180, 240, 300]}),

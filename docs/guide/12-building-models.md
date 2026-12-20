@@ -75,7 +75,7 @@ methods.
 | `curve_pattern(features, curve, count, spacing=None, *, reverse=False, geometry=False, alignment="tangent", method="transform")` | Pattern along a curve; equal spacing with `spacing=None` |
 | `fill_pattern(features, boundary, direction, spacing, *, margin=0., loop_spacing=None, geometry=False, layout="square", sides=6, stagger=None, count=None, seed_cut=None, seed_rotation=0.)` | Fill of existing features (or of a seed cut) on a planar face, oriented by a straight edge. `layout` (`build.FILL_LAYOUTS`): `"square"` rows, `"circular"` rings round the seed `loop_spacing` apart with copies about `spacing` apart, `"polygon"` regular `sides`-gon rings, `"perforated"` staggered rows (neighbours in the next row `spacing` away at +-`stagger` rad, default 60 deg). All lengths in metres; count determined by SOLIDWORKS unless `count` (instances per loop; not perforated). `seed_cut` (`build.FILL_SEED_CUTS`) with `features=None`: `("circle", diameter)`, `("square", side)`, `("diamond", diagonal)` or `("polygon", corner radius)` with `sides` sides, cut at the face centre and turned by `seed_rotation` rad. Count and seed size are applied through ModifyDefinition because SOLIDWORKS's own calls drop them |
 | `replace_face(faces, surface)` | Replace faces with a sheet body (or a surface feature's body); the neighbouring faces extend or trim to it. The sheet stays in the part |
-| `freeform(face, height)` | Push (`height` > 0, m) or pull a four-sided planar face's centre along its outward normal into a smooth bump; the edges stay. Only the centre point: SOLIDWORKS' Freeform point calls are a journal of interactive dragging and do not place other points predictably |
+| `freeform(face, height=None, *, points=None)` | Deform a four-sided planar face with its edges fixed. `height` (m): push (> 0) or pull its centre along the outward normal. `points`: (point on the face, height) pairs; the surface passes through each point + height x normal. Native Freeform interpolates, so the highest point need not be a requested one and several points can overshoot between them; add height-0 points to hold areas down. A surface that misses a point by more than 10 um is removed and raises FeatureError |
 | `parting_line(edges, pull, *, flip=False)`, `shut_off_surface(edges)`, `parting_surface(distance, *, mode="perpendicular", angle=0.0, reverse=False, knit=True, smooth=None)`, `tooling_split(sketch, cavity_depth, core_depth, *, interlock=None)`, `mold_surface_bodies()` | Mold tools, see [swpy.mold](#swpymold) |
 | `sketch_pattern(features, sketch, *, centroid=True, geometry=False)` | Pattern to a sketch's points |
 | `table_pattern(features, points, coordinate_system, *, centroid=True, geometry=False)` | Pattern to a table of points in a coordinate system |
@@ -1135,7 +1135,12 @@ along the line from the chord's midpoint to `control` (0.5: a parabola).
 
 `part.replace_face(top_face, sheet)` swaps a face for a surface body; the side
 faces extend or trim to it. `part.freeform(face, 5*mm)` raises a four-sided
-planar face's centre into a smooth bump with its edges fixed.
+planar face's centre into a smooth bump with its edges fixed;
+`part.freeform(face, points=[((x, y, z), 4*mm), ((x2, y2, z2), 0)])` makes the
+face pass through each point moved along the normal by its height. The surface
+interpolates the points, it does not peak at them: one off-centre point gives a
+bump through that point but centred between the edges, so add points of height 0
+where the surface should stay down.
 
 A mold, in SOLIDWORKS' order:
 

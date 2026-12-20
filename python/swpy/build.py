@@ -2008,30 +2008,154 @@ def replace_face(model, faces, surface):
                         "the surface must cross every face next to the replaced ones")
 
 
-def freeform(model, face, height: float):
-    """Push or pull a four-sided planar face into a smooth bump (Freeform): its centre moves
-    `height` metres along the face's outward normal (negative: inward) while its edges stay put.
-    Only this single centre point is offered: the native Freeform curve and point calls are a
-    journal of interactive dragging and do not place other points predictably."""
-    import math
+def freeform(model, face, height: float | None = None, *, points=None):
+    """Deform a four-sided planar face into a smooth surface (Freeform) whose edges stay put.
+
+    `height` alone moves the face's centre that many metres along its outward normal (negative:
+    inward). `points` instead is a list of (point, height) pairs: each point lies on the face and
+    the new surface passes through point + height * normal. Native Freeform interpolates: the
+    surface passes through every requested point exactly, but its highest point need not be one of
+    them (one off-centre point gives a symmetric-looking bump through it; points add polynomial
+    degree and can overshoot between them). Add points of height 0 to hold regions down.
+
+    SOLIDWORKS places Freeform curves in its own (s, t) frame of the face: its surface UV when the
+    edges are UV iso-lines, otherwise from the first edge's start vertex along that edge. The
+    points are mapped into that frame and written as direction-0 curves only (several
+    direction-1 curves, or direction-1 curves next to direction-0 ones, are dropped natively).
+    The result is checked: a surface that misses a point by more than 10 um is deleted and
+    FeatureError is raised."""
+    if (height is None) == (points is None):
+        raise ValueError("give either height or points")
+    if height is not None and (not isinstance(height, (int, float)) or isinstance(height, bool)
+                               or not math.isfinite(height) or height == 0):
+        raise ValueError("height must be a nonzero distance")
+    if points is not None:
+        points = list(points)
+        if not points:
+            raise ValueError("points needs at least one (point, height) pair")
+        for item in points:
+            try:
+                p, h = item
+                p = [float(c) for c in p]
+            except (TypeError, ValueError):
+                raise ValueError("points must be (point, height) pairs") from None
+            if (len(p) != 3 or not all(map(math.isfinite, p)) or not isinstance(h, (int, float))
+                    or isinstance(h, bool) or not math.isfinite(h)):
+                raise ValueError("points must be (finite xyz point, finite height) pairs")
+        if all(h == 0 for _, h in points):
+            raise ValueError("at least one point height must be nonzero")
     if face is None or "IFace2" not in face.interfaces or not face.GetSurface().IsPlane():
         raise ValueError("freeform needs a planar face")
-    if len(face.GetEdges() or []) != 4:
+    edges = face.GetEdges() or []
+    if len(edges) != 4:
         raise ValueError("freeform needs a face with four edges")
-    if not math.isfinite(height) or height == 0:
-        raise ValueError("height must be a nonzero distance")
-    n = face.Normal
+    n = [float(c) for c in face.Normal]
+    P00, P10, P01, P11 = _freeform_frame(face, edges)
+    if points is None:
+        targets = [(0.5, 0.5, float(height))]
+    else:
+        targets = []
+        for p, h in points:
+            p = [float(c) for c in p]
+            if abs(sum((p[i] - P00[i]) * n[i] for i in range(3))) > 1e-7:
+                raise ValueError(f"point {p} is not on the face's plane")
+            s, t = _bilinear_inverse(P00, P10, P01, P11, p)
+            if not (1e-6 < s < 1 - 1e-6 and 1e-6 < t < 1 - 1e-6):
+                raise ValueError(f"point {p} is not inside the face")
+            targets.append((s, t, float(h)))
+        keys = {(round(s, 9), round(t, 9)) for s, t, _ in targets}
+        if len(keys) != len(targets):
+            raise ValueError("points must be distinct")
+    curves = {}
+    for s, t, h in targets:
+        curves.setdefault(round(s, 9), []).append((t, h))
     doc = model.doc
     fm = doc.FeatureManager
     before = _feature_count(doc)
     try:
         _marked(doc, face, 1, False)
-        fm.SetFreeformCurveData(0, 0.5, 0, 0, 0, 0, 0, 0)
-        fm.SetFreeformPointData(0, 0.5, 0.5, n[0] * height, n[1] * height, n[2] * height)
+        for s in sorted(curves):
+            fm.SetFreeformCurveData(0, s, 0, 0, 0, 0, 0, 0)
+            for t, h in sorted(curves[s]):
+                fm.SetFreeformPointData(0, s, t, n[0] * h, n[1] * h, n[2] * h)
         fm.InsertFreeform(0, 0, 0, 0, False, False)
     finally:
         doc.ClearSelection2(True)
-    return _new_feature(doc, before, "PPGordonFeature", "freeform")
+    feature = _new_feature(doc, before, "PPGordonFeature", "freeform")
+    goals = []
+    for s, t, h in targets:
+        q = _bilinear(P00, P10, P01, P11, s, t)
+        goals.append([q[i] + n[i] * h for i in range(3)])
+    miss = _freeform_miss(model, n, goals)
+    if miss > 1e-5:
+        _delete_feature(doc, feature)
+        doc.ForceRebuild3(False)
+        raise FeatureError(f"freeform surface misses a requested point by {miss * 1e3:.3f} mm "
+                           "(face frame not recognised)")
+    return feature
+
+
+def _freeform_frame(face, edges):
+    """Corners P00, P10, P01, P11 of the native Freeform (s, t) frame of a four-sided planar face."""
+    su = face.GetSurface()
+    u0, u1, v0, v1 = face.GetUVBounds()
+    box = [list(su.Evaluate(u, v, 0, 0)[:3]) for u, v in ((u0, v0), (u1, v0), (u0, v1), (u1, v1))]
+    corners = [list(v.GetPoint()[:3]) for e in edges for v in (e.GetStartVertex(), e.GetEndVertex())]
+    if all(min(math.dist(b, c) for c in corners) < 1e-8 for b in box):
+        return box
+    a = list(edges[0].GetStartVertex().GetPoint()[:3])
+    b = list(edges[0].GetEndVertex().GetPoint()[:3])
+    c = None
+    for e in edges[1:]:
+        p, q = list(e.GetStartVertex().GetPoint()[:3]), list(e.GetEndVertex().GetPoint()[:3])
+        if math.dist(p, a) < 1e-8 and math.dist(q, b) > 1e-8:
+            c = q
+        elif math.dist(q, a) < 1e-8 and math.dist(p, b) > 1e-8:
+            c = p
+    if c is None:
+        raise ValueError("freeform needs a face bounded by one loop of four edges")
+    d = max(corners, key=lambda x: min(math.dist(x, a), math.dist(x, b), math.dist(x, c)))
+    return a, b, c, d
+
+
+def _bilinear(P00, P10, P01, P11, s, t):
+    return [(1 - s) * (1 - t) * P00[i] + s * (1 - t) * P10[i] + (1 - s) * t * P01[i] + s * t * P11[i]
+            for i in range(3)]
+
+
+def _bilinear_inverse(P00, P10, P01, P11, q, iterations=30):
+    """(s, t) of point q in the bilinear patch (Gauss-Newton; q is on the patch's plane)."""
+    s = t = 0.5
+    for _ in range(iterations):
+        r = [a - b for a, b in zip(_bilinear(P00, P10, P01, P11, s, t), q)]
+        ds = [(1 - t) * (P10[i] - P00[i]) + t * (P11[i] - P01[i]) for i in range(3)]
+        dt = [(1 - s) * (P01[i] - P00[i]) + s * (P11[i] - P10[i]) for i in range(3)]
+        a11 = sum(x * x for x in ds)
+        a12 = sum(x * y for x, y in zip(ds, dt))
+        a22 = sum(y * y for y in dt)
+        b1 = sum(x * y for x, y in zip(ds, r))
+        b2 = sum(x * y for x, y in zip(dt, r))
+        det = a11 * a22 - a12 * a12
+        if det <= 0:
+            break
+        s -= (a22 * b1 - a12 * b2) / det
+        t -= (a11 * b2 - a12 * b1) / det
+        if math.hypot(*r) < 1e-12:
+            break
+    return s, t
+
+
+def _freeform_miss(model, n, goals):
+    """Largest distance from a goal point to the model's surface along the face normal."""
+    from swpy import geometry as geo
+    bodies = model.bodies()
+    rays = [[g[i] + n[i] * 1.0 for i in range(3)] for g in goals]
+    hits = geo.ray_intersections(model, bodies, rays, [[-c for c in n]] * len(goals))
+    best = [math.inf] * len(goals)
+    for h in hits:
+        i = h["ray_index"]
+        best[i] = min(best[i], math.dist(h["point"], goals[i]))
+    return max(best)
 
 
 def _feature_count(doc):

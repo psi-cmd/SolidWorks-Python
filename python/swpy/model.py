@@ -1449,11 +1449,13 @@ class Model:
         from swpy import build
         return build.replace_face(self, faces, surface)
 
-    def freeform(self, face, height: float) -> "IFeature":
-        """Push or pull a four-sided planar face's centre `height` metres along its outward normal
-        (negative: inward) into a smooth bump; its edges stay put."""
+    def freeform(self, face, height: float | None = None, *, points=None) -> "IFeature":
+        """Deform a four-sided planar face into a smooth surface with its edges fixed: `height`
+        pushes (> 0) or pulls its centre along the outward normal; `points`, a list of
+        (point on the face, height) pairs, makes the surface pass through each point + height *
+        normal (interpolating, so it may overshoot between points)."""
         from swpy import build
-        return build.freeform(self, face, height)
+        return build.freeform(self, face, height, points=points)
 
     def parting_line(self, edges, pull, *, flip: bool = False) -> "IFeature":
         """Mold parting line along a closed loop of edges, pull direction normal to `pull`."""

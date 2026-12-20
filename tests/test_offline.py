@@ -1079,6 +1079,32 @@ def test_replace_face_and_freeform_rejected():
         build.freeform(Untouchable(), None, .005)
 
 
+@pytest.mark.parametrize("kw", [
+    {},                                                # neither height nor points
+    {"height": .005, "points": [((0, 0, 0), .001)]},  # both
+    {"height": 0},
+    {"height": float("nan")},
+    {"height": True},
+    {"points": []},
+    {"points": [((0, 0), .001)]},
+    {"points": [((0, 0, float("inf")), .001)]},
+    {"points": [((0, 0, 0), float("nan"))]},
+    {"points": [((0, 0, 0), "1")]},
+    {"points": [(0, 0, 0)]},
+    {"points": [((0, 0, 0), 0), ((.001, 0, 0), 0)]},  # nothing moves
+])
+def test_freeform_arguments_rejected(kw):
+    with pytest.raises(ValueError):
+        build.freeform(Untouchable(), _Face(), **kw)
+
+
+def test_freeform_bilinear_inverse():
+    quad = [(-.02, -.012, 0), (.025, -.012, 0), (-.008, .014, 0), (.012, .014, 0)]
+    for s, t in [(.3, .2), (.8, .5), (.05, .95)]:
+        q = build._bilinear(*quad, s, t)
+        assert build._bilinear_inverse(*quad, q) == pytest.approx((s, t), abs=1e-12)
+
+
 @pytest.mark.parametrize("call", [
     lambda: mold.parting_line(Untouchable(), [], _Feat()),
     lambda: mold.parting_line(Untouchable(), [_Face()], _Feat()),

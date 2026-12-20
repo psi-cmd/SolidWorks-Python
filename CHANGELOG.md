@@ -42,6 +42,13 @@ All notable changes to this project are documented here. The format follows
   with a nested `sub-1/bolt-1`.
 
 ### Added
+- `freeform(face, points=[(point, height), ...])`: the face passes through each point moved `height`
+  along its normal, anywhere on the face. The points are mapped into Freeform's own frame of the face
+  (surface UV, or the first edge for faces not aligned with it); off-centre points looked unpredictable
+  only because native Freeform interpolates, so its peak is not at the requested point.
+- `fill_pattern(count=..., seed_cut=(shape, size), seed_rotation=...)`: instances per loop and generated
+  seed cuts (circle, square, diamond, polygon). FeatureFillPattern drops these natively; they are written
+  through the feature definition afterwards.
 - SOLIDWORKS Design Checker: `design_check` against the shipped standards (GB, ISO ...) or a .swstd file.
 - SOLIDWORKS Utilities: geometry check (`geometry_check`) and geometry comparison of two parts
   (`compare_geometry`).
